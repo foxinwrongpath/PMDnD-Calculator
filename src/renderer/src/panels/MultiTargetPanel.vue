@@ -211,13 +211,11 @@ function markSettlementApplied(): void {
 }
 
 function toggleMoveDescription(): void {
-  if (!showMoveDescription.value) casterExpanded.value = true
   showMoveDescription.value = !showMoveDescription.value
 }
 
 function toggleCasterExpanded(): void {
   casterExpanded.value = !casterExpanded.value
-  if (!casterExpanded.value) showMoveDescription.value = false
 }
 const damageDefList = ['物理', '特殊']
 const openPanel = inject<OpenPanelFn>('openPanel')
@@ -2182,15 +2180,6 @@ onUpdated(() => {
               </div>
           </div>
         </div>
-
-        <div v-if="showMoveDescription" class="spell-description-block">
-          <textarea
-            v-model="currentMove().description"
-            data-autosize
-            spellcheck="false"
-            class="spell-description-textarea"
-          ></textarea>
-        </div>
       </div>
     </div>
 
@@ -3003,6 +2992,33 @@ onUpdated(() => {
       />
       <p v-else class="cast-mode-empty">请先在上方选择施法者与招式，再使用自动结算。</p>
     </template>
+
+    <Teleport to="body">
+      <div
+        v-if="showMoveDescription && memory.attacker != null && currentMove().name.length > 0"
+        class="move-desc-float"
+        role="dialog"
+        aria-label="招式描述"
+      >
+        <header class="move-desc-head">
+          <strong class="move-desc-title">{{ currentMove().name }} · 招式描述</strong>
+          <button
+            type="button"
+            class="move-desc-close"
+            aria-label="关闭招式描述"
+            @click="showMoveDescription = false"
+          >
+            ✕
+          </button>
+        </header>
+        <textarea
+          v-model="currentMove().description"
+          spellcheck="false"
+          class="move-desc-textarea"
+          placeholder="暂无招式描述，可直接在此补充"
+        ></textarea>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -4198,5 +4214,72 @@ onUpdated(() => {
   .manual-log-textarea {
     min-height: 16em;
   }
+}
+
+.move-desc-float {
+  position: fixed;
+  top: 72px;
+  right: 20px;
+  z-index: 1900;
+  width: min(400px, calc(100vw - 32px));
+  max-height: min(65vh, 520px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--theme-border, #d9dde5);
+  background: var(--theme-surface, #fff);
+  color: var(--theme-text, #242936);
+  box-shadow: 0 10px 28px var(--theme-shadow, rgba(0, 0, 0, 0.22));
+}
+
+.move-desc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--theme-border, #d9dde5);
+  padding-bottom: 6px;
+}
+
+.move-desc-title {
+  font-size: 13px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.move-desc-close {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--theme-text-muted, #687184);
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  cursor: pointer;
+  flex: none;
+}
+
+.move-desc-close:hover {
+  background: var(--theme-hover, #eef0f5);
+  color: var(--theme-text, #242936);
+}
+
+.move-desc-textarea {
+  width: 100%;
+  min-height: 180px;
+  max-height: 52vh;
+  resize: vertical;
+  box-sizing: border-box;
+  border: 1px solid var(--theme-border, #d9dde5);
+  border-radius: 6px;
+  background: var(--theme-bg-soft, #f5f6f8);
+  color: var(--theme-text, #242936);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  padding: 8px 10px;
 }
 </style>

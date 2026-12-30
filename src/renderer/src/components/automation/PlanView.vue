@@ -1,7 +1,21 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import type { Plan } from '@renderer/automation/plan'
+import { showToast } from '@renderer/toast'
 
-defineProps<{ plan: Plan | null }>()
+const props = defineProps<{ plan: Plan | null }>()
+const traceOpen = ref(false)
+
+function copyTrace(): void {
+  const text = props.plan?.trace.join('\n') ?? ''
+  if (!text) return
+  if (typeof navigator != 'undefined' && navigator.clipboard?.writeText) {
+    navigator.clipboard
+      .writeText(text)
+      .then(() => showToast('已复制计算溯源', 'success'))
+      .catch(() => showToast('复制失败，请手动选中复制', 'error'))
+  }
+}
 </script>
 
 <template>
@@ -11,6 +25,14 @@ defineProps<{ plan: Plan | null }>()
       <div class="plan-meta">
         <span>随机种子 {{ plan.seed }}</span>
         <span v-if="plan.diffs.length == 0">没有任何状态变化</span>
+        <button
+          v-if="plan.trace.length > 0"
+          type="button"
+          class="plan-trace-btn"
+          @click="traceOpen = true"
+        >
+          查看溯源（{{ plan.trace.length }}）
+        </button>
       </div>
       <div v-if="plan.warnings.length > 0" class="plan-warnings">
         <p v-for="(w, i) in plan.warnings" :key="i">{{ w }}</p>
@@ -52,11 +74,30 @@ defineProps<{ plan: Plan | null }>()
         rows="3"
         :value="plan.logs.join('\n')"
       ></textarea>
-      <details v-if="plan.trace.length > 0" class="plan-trace">
-        <summary>计算溯源（{{ plan.trace.length }} 条）</summary>
-        <pre>{{ plan.trace.join('\n') }}</pre>
-      </details>
     </template>
+
+    <Teleport to="body">
+      <div v-if="traceOpen && plan" class="trace-backdrop" @click="traceOpen = false">
+        <div
+          class="trace-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-label="计算溯源"
+          @click.stop
+        >
+          <header class="trace-head">
+            <h3>计算溯源（{{ plan.trace.length }} 条）</h3>
+            <div class="trace-actions">
+              <button type="button" class="trace-btn" @click="copyTrace">复制</button>
+              <button type="button" class="trace-btn" aria-label="关闭" @click="traceOpen = false">
+                ✕
+              </button>
+            </div>
+          </header>
+          <pre class="trace-pre">{{ plan.trace.join('\n') }}</pre>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -77,9 +118,28 @@ defineProps<{ plan: Plan | null }>()
 
 .plan-meta {
   display: flex;
-  gap: 0.9em;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6em 0.9em;
   font-size: 12px;
   color: var(--theme-text-muted);
+}
+
+.plan-trace-btn {
+  margin-left: auto;
+  border: 1px solid var(--theme-border);
+  background: var(--theme-surface);
+  color: var(--theme-text);
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.plan-trace-btn:hover {
+  background: var(--theme-hover);
+  border-color: var(--theme-accent);
+  color: var(--theme-accent);
 }
 
 .plan-warnings {
@@ -153,21 +213,78 @@ defineProps<{ plan: Plan | null }>()
   padding: 6px 8px;
 }
 
-.plan-trace {
-  font-size: 12px;
-  color: var(--theme-text-muted);
+.trace-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2100;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
 }
 
-.plan-trace pre {
-  margin: 6px 0 0;
-  padding: 8px;
+.trace-dialog {
+  width: min(100%, 640px);
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--theme-border, #d9dde5);
+  background: var(--theme-surface, #fff);
+  color: var(--theme-text, #242936);
+  box-shadow: 0 12px 32px var(--theme-shadow, rgba(0, 0, 0, 0.25));
+}
+
+.trace-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--theme-border, #d9dde5);
+  padding-bottom: 8px;
+}
+
+.trace-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.trace-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.trace-btn {
+  border: 1px solid var(--theme-border, #d9dde5);
+  background: var(--theme-bg-soft, #f5f6f8);
+  color: var(--theme-text, #242936);
+  border-radius: 6px;
+  padding: 3px 9px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.trace-btn:hover {
+  background: var(--theme-hover, #eef0f5);
+}
+
+.trace-pre {
+  margin: 0;
+  padding: 10px;
   border-radius: 8px;
-  background: var(--theme-bg-soft);
-  border: 1px solid var(--theme-border);
+  border: 1px solid var(--theme-border, #d9dde5);
+  background: var(--theme-bg-soft, #f5f6f8);
+  color: var(--theme-text, #242936);
   white-space: pre-wrap;
   word-break: break-word;
   font-size: 12px;
-  max-height: 14em;
+  line-height: 1.5;
   overflow: auto;
+  flex: 1 1 auto;
+  min-height: 120px;
 }
 </style>

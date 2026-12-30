@@ -20,6 +20,25 @@ import {
 import * as xlsx from 'xlsx'
 import { ResistManager, StatusManager } from './StatusManager'
 
+/**
+ * 从「自定义法表」工作表解析「招式名 -> 招式原名」映射。
+ * 改名招式可借此追溯官方招式并复用内置自动程序。
+ */
+export function parseCustomMoveOrigins(customSheet: xlsx.WorkSheet): Map<string, string> {
+  const originByName = new Map<string, string>()
+  const rows = xlsx.utils.sheet_to_json(customSheet, { header: 1 }) as unknown[][]
+  for (let r = 4; r < rows.length; r++) {
+    const row = rows[r]
+    if (!row) continue
+    const customName = row[2] != null ? String(row[2]).trim() : ''
+    const originName = row[3] != null ? String(row[3]).trim() : ''
+    if (customName && originName && customName != originName) {
+      originByName.set(customName, originName)
+    }
+  }
+  return originByName
+}
+
 export function readCardFromXlsx(file: xlsx.WorkBook): Creature {
   let sheetNames: (string | number)[]
   let character: xlsx.WorkSheet
@@ -901,17 +920,7 @@ export function readCardFromXlsx(file: xlsx.WorkBook): Creature {
   // 从「自定义法表」读取「招式名 -> 招式原名」映射，让改名招式可追溯官方招式并复用内置自动程序
   const customSheet = file.Sheets['自定义法表']
   if (customSheet) {
-    const originByName = new Map<string, string>()
-    const rows = xlsx.utils.sheet_to_json(customSheet, { header: 1 }) as unknown[][]
-    for (let r = 4; r < rows.length; r++) {
-      const row = rows[r]
-      if (!row) continue
-      const customName = row[2] != null ? String(row[2]).trim() : ''
-      const originName = row[3] != null ? String(row[3]).trim() : ''
-      if (customName && originName && customName != originName) {
-        originByName.set(customName, originName)
-      }
-    }
+    const originByName = parseCustomMoveOrigins(customSheet)
     for (const move of moves) {
       const origin = originByName.get(move.name)
       if (origin) move.originName = origin

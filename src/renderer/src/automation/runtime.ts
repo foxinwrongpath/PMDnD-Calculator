@@ -13,7 +13,12 @@ import {
   type MapDrawing,
   type PendingEffectRecord
 } from '../model/GlobalMemory'
-import { AllEnvStates, getEnvState } from '../model/WeatherField'
+import {
+  getEnvLayers,
+  getEnvStored,
+  resolveEnvState,
+  writeEnvState as writeEnvStateToStore
+} from './runtimeEnv'
 import { creatureTokenDistance } from '../model/CreatureDistance'
 import { ScriptError, isCreatureRef, toBool, toNumber, toText, type CreatureRef, type Value } from './values'
 import {
@@ -651,28 +656,15 @@ class Runner {
   }
 
   private envStateOf(name: string) {
-    const state = getEnvState(name)
-    if (!state) {
-      throw new ScriptError(
-        `未知环境状态 “${name}”（可用：${AllEnvStates.map((s) => s.name).join(' / ')}）`
-      )
-    }
-    return state
+    return resolveEnvState(name)
   }
 
   private envLayersOf(store: EnvMemory, name: string): number {
-    const state = this.envStateOf(name)
-    if (state.category == '基本气候') return store.getClimateEffective(name)
-    if (state.category == '天气') return store.getWeather(name)
-    if (state.category == '背景场地') return store.getField(name)
-    return store.getSurface(name)
+    return getEnvLayers(store, name)
   }
 
   private envStoredOf(store: EnvMemory, state: { category: string }, name: string): number {
-    if (state.category == '基本气候') return store.climateBase[name] ?? 0
-    if (state.category == '天气') return store.getWeather(name)
-    if (state.category == '背景场地') return store.getField(name)
-    return store.getSurface(name)
+    return getEnvStored(store, state, name)
   }
 
   private writeEnvState(
@@ -681,10 +673,7 @@ class Runner {
     name: string,
     layers: number
   ): void {
-    if (state.category == '基本气候') store.setClimateBase(name, layers)
-    else if (state.category == '天气') store.setWeather(name, layers)
-    else if (state.category == '背景场地') store.setField(name, layers)
-    else store.setSurface(name, layers)
+    writeEnvStateToStore(store, state, name, layers)
   }
 
   private applyEnv(op: 'set' | 'add' | 'clear', name: string, value: number): void {

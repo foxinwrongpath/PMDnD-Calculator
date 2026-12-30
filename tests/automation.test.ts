@@ -38,6 +38,11 @@ import {
 import { defaultStatusDef, isBuiltinStatusName, registerProgramStatuses } from '../src/renderer/src/automation/customStatus'
 import { addManualPendingNote, cancelPendingEffect, extendPendingEffect, updatePendingEffect } from '../src/renderer/src/automation/triggers'
 import { formatPlanReport } from '../src/renderer/src/automation/plan'
+import { resolveEnvState, getEnvLayers, writeEnvState } from '../src/renderer/src/automation/runtimeEnv'
+import { parseCustomMoveOrigins } from '../src/renderer/src/model/CardReader'
+import { useMapCasting } from '../src/renderer/src/gameScene/useMapCasting'
+import Creatures from '../src/renderer/src/model/Creature'
+import * as xlsx from 'xlsx'
 import { autoMemory } from '../src/renderer/src/model/GlobalMemory'
 import { Creature } from '../src/renderer/src/model/Creature'
 import {
@@ -1150,4 +1155,84 @@ test('plan: formatPlanReport 生成适合 DM 发给 PL 的可读战斗日志', (
   assert.match(text, /喷火龙 PP：10 -> 8（消耗）/)
   assert.match(text, /妙蛙花 HP：120 -> 78（火伤害）/)
   assert.match(text, /目标陷入灼伤/)
+})
+
+test('CardReader: parseCustomMoveOrigins 解析自定义法表的改名映射', () => {
+  const sheet = xlsx.utils.aoa_to_sheet([
+    ['表头1'],
+    ['表头2'],
+    ['表头3'],
+    ['序号', '类型', '招式名', '招式原名'],
+    [1, '攻击', '焚天烈焰', '喷射火焰'],
+    [2, '攻击', '十万伏特', '十万伏特'],
+    [3, '变化', '', '龙之舞'],
+    [4, '变化', '星陨之舞', '龙之舞']
+  ])
+  const map = parseCustomMoveOrigins(sheet)
+  assert.equal(map.size, 2)
+  assert.equal(map.get('焚天烈焰'), '喷射火焰')
+  assert.equal(map.get('星陨之舞'), '龙之舞')
+  assert.equal(map.has('十万伏特'), false)
+})
+
+test('useMapCasting: 瞄准 -> 选目标 -> 预览 -> 返回瞄准 -> 提交与取消状态机', () => {
+  const prev = Creatures.value
+  try {
+    const caster = makeTestCreature('A', '喷火龙', '玩家')
+    const enemy = makeTestCreature('B', '妙蛙花', '敌方')
+    caster.battleLv = () => 50
+    const manualProg: MoveProgram = {
+      schema: IR_SCHEMA,
+      id: 'test.map-cast-manual',
+      name: '火花',
+      params: [],
+      vars: [],
+      target: { mode: 'manual' },
+      handlers: [{ on: 'cast', code: 'damage(targets[0], 30, { noAttackRoll: true })' }]
+    }
+    const selfProg: MoveProgram = {
+      schema: IR_SCHEMA,
+      id: 'test.map-cast-self',
+      name: '聚气',
+      params: [],
+      vars: [],
+      target: { mode: 'self' },
+      handlers: [{ on: 'cast', code: 'attrMod(caster, "物攻", 10)' }]
+    }
+    assert.equal(attachProgramToCreature(manualProg, caster).ok, true)
+    assert.equal(attachProgramToCreature(selfProg, caster).ok, true)
+    Creatures.value = [caster, enemy]
+
+    const mc = useMapCasting()
+    assert.equal(mc.state.value, 'idle')
+
+    assert.equal(mc.startCast('A', '火花'), true)
+    assert.equal(mc.state.value, 'aiming')
+    mc.confirmTarget('B')
+    assert.equal(mc.state.value, 'preview')
+    assert.deepEqual(mc.selectedTargetCodes.value, ['B'])
+    assert.equal(mc.plan.value?.ok, true)
+
+    mc.backToAiming()
+    assert.equal(mc.state.value, 'aiming')
+    mc.cancel()
+    assert.equal(mc.state.value, 'idle')
+
+    // 自身招式应直接进入 preview 并可提交
+    assert.equal(mc.startCast('A', '聚气'), true)
+    assert.equal(mc.state.value, 'preview')
+    assert.equal(mc.commit(), true)
+    assert.equal(mc.state.value, 'idle')
+  } finally {
+    Creatures.value = prev
+  }
+})
+
+test('runtimeEnv: 环境状态校验与层数读写', () => {
+  const env = new EnvMemory()
+  const sun = resolveEnvState('暴晒')
+  assert.equal(sun.category, '天气')
+  writeEnvState(env, sun, '暴晒', 3)
+  assert.equal(getEnvLayers(env, '暴晒'), 3)
+  assert.throws(() => resolveEnvState('不存在的天气XYZ'), /未知环境状态/)
 })
