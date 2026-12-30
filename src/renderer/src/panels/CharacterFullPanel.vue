@@ -23,6 +23,8 @@ import {
 } from '@renderer/model/GlobalMemory'
 import Creatures, { type Creature } from '@renderer/model/Creature'
 import { valueToColorBinary } from '@renderer/utils'
+import { settleCreatureNewRound } from '@renderer/automation/triggers'
+import { showToast } from '@renderer/toast'
 
 type CharacterPanelParams = {
   code?: string
@@ -44,6 +46,15 @@ const memory = ref<CharacterMemory>(new CharacterMemory())
 const toolsMem = ref<ToolsMemory>(toolsMemory.value)
 const mm = mapMemory.value
 const tokenCanvas = ref<HTMLCanvasElement | null>(null)
+function handleNewRound(): void {
+  const cur = memory.value.cur
+  if (!cur) return
+  const res = settleCreatureNewRound(cur)
+  const parts = [...res.errors, ...res.logs]
+  if (parts.length == 0 && res.diffs.length > 0) parts.push(`${res.diffs.length} 项变化`)
+  if (parts.length > 0) showToast(parts.join('；'), res.errors.length > 0 ? 'error' : 'info', 4000)
+}
+
 const temporaryRaceName = ref('')
 const temporaryRaceLevel = ref(1)
 const temporaryRaceBattleScale = ref(1)
@@ -810,22 +821,22 @@ if (memory.value.cur != null) {
                       <span>
                         <em>移动</em>
                         <strong
-                          >{{ memory.cur.currentMov }}/{{ memory.cur.sizeAbility.mov }}m</strong
+                          >{{ memory.cur.currentMov }}/{{ memory.cur.maxMov() }}m</strong
                         >
                       </span>
                       <span>
                         <em>动作</em>
-                        <strong>{{ memory.cur.currentAction }}/{{ memory.cur.action }}</strong>
+                        <strong>{{ memory.cur.currentAction }}/{{ memory.cur.maxAction() }}</strong>
                       </span>
                       <span>
                         <em>附赠</em>
                         <strong
-                          >{{ memory.cur.currentBonusAction }}/{{ memory.cur.bonusAction }}</strong
+                          >{{ memory.cur.currentBonusAction }}/{{ memory.cur.maxBonusAction() }}</strong
                         >
                       </span>
                       <span>
                         <em>反应</em>
-                        <strong>{{ memory.cur.currentReaction }}/{{ memory.cur.reaction }}</strong>
+                        <strong>{{ memory.cur.currentReaction }}/{{ memory.cur.maxReaction() }}</strong>
                       </span>
                     </div>
                   </div>
@@ -981,17 +992,21 @@ if (memory.value.cur != null) {
             <summary class="section-summary">
               <span class="section-title">回合资源</span>
               <span class="summary-metrics">
-                <span>移动 {{ memory.cur.currentMov }}/{{ memory.cur.sizeAbility.mov }}m</span>
-                <span>动作 {{ memory.cur.currentAction }}/{{ memory.cur.action }}</span>
-                <span>附赠 {{ memory.cur.currentBonusAction }}/{{ memory.cur.bonusAction }}</span>
-                <span>反应 {{ memory.cur.currentReaction }}/{{ memory.cur.reaction }}</span>
+                <span>移动 {{ memory.cur.currentMov }}/{{ memory.cur.maxMov() }}m</span>
+                <span>动作 {{ memory.cur.currentAction }}/{{ memory.cur.maxAction() }}</span>
+                <span>附赠 {{ memory.cur.currentBonusAction }}/{{ memory.cur.maxBonusAction() }}</span>
+                <span>反应 {{ memory.cur.currentReaction }}/{{ memory.cur.maxReaction() }}</span>
                 <span>先攻 {{ memory.cur.initiative() + memory.cur.tempInitiative }}</span>
               </span>
             </summary>
             <div class="section-body w3-border-top w3-border-bottom w3-panel compact-form">
               <p>
-                <button class="w3-bar-item w3-button" @click="memory.cur.newRound()">
-                  开始新一回合
+                <button
+                  class="w3-bar-item w3-button"
+                  title="结算该角色的状态流逝/严重状态转化、递减冷却并按有效上限重置动作与移动资源，触发状态到期被动；不触发先攻回合事件（推进回合请用先攻面板「下一位 / 新一轮」）"
+                  @click="handleNewRound()"
+                >
+                  本回合结算（状态/冷却/资源）
                 </button>
 
                 <span style="padding-left: 2em">
@@ -1031,7 +1046,7 @@ if (memory.value.cur != null) {
                   :step="1"
                   :min="0"
                 />
-                / {{ memory.cur.action }}，附赠动作
+                / {{ memory.cur.maxAction() }}，附赠动作
                 <vue-number-input
                   v-model="memory.cur.currentBonusAction"
                   size="small"
@@ -1041,7 +1056,7 @@ if (memory.value.cur != null) {
                   :step="1"
                   :min="0"
                 />
-                / {{ memory.cur.bonusAction }}，反应
+                / {{ memory.cur.maxBonusAction() }}，反应
                 <vue-number-input
                   v-model="memory.cur.currentReaction"
                   size="small"
@@ -1051,7 +1066,7 @@ if (memory.value.cur != null) {
                   :step="1"
                   :min="0"
                 />
-                / {{ memory.cur.reaction }}
+                / {{ memory.cur.maxReaction() }}
               </p>
               <p>
                 移动力变动
@@ -2874,8 +2889,27 @@ if (memory.value.cur != null) {
                 }}{{ currentMove().duration.length > 0 ? currentMove().duration : '立即' }}
               </div>
               <div>法术成分：{{ currentMove().components() }}</div>
-              <div v-if="currentMove().cooldown.length > 0">
-                冷却回合：{{ currentMove().cooldown }}
+              <div>
+                冷却回合（结构化）：
+                <vue-number-input
+                  v-model="currentMove().cooldownTurns"
+                  size="small"
+                  inline
+                  center
+                  :step="1"
+                  :min="0"
+                />
+                ，剩余
+                <vue-number-input
+                  v-model="currentMove().cooldownLeft"
+                  size="small"
+                  inline
+                  center
+                  :step="1"
+                  :min="0"
+                  :max="currentMove().cooldownTurns"
+                />
+                <span v-if="currentMove().cooldown.length > 0">（备注：{{ currentMove().cooldown }}）</span>
               </div>
               <div style="display: flex; flex-direction: column">
                 <textarea

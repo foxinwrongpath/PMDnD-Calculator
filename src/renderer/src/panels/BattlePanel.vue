@@ -585,10 +585,11 @@ onUpdated(() => {
             招式掷骰
             <button
               class="w3-button"
-              :class="{ 'w3-black': !memory.enableCT }"
+              :class="{ 'w3-black': Boolean(memory.enableCT) }"
+              :aria-pressed="Boolean(memory.enableCT)"
               @click="toggleEnableCT"
             >
-              {{ memory.enableCT ? '启用暴击' : '禁用暴击' }}
+              {{ '暴击：' + (memory.enableCT ? '开' : '关') }}
             </button>
             <vue-number-input
               v-model="memory.ctLimit"
@@ -602,17 +603,19 @@ onUpdated(() => {
             />
             <button
               class="w3-button"
-              :class="{ 'w3-black': !memory.enableMiss }"
+              :class="{ 'w3-black': Boolean(memory.enableMiss) }"
+              :aria-pressed="Boolean(memory.enableMiss)"
               @click="toggleEnableMiss"
             >
-              {{ memory.enableMiss ? '启用大失败' : '禁用大失败' }}
+              {{ '大失败：' + (memory.enableMiss ? '开' : '关') }}
             </button>
             <button
               class="w3-button"
-              :class="{ 'w3-black': !memory.enableAccuracyAdvance }"
+              :class="{ 'w3-black': Boolean(memory.enableAccuracyAdvance) }"
+              :aria-pressed="Boolean(memory.enableAccuracyAdvance)"
               @click="toggleEnableAccuracyAdvance"
             >
-              {{ memory.enableAccuracyAdvance ? '命中减值有效' : '命中减值无效' }}
+              {{ '命中减值：' + (memory.enableAccuracyAdvance ? '有效' : '无效') }}
             </button>
             优劣势
             <vue-number-input
@@ -920,10 +923,11 @@ onUpdated(() => {
             招式掷骰
             <button
               class="w3-button"
-              :class="{ 'w3-black': !memoryHeal.enableCT }"
+              :class="{ 'w3-black': Boolean(memoryHeal.enableCT) }"
+              :aria-pressed="Boolean(memoryHeal.enableCT)"
               @click="toggleHealEnableCT"
             >
-              {{ memoryHeal.enableCT ? '启用暴击' : '禁用暴击' }}
+              {{ '暴击：' + (memoryHeal.enableCT ? '开' : '关') }}
             </button>
             <vue-number-input
               v-model="memoryHeal.ctLimit"
@@ -937,10 +941,11 @@ onUpdated(() => {
             />
             <button
               class="w3-button"
-              :class="{ 'w3-black': !memoryHeal.enableMiss }"
+              :class="{ 'w3-black': Boolean(memoryHeal.enableMiss) }"
+              :aria-pressed="Boolean(memoryHeal.enableMiss)"
               @click="toggleHealEnableMiss"
             >
-              {{ memoryHeal.enableMiss ? '启用大失败' : '禁用大失败' }}
+              {{ '大失败：' + (memoryHeal.enableMiss ? '开' : '关') }}
             </button>
             优劣势
             <vue-number-input
@@ -1002,7 +1007,7 @@ onUpdated(() => {
                 'w3-red': memory.defender.currentHP != memory.defender.maxHP(),
                 'w3-blue': memory.defender.currentHP == memory.defender.maxHP()
               }"
-              @click="applyHealResult"
+              @click="applyHealResult()"
             >
               应用更改
             </button>
@@ -1020,7 +1025,7 @@ onUpdated(() => {
               复制到剪贴板
             </button>
             护盾的来源只能有一个
-            <button class="w3-button w3-center w3-red w3-right" @click="applyHealShieldResult">
+            <button class="w3-button w3-center w3-red w3-right" @click="applyHealShieldResult()">
               应用更改
             </button>
           </p>
@@ -1220,10 +1225,11 @@ onUpdated(() => {
             伤害掷骰
             <button
               class="w3-button"
-              :class="{ 'w3-black': !memoryStatus.enableCT }"
+              :class="{ 'w3-black': Boolean(memoryStatus.enableCT) }"
+              :aria-pressed="Boolean(memoryStatus.enableCT)"
               @click="toggleStatusEnableCT"
             >
-              {{ memoryStatus.enableCT ? '启用暴击' : '禁用暴击' }}
+              {{ '暴击：' + (memoryStatus.enableCT ? '开' : '关') }}
             </button>
             <vue-number-input
               v-model="memoryStatus.ctLimit"
@@ -1237,10 +1243,11 @@ onUpdated(() => {
             />
             <button
               class="w3-button"
-              :class="{ 'w3-black': !memoryStatus.enableMiss }"
+              :class="{ 'w3-black': Boolean(memoryStatus.enableMiss) }"
+              :aria-pressed="Boolean(memoryStatus.enableMiss)"
               @click="toggleStatusEnableMiss"
             >
-              {{ memoryStatus.enableMiss ? '启用大失败' : '禁用大失败' }}
+              {{ '大失败：' + (memoryStatus.enableMiss ? '开' : '关') }}
             </button>
             优劣势
             <vue-number-input
@@ -1290,7 +1297,7 @@ onUpdated(() => {
             <button class="w3-button w3-center" @click="copyStatusMessageToClipboard">
               复制到剪贴板
             </button>
-            <button class="w3-button w3-center w3-red w3-right" @click="applyStatusResult">
+            <button class="w3-button w3-center w3-red w3-right" @click="applyStatusResult()">
               应用更改
             </button>
           </p>
@@ -1324,7 +1331,7 @@ onUpdated(() => {
             <button class="w3-button w3-center" @click="copyHealStatusMessageToClipboard">
               复制到剪贴板
             </button>
-            <button class="w3-button w3-center w3-red w3-right" @click="applyHealStatusResult">
+            <button class="w3-button w3-center w3-red w3-right" @click="applyHealStatusResult()">
               应用更改
             </button>
           </p>
@@ -1341,7 +1348,7 @@ onUpdated(() => {
             </button>
             <button
               class="w3-button w3-center w3-red w3-right"
-              @click="applyHealShieldStatusResult"
+              @click="applyHealShieldStatusResult()"
             >
               应用更改
             </button>

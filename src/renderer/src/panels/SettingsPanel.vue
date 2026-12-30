@@ -87,6 +87,9 @@ function updateRenderScale(event: Event): void {
           </select>
         </div>
       </div>
+      <p class="setting-hint">
+        倍率越高地图越清晰，但会成倍增加 CPU / GPU 占用。地图操作卡顿或风扇噪音明显时，建议使用 2x 或更低。
+      </p>
 
       <div v-if="appSettingsError" class="settings-error">{{ appSettingsError }}</div>
     </section>
@@ -130,6 +133,13 @@ function updateRenderScale(event: Event): void {
 .setting-row > label,
 .setting-label {
   font-weight: 600;
+}
+
+.setting-hint {
+  margin: -6px 0 0;
+  color: #687184;
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 .setting-control {

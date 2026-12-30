@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { QuickSaveSlotInfo } from '../platform/types'
+
 interface WorkbenchAction {
   label: string
   description: string
@@ -7,46 +9,85 @@ interface WorkbenchAction {
   shortcut?: string
 }
 
-defineProps<{
-  characterCount: number
-  hasMap: boolean
-}>()
+withDefaults(
+  defineProps<{
+    characterCount: number
+    hasMap: boolean
+    quickSaves?: QuickSaveSlotInfo[]
+    dirty?: boolean
+    saveLabel?: string
+    lastSavedText?: string
+    activeLayout?: string
+  }>(),
+  {
+    quickSaves: () => [],
+    dirty: false,
+    saveLabel: '新会话',
+    lastSavedText: '尚未保存',
+    activeLayout: ''
+  }
+)
 
 defineEmits<{ select: [action: string] }>()
 
+const layoutPresets = [
+  { id: 'battle', label: '战斗布局', description: '先攻条 + 施法 + 角色列表', action: 'layout-battle' },
+  { id: 'prep', label: '备团布局', description: '角色列表 + 规则查阅', action: 'layout-prep' },
+  { id: 'map', label: '地图布局', description: '先攻条 + 战术地图', action: 'layout-map' }
+]
+
+function formatSaveTime(updatedAt?: number): string {
+  if (!updatedAt) return ''
+  const date = new Date(updatedAt)
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) {
+    const kb = bytes / 1024
+    return `${kb >= 100 ? kb.toFixed(0) : kb.toFixed(1)} KB`
+  }
+  const mb = bytes / (1024 * 1024)
+  return `${mb >= 100 ? mb.toFixed(0) : mb.toFixed(2)} MB`
+}
+
 const primaryActions: WorkbenchAction[] = [
   {
-    label: '施法与结算',
+    label: '施法',
     description: '批量攻击、治疗与状态结算',
     action: 'panel-multi',
-    accent: '#6d5bd0'
+    accent: '#6d5bd0',
+    shortcut: 'Ctrl/⌘+1'
   },
   {
     label: '检定与豁免',
     description: '选择角色并完成批量检定',
     action: 'panel-survive',
     accent: '#2176ae',
-    shortcut: 'Ctrl/⌘+3'
-  },
-  {
-    label: '伤害详细编辑',
-    description: '调整伤害组成、抗性与最终结果',
-    action: 'panel-battle',
-    accent: '#c85450'
-  },
-  {
-    label: '角色列表',
-    description: '导入、浏览并管理参战角色',
-    action: 'panel-characters',
-    accent: '#298267',
-    shortcut: 'Ctrl/⌘+1'
+    shortcut: 'Ctrl/⌘+2'
   },
   {
     label: '先攻',
     description: '管理当前战斗的行动顺序',
     action: 'panel-initiative',
     accent: '#c37b24',
-    shortcut: 'Ctrl/⌘+2'
+    shortcut: 'Ctrl/⌘+3'
+  },
+  {
+    label: '角色列表',
+    description: '导入、浏览并管理参战角色',
+    action: 'panel-characters',
+    accent: '#298267',
+    shortcut: 'Ctrl/⌘+4'
+  },
+  {
+    label: '伤害详细编辑',
+    description: '调整伤害组成、抗性与最终结果',
+    action: 'panel-battle',
+    accent: '#c85450',
+    shortcut: 'Ctrl/⌘+5'
   },
   {
     label: '状态管理',
@@ -66,7 +107,7 @@ const ruleActions: WorkbenchAction[] = [
   { label: '擒抱', description: '擒抱相关结算', action: 'panel-grapple', accent: '#557a95' },
   { label: '装备打造', description: '工匠装备打造', action: 'panel-crafting', accent: '#557a95' },
   { label: '休息', description: '短休与长休结算', action: 'panel-rest', accent: '#557a95' },
-  { label: '种族值', description: '种族值标准化', action: 'panel-race-stats', accent: '#557a95' },
+  { label: '种族值标准化', description: '种族值标准化', action: 'panel-race-stats', accent: '#557a95' },
   {
     label: '天气背景场地',
     description: '天气、气候与全局场地环境',
@@ -88,8 +129,78 @@ const ruleActions: WorkbenchAction[] = [
       <div class="session-summary" aria-label="当前存档摘要">
         <div><strong>{{ characterCount }}</strong><span>角色</span></div>
         <div><strong>{{ hasMap ? '已就绪' : '空白' }}</strong><span>地图数据</span></div>
+        <div>
+          <strong :class="{ 'summary-dirty': dirty }">{{ saveLabel }}</strong>
+          <span>{{ lastSavedText }}</span>
+        </div>
       </div>
     </header>
+
+    <div class="quick-actions">
+      <button type="button" class="search-launch" @click="$emit('select', 'command-palette')">
+        <span class="search-launch-icon" aria-hidden="true">⌕</span>
+        <span class="search-launch-text">搜索面板、角色或操作…</span>
+        <kbd>Ctrl/⌘+K</kbd>
+      </button>
+      <div class="quick-action-buttons">
+        <button type="button" @click="$emit('select', 'import-xlsx')">导入角色</button>
+        <button type="button" @click="$emit('select', 'quick-save-current')">
+          快速存档 <kbd>F5</kbd>
+        </button>
+        <button type="button" @click="$emit('select', 'save-dialog')">
+          存档到文件 <kbd>Ctrl/⌘+S</kbd>
+        </button>
+        <button type="button" @click="$emit('select', 'load-dialog')">读取存档</button>
+      </div>
+    </div>
+
+    <section class="workspace-strip" aria-label="布局预设与最近存档">
+      <div class="strip-panel">
+        <div class="strip-heading">
+          <h2>布局预设</h2>
+          <span>一键排布常用面板</span>
+        </div>
+        <div class="layout-grid">
+          <button
+            v-for="preset in layoutPresets"
+            :key="preset.id"
+            type="button"
+            class="layout-card"
+            :class="{ active: activeLayout == preset.id }"
+            :aria-pressed="activeLayout == preset.id"
+            @click="$emit('select', preset.action)"
+          >
+            <strong>{{ preset.label }}</strong>
+            <span>{{ preset.description }}</span>
+          </button>
+        </div>
+      </div>
+      <div class="strip-panel">
+        <div class="strip-heading">
+          <h2>最近存档</h2>
+          <span>快速存档槽位</span>
+        </div>
+        <div v-if="quickSaves.length > 0" class="recent-saves">
+          <button
+            v-for="slot in quickSaves"
+            :key="slot.slot"
+            type="button"
+            class="recent-save"
+            :title="`读取槽位 ${slot.slot} 的快速存档`"
+            @click="$emit('select', `quick-load-slot-${slot.slot}`)"
+          >
+            <span class="recent-save-slot">槽位 {{ slot.slot }}</span>
+            <span class="recent-save-time">{{ formatSaveTime(slot.updatedAt) }}</span>
+            <span class="recent-save-meta">
+              {{ slot.characterCount ?? 0 }} 角色 · {{ formatFileSize(slot.fileSizeBytes ?? 0) }}
+            </span>
+          </button>
+        </div>
+        <p v-else class="recent-empty">
+          暂无快速存档。按 <kbd>F5</kbd> 或点击「快速存档」保存当前进度。
+        </p>
+      </div>
+    </section>
 
     <section aria-labelledby="core-tools-title">
       <div class="section-heading">
@@ -146,7 +257,7 @@ const ruleActions: WorkbenchAction[] = [
         <h2 id="map-title">需要战术地图时再打开</h2>
         <p>地图、Token、迷雾和测距仍完整保留，但不会占用日常计算器工作区。</p>
       </div>
-      <button type="button" class="map-button" @click="$emit('select', 'workspace-map')">
+      <button type="button" class="map-button" title="打开战术地图（Ctrl/⌘+6）" @click="$emit('select', 'workspace-map')">
         打开地图
         <span aria-hidden="true">↗</span>
       </button>
@@ -228,6 +339,7 @@ h1 {
 .session-summary {
   display: flex;
   flex: 0 0 auto;
+  flex-wrap: wrap;
   gap: 1px;
   overflow: hidden;
   border: 1px solid rgba(29, 42, 62, 0.1);
@@ -238,7 +350,7 @@ h1 {
 
 .session-summary div {
   display: grid;
-  min-width: 104px;
+  min-width: 96px;
   padding: 12px 16px;
 }
 
@@ -254,6 +366,226 @@ h1 {
 .session-summary span {
   color: #798397;
   font-size: 11px;
+}
+
+.summary-dirty {
+  color: #b45309;
+}
+
+.quick-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: -24px 0 26px;
+  flex-wrap: wrap;
+}
+
+.search-launch {
+  display: flex;
+  min-width: min(100%, 320px);
+  flex: 1 1 320px;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid rgba(30, 45, 68, 0.14);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.86);
+  color: #5b6577;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.search-launch:hover {
+  border-color: rgba(102, 82, 190, 0.45);
+  background: #ffffff;
+}
+
+.search-launch-icon {
+  color: #6652be;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.search-launch-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+kbd {
+  padding: 1px 6px;
+  border: 1px solid rgba(30, 45, 68, 0.14);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: #f7f8fa;
+  color: #6b7486;
+  font-family: inherit;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.quick-action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.quick-action-buttons button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid rgba(30, 45, 68, 0.14);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.86);
+  color: #313b50;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.quick-action-buttons button:hover {
+  border-color: rgba(102, 82, 190, 0.45);
+  background: #ffffff;
+  color: #3f317f;
+}
+
+.workspace-strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 12px;
+  margin-bottom: 30px;
+}
+
+.strip-panel {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid rgba(30, 45, 68, 0.1);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.78);
+}
+
+.strip-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.strip-heading h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 680;
+}
+
+.strip-heading span {
+  color: #8992a3;
+  font-size: 11px;
+}
+
+.layout-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.layout-card {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid rgba(30, 45, 68, 0.12);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.8);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.layout-card:hover {
+  border-color: rgba(102, 82, 190, 0.45);
+  background: #ffffff;
+}
+
+.layout-card.active {
+  border-color: #6652be;
+  background: #f1eefb;
+  box-shadow: inset 3px 0 #6652be;
+}
+
+.layout-card strong {
+  font-size: 13px;
+  font-weight: 680;
+}
+
+.layout-card span {
+  color: #707b8f;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.recent-saves {
+  display: grid;
+  gap: 6px;
+}
+
+.recent-save {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid rgba(30, 45, 68, 0.1);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.82);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.recent-save:hover {
+  border-color: rgba(102, 82, 190, 0.45);
+  background: #ffffff;
+}
+
+.recent-save-slot {
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: #ece9f8;
+  color: #493c88;
+  font-weight: 650;
+}
+
+.recent-save-time {
+  color: #313b50;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.recent-save-meta {
+  overflow: hidden;
+  color: #798397;
+  font-size: 11px;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-empty {
+  margin: 0;
+  color: #707b8f;
+  font-size: 12px;
+  line-height: 1.7;
 }
 
 .section-heading {
@@ -434,12 +766,31 @@ h1 {
 }
 
 @media (max-width: 900px) {
+  .workbench-header {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 16px;
+    margin-bottom: 28px;
+  }
+
+  .session-summary {
+    align-self: flex-start;
+  }
+
+  .quick-actions {
+    margin-top: -8px;
+  }
+
   .primary-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .utility-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .workspace-strip {
+    grid-template-columns: 1fr;
   }
 }
 
@@ -452,6 +803,14 @@ h1 {
 
   .session-summary {
     align-self: flex-start;
+  }
+
+  .quick-actions {
+    margin-top: -12px;
+  }
+
+  .layout-grid {
+    grid-template-columns: 1fr;
   }
 
   .primary-grid,

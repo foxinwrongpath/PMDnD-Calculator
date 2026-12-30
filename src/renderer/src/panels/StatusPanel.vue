@@ -4,6 +4,7 @@ import {
   environmentStatusEntriesForCreature,
   environmentDamageOnTurn,
   envTypeMdfTotal,
+  statusMemory,
   StatusMemory,
   toggleBattleStatusMemory
 } from '@renderer/model/GlobalMemory'
@@ -14,6 +15,8 @@ import { MovePower } from '@renderer/model/DataType'
 import type { Status } from '@renderer/model/DataType'
 import { S_Null, StatusList } from '@renderer/model/Status'
 import { autoResize, toMod, valueToColorBinary } from '@renderer/utils'
+import { notifyHpLifecycle, settleCreatureNewRound } from '@renderer/automation/triggers'
+import { showToast } from '@renderer/toast'
 
 type StatusPanelParams = {
   code?: string
@@ -45,6 +48,7 @@ function valueToColor(val: number): string {
 
 const memory = ref<StatusMemory>(new StatusMemory())
 const creatureCode = computed(() => props.params?.params?.code ?? props.params?.code ?? '')
+const selectedCode = ref('')
 
 function toPartPage(): void {
   if (memory.value.cur != null) {
@@ -60,13 +64,24 @@ function toFullPage(): void {
   memory.value.pageNumber = 2
 }
 
+function syncCreature(code: string): void {
+  selectedCode.value = code
+  memory.value.cur = Creatures.value.find((creature) => creature.code() == code) ?? null
+  memory.value.cur?.shallowRefresh()
+  statusMemory.value.cur = memory.value.cur
+}
+
+function changeCreature(event: Event): void {
+  syncCreature((event.target as HTMLSelectElement).value)
+}
+
+watch(creatureCode, (code) => syncCreature(code), { immediate: true })
+
 watch(
-  creatureCode,
+  () => statusMemory.value.cur?.code() ?? '',
   (code) => {
-    memory.value.cur = Creatures.value.find((creature) => creature.code() == code) ?? null
-    memory.value.cur?.shallowRefresh()
-  },
-  { immediate: true }
+    if (code && code != selectedCode.value) syncCreature(code)
+  }
 )
 
 onBeforeUnmount(() => {
@@ -74,6 +89,15 @@ onBeforeUnmount(() => {
     memory.value.cur.shallowRefresh()
   }
 })
+
+function handleNewRound(): void {
+  const cur = memory.value.cur
+  if (!cur) return
+  const res = settleCreatureNewRound(cur)
+  const parts = [...res.errors, ...res.logs]
+  if (parts.length == 0 && res.diffs.length > 0) parts.push(`${res.diffs.length} 项变化`)
+  if (parts.length > 0) showToast(parts.join('；'), res.errors.length > 0 ? 'error' : 'info', 4000)
+}
 
 function addNewStatus(): void {
   if (!memory.value.cur) {
@@ -235,18 +259,47 @@ function copyStatusLog(): void {
   navigator.clipboard.writeText(statusDamageLog.value)
 }
 
+const appliedStatusDamageKey = ref('')
+const statusDamageApplyKey = computed(() => {
+  const cur = memory.value.cur
+  if (!cur) return ''
+  return (
+    cur.code() +
+    '|' +
+    selectedStatusDamageEntries.value
+      .map((e) => `${e.key}:${e.kind}:${e.amount}`)
+      .join(',')
+  )
+})
+const statusDamageApplied = computed(
+  () =>
+    appliedStatusDamageKey.value !== '' &&
+    appliedStatusDamageKey.value === statusDamageApplyKey.value
+)
+
 function applyAllStatusDamage(): void {
   const cur = memory.value.cur
   if (!cur) return
   navigator.clipboard.writeText(statusDamageLog.value)
+  const parts: string[] = []
+  let hasError = false
   for (const e of selectedStatusDamageEntries.value) {
+    const beforeHP = cur.currentHP
     if (e.kind == 'heal') {
       cur.takeHP([e.amount, 0])
     } else {
       cur.takeHP([-e.amount, 0])
     }
+    const life = notifyHpLifecycle(cur, beforeHP)
+    if (life.logs.length > 0) parts.push(...life.logs)
+    if (life.errors.length > 0) {
+      hasError = true
+      parts.push(...life.errors)
+    }
   }
   cur.refreshGrandStatus()
+  appliedStatusDamageKey.value = statusDamageApplyKey.value
+  if (parts.length > 0) showToast(parts.join('；'), hasError ? 'error' : 'info', 4000)
 }
 
 function canConvertToParentStatus(s: Status): boolean {
@@ -304,10 +357,18 @@ onUpdated(() => {
   <div class="status-panel">
     <div class="status-toolbar">
       <span class="status-field-label">角色</span>
-      <div class="status-creature-identity">
-        <strong>{{ memory.cur?.name() ?? '角色不存在' }}</strong>
-        <code>{{ creatureCode }}</code>
-      </div>
+      <select
+        class="status-creature-select"
+        :value="selectedCode"
+        aria-label="选择角色"
+        :disabled="Creatures.length == 0"
+        @change="changeCreature"
+      >
+        <option v-if="Creatures.length == 0" value="">暂无角色</option>
+        <option v-for="c in Creatures" :key="c.code()" :value="c.code()">
+          {{ c.name() }}（{{ c.code() }}）
+        </option>
+      </select>
       <div class="status-tabs" role="tablist" aria-label="状态管理视图">
         <button
           class="w3-button status-tab-button"
@@ -334,8 +395,12 @@ onUpdated(() => {
           <span class="round-indicator" :class="{ active: memory.cur.inRound }">
             {{ `现在${memory.cur.inRound ? '' : '不'}是${memory.cur.name()}的回合` }}
           </span>
-          <button class="w3-button w3-light-gray" @click="memory.cur.newRound()">
-            {{ `${memory.cur.name()}回合开始状态流逝` }}
+          <button
+            class="w3-button w3-light-gray"
+            title="结算状态流逝/严重状态转化、递减冷却并按有效上限重置动作与移动资源，触发状态到期被动；不触发先攻回合事件（推进回合请用先攻面板「下一位 / 新一轮」）"
+            @click="handleNewRound()"
+          >
+            {{ `${memory.cur.name()} 本回合结算（状态/冷却/资源）` }}
           </button>
         </div>
         <p>
@@ -481,10 +546,28 @@ onUpdated(() => {
             <button
               class="w3-button w3-red"
               style="margin-top: 0.3em; margin-left: 0.3em"
-              :disabled="selectedStatusDamageEntries.length == 0"
+              :disabled="selectedStatusDamageEntries.length == 0 || statusDamageApplied"
+              :title="
+                statusDamageApplied
+                  ? '已按当前勾选条目结算；修改勾选或状态层数后可再次结算'
+                  : '对勾选的条目结算伤害 / 治疗（会触发 onDeath / onRevive 被动）'
+              "
               @click="applyAllStatusDamage"
             >
-              结算已选（{{ selectedStatusDamageEntries.length }}）
+              {{
+                statusDamageApplied
+                  ? '已结算 ✓'
+                  : `结算已选（${selectedStatusDamageEntries.length}）`
+              }}
+            </button>
+            <button
+              v-if="statusDamageApplied"
+              class="w3-button w3-light-gray"
+              style="margin-top: 0.3em; margin-left: 0.3em"
+              title="对相同勾选条目再次结算"
+              @click="applyAllStatusDamage"
+            >
+              再次结算
             </button>
             <button
               v-if="statusDamageLog.length > 0"
@@ -659,6 +742,20 @@ onUpdated(() => {
   font-size: 13px;
   font-weight: 650;
   color: #555;
+}
+
+.status-creature-select {
+  flex: 1 1 220px;
+  min-width: 0;
+  max-width: 320px;
+  min-height: 32px;
+  padding: 4px 9px;
+  border: 1px solid #cfcfcf;
+  border-radius: 4px;
+  background: #f7f7f7;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
 }
 
 .status-creature-identity {

@@ -1,0 +1,676 @@
+<script setup lang="ts">
+import { computed, inject, ref, watch } from 'vue'
+import Creatures from '@renderer/model/Creature'
+import { autoMemory, mapMemory, moveMemory } from '@renderer/model/GlobalMemory'
+import { showHP } from '@renderer/model/Damage'
+import { factionColor } from '@renderer/gameScene/constants'
+import { BUILTIN_PROGRAMS } from '@renderer/automation/presets'
+import {
+  cloneProgram,
+  isBuiltinProgram,
+  makeProgramCopy,
+  userPrograms
+} from '@renderer/automation/library'
+import { resolveAutoTargets } from '@renderer/automation/runtime'
+import { commitPlan, previewPlan, type Plan, type PlanRequest } from '@renderer/automation/plan'
+import { IR_SCHEMA, type MoveProgram } from '@renderer/automation/ir'
+import PlanView from '@renderer/components/automation/PlanView.vue'
+
+const props = defineProps<{ casterCode: string; moveName: string }>()
+
+type OpenPanelFn = (
+  component: string,
+  id: string,
+  title: string,
+  params?: Record<string, unknown>
+) => void
+
+const openPanel = inject<OpenPanelFn>('openPanel')
+const EMBEDDED_ID = '__embedded__'
+
+const selectedProgramId = ref(EMBEDDED_ID)
+const paramValues = ref<Record<string, number | boolean | string>>({})
+const plan = ref<Plan | null>(null)
+const planStale = ref(true)
+const notice = ref('')
+const hint = ref('')
+const targetNote = ref('')
+let lastPlanRequest: PlanRequest | null = null
+
+const caster = computed(() => Creatures.value.find((c) => c.code() == props.casterCode) ?? null)
+const move = computed(() => caster.value?.getMove(props.moveName) ?? null)
+/** 旧版（积木/DSL）内嵌程序已停止支持：不进入可选列表，并给出提示 */
+const legacyEmbedded = computed(() => {
+  const a = move.value?.auto ?? null
+  return Boolean(a && a.schema !== IR_SCHEMA)
+})
+
+interface ProgramOption {
+  id: string
+  label: string
+  program: MoveProgram
+}
+
+const options = computed<ProgramOption[]>(() => {
+  const list: ProgramOption[] = []
+  const raw = move.value?.auto ?? null
+  const embedded = raw && raw.schema === IR_SCHEMA ? raw : null
+  if (embedded) list.push({ id: EMBEDDED_ID, label: `招式自带：${embedded.name}`, program: embedded })
+  for (const p of userPrograms.value) {
+    if (embedded && p.id == embedded.id) continue
+    list.push({ id: p.id, label: p.name, program: p })
+  }
+  for (const p of BUILTIN_PROGRAMS) list.push({ id: p.id, label: `${p.name}（内置）`, program: p })
+  return list
+})
+
+const program = computed<MoveProgram>(() => {
+  const found = options.value.find((o) => o.id == selectedProgramId.value)
+  return (found ?? options.value[options.value.length - 1]).program
+})
+
+const isEmbedded = computed(() => selectedProgramId.value === EMBEDDED_ID)
+const canRun = computed(() => Boolean(caster.value && move.value && props.moveName))
+const castRing = ref(1)
+const baseRing = computed(() => {
+  const r = Number(move.value?.ring ?? 1)
+  return isFinite(r) ? Math.max(0, Math.min(12, Math.floor(r))) : 1
+})
+const upcast = computed(() => Math.max(0, castRing.value - baseRing.value))
+const maxRingOfCaster = computed(() => caster.value?.maxRing() ?? 1)
+
+function setCastRing(raw: string): void {
+  const n = Math.floor(Number(raw))
+  if (!isFinite(n)) return
+  castRing.value = Math.max(baseRing.value, Math.min(12, n))
+}
+const mapControl = computed({
+  get: () => autoMemory.value.mapControl,
+  set: (v: boolean) => {
+    autoMemory.value.mapControl = v
+  }
+})
+
+function isSelected(code: string): boolean {
+  return moveMemory.value.targetCodes.includes(code)
+}
+
+function resetParams(): void {
+  const values: Record<string, number | boolean | string> = {}
+  for (const p of program.value.params ?? []) values[p.key] = p.default
+  paramValues.value = values
+}
+
+function markStale(): void {
+  planStale.value = true
+  notice.value = ''
+}
+
+function applyAutoTargets(): void {
+  const c = caster.value
+  if (!c) {
+    targetNote.value = ''
+    return
+  }
+  const res = resolveAutoTargets(
+    program.value.target,
+    c,
+    Creatures.value,
+    mapMemory.value.tokens,
+    autoMemory.value.mapControl
+  )
+  if (res === null) {
+    targetNote.value = '手动选择目标'
+    markStale()
+    return
+  }
+  moveMemory.value.targetCodes = res.codes
+  targetNote.value = res.note
+  markStale()
+}
+
+function toggleTarget(code: string): void {
+  const list = moveMemory.value.targetCodes
+  const idx = list.indexOf(code)
+  if (idx >= 0) list.splice(idx, 1)
+  else list.push(code)
+  targetNote.value = '已手动调整目标'
+  markStale()
+}
+
+function buildRequest(): PlanRequest | null {
+  const c = caster.value
+  if (!c || !move.value) return null
+  return {
+    program: cloneProgram(program.value),
+    casterCode: c.code(),
+    targetCodes: [...moveMemory.value.targetCodes],
+    params: { ...paramValues.value },
+    moveName: props.moveName,
+    powerIdx: moveMemory.value.selectedPowerIdx,
+    mapControl: autoMemory.value.mapControl,
+    ring: castRing.value
+  }
+}
+
+function runPreview(): void {
+  const req = buildRequest()
+  if (!req) return
+  notice.value = ''
+  lastPlanRequest = req
+  plan.value = previewPlan(req)
+  planStale.value = false
+}
+
+function execute(): void {
+  const req = buildRequest()
+  if (!req) return
+  if (!plan.value || planStale.value || !plan.value.ok || !lastPlanRequest) {
+    runPreview()
+  }
+  const current = plan.value
+  if (!current || !current.ok || !lastPlanRequest) return
+  const result = commitPlan(lastPlanRequest, current.seed)
+  if (!result.ok) {
+    plan.value = result
+    planStale.value = false
+    return
+  }
+  const logText = result.logs.join('\n')
+  if (logText && typeof navigator != 'undefined' && navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(logText).catch(() => {})
+  }
+  plan.value = null
+  planStale.value = true
+  lastPlanRequest = null
+  const endTurnNote = caster.value?.endTurnMarked
+    ? '；已标记本回合立即结束，请点击先攻面板「下一位」推进'
+    : ''
+  notice.value = `已执行（${result.diffs.length} 项变化），可用撤销回退${endTurnNote}`
+}
+
+function editProgram(): void {
+  const p = program.value
+  if (isEmbedded.value || !isBuiltinProgram(p.id)) {
+    openPanel?.('MoveEditorPanel', `move-editor-${p.id}`, `招式编辑 · ${p.name}`, {
+      programId: p.id,
+      program: cloneProgram(p)
+    })
+    return
+  }
+  // 内置示例：自动复制为自定义招式后再编辑
+  const copy = makeProgramCopy(p, '（副本）')
+  openPanel?.('MoveEditorPanel', `move-editor-${copy.id}`, `招式编辑 · ${copy.name}`, { program: copy })
+}
+
+function bindToMove(): void {
+  const m = move.value
+  if (!m) return
+  if (m.auto) {
+    const strip = (p: MoveProgram): string =>
+      JSON.stringify({ ...p, description: undefined })
+    if (strip(m.auto) !== strip(program.value)) {
+      if (
+        !window.confirm(
+          `招式「${m.name}」当前已绑定程序「${m.auto.name}」。确定用「${program.value.name}」覆盖吗？`
+        )
+      ) {
+        return
+      }
+    }
+  }
+  m.auto = cloneProgram(program.value)
+  selectedProgramId.value = EMBEDDED_ID
+  hint.value = `已绑定到招式「${m.name}」，以后施放该招式会自动使用此程序`
+}
+
+function openLibrary(): void {
+  openPanel?.('MoveLibraryPanel', 'panel-move-library', '招式库', {})
+}
+
+// 招式变化时，自动切换到该招式自带的程序（若有），否则沿用上次选择
+watch(
+  () => [props.casterCode, props.moveName] as const,
+  () => {
+    const raw = move.value?.auto ?? null
+    const embedded = raw && raw.schema === IR_SCHEMA ? raw : null
+    if (embedded) {
+      if (selectedProgramId.value !== EMBEDDED_ID) selectedProgramId.value = EMBEDDED_ID
+      return
+    }
+    const valid = options.value.some((o) => o.id == selectedProgramId.value)
+    if (selectedProgramId.value === EMBEDDED_ID || !valid) {
+      const last = autoMemory.value.lastProgramId
+      selectedProgramId.value = options.value.some((o) => o.id == last)
+        ? last
+        : BUILTIN_PROGRAMS[0].id
+    }
+  },
+  { immediate: true }
+)
+
+watch(
+  [() => props.casterCode, () => props.moveName, selectedProgramId],
+  ([, , id]) => {
+    if (id !== EMBEDDED_ID) autoMemory.value.lastProgramId = id
+    hint.value = ''
+    plan.value = null
+    lastPlanRequest = null
+    castRing.value = baseRing.value
+    resetParams()
+    applyAutoTargets()
+  },
+  { immediate: true }
+)
+
+watch(castRing, () => markStale())
+
+watch(
+  () => autoMemory.value.mapControl,
+  () => {
+    if (program.value.target.mode == 'inRange') applyAutoTargets()
+    else markStale()
+  }
+)
+
+watch(paramValues, () => markStale(), { deep: true })
+watch(
+  () => [...moveMemory.value.targetCodes],
+  () => markStale()
+)
+</script>
+
+<template>
+  <div class="auto-cast">
+    <div class="auto-cast-head">
+      <label class="auto-field">
+        <span class="auto-label">自动程序</span>
+        <select v-model="selectedProgramId" class="auto-select">
+          <option v-for="o in options" :key="o.id" :value="o.id">{{ o.label }}</option>
+        </select>
+      </label>
+      <label
+        v-if="baseRing >= 1"
+        class="auto-field auto-field--ring"
+        title="施放环位：可直接输入基础环位或更高环位（最高 12，如 7/8/9 环）；高于基础环位即临时升环——首次伤害默认威力 +10（招式可用 upcastBonus:false 自定义），PP 按环位比例计算"
+      >
+        <span class="auto-label">施放环位（可输入）</span>
+        <span class="auto-ring-row">
+          <input
+            type="number"
+            :min="baseRing"
+            max="12"
+            step="1"
+            class="auto-input auto-input--ring"
+            :value="castRing"
+            @input="setCastRing(($event.target as HTMLInputElement).value)"
+          />
+          <span class="auto-ring-unit">环</span>
+        </span>
+      </label>
+      <label
+        class="auto-map-toggle"
+        title="开启后招式程序可以读取棋子距离/范围来选目标（P1 阶段地图仅只读）；关闭时地图规则退化为按阵营选择"
+      >
+        <input v-model="mapControl" type="checkbox" />
+        <span>控制地图</span>
+      </label>
+      <span class="auto-map-hint">
+        {{ mapControl ? '开：可按距离/范围选目标' : '关：地图规则退化为按阵营' }}
+      </span>
+      <span class="auto-head-actions">
+        <button
+          type="button"
+          class="auto-btn auto-btn-ghost"
+          title="在招式编辑器中打开当前程序"
+          @click="editProgram"
+        >
+          编辑程序
+        </button>
+        <button
+          type="button"
+          class="auto-btn auto-btn-ghost"
+          :disabled="!canRun || isEmbedded"
+          :title="
+            isEmbedded
+              ? '当前招式已绑定此程序'
+              : '把当前程序写入该招式（内嵌保存）；若招式已有不同程序会先确认覆盖'
+          "
+          @click="bindToMove"
+        >
+          绑定到招式
+        </button>
+        <button
+          type="button"
+          class="auto-btn auto-btn-ghost"
+          title="打开招式库管理自定义招式程序"
+          @click="openLibrary"
+        >
+          招式库
+        </button>
+      </span>
+    </div>
+
+    <p v-if="program.description" class="auto-desc">{{ program.description }}</p>
+    <p v-if="baseRing === 0" class="auto-desc">戏法（0 环）：不能升环施放。</p>
+    <p v-if="legacyEmbedded" class="auto-hint">
+      该招式内嵌的是旧版（积木/DSL）程序，已停止支持：请从上方选择新的代码版程序，或打开招式编辑器重写后「绑定到招式」。
+    </p>
+    <p v-if="upcast > 0" class="auto-hint">
+      临时升环 +{{ upcast }}：首次伤害威力默认 +10（招式若自定义了升环效应则不叠加）；PP 按环位比例计算。
+      <template v-if="castRing > maxRingOfCaster">
+        （提示：已超过施法者最大环位 {{ maxRingOfCaster }}，推演时会给出来源提示）
+      </template>
+    </p>
+    <p v-if="hint" class="auto-hint">{{ hint }}</p>
+
+    <div v-if="(program.params ?? []).length > 0" class="auto-params">
+      <span class="auto-section-title">施放参数</span>
+      <label v-for="p in program.params" :key="p.key" class="auto-param">
+        <span>{{ p.label || p.key }}</span>
+        <input
+          v-if="p.type == 'number'"
+          v-model.number="paramValues[p.key]"
+          type="number"
+          class="auto-input"
+        />
+        <input v-else-if="p.type == 'bool'" v-model="paramValues[p.key]" type="checkbox" />
+        <input v-else v-model="paramValues[p.key]" type="text" class="auto-input" />
+      </label>
+    </div>
+
+    <div class="auto-targets">
+      <div class="auto-targets-head">
+        <span class="auto-section-title">目标</span>
+        <span class="auto-target-note">{{ targetNote || '请选择目标' }}</span>
+        <button
+          type="button"
+          class="auto-btn auto-btn-ghost"
+          title="按招式程序的目标规则重新选择目标，会覆盖当前手动选择"
+          @click="applyAutoTargets"
+        >
+          自动选目标（覆盖当前选择）
+        </button>
+      </div>
+      <div class="auto-target-list">
+        <button
+          v-for="c in Creatures"
+          :key="c.code()"
+          type="button"
+          class="auto-target-chip"
+          :class="{ active: isSelected(c.code()) }"
+          :title="`${c.name()}（${c.code()}）`"
+          @click="toggleTarget(c.code())"
+        >
+          <span
+            class="auto-target-dot"
+            :style="{ backgroundColor: factionColor[c.faction] ?? '#888' }"
+          ></span>
+          <span class="auto-target-name">{{ c.name() }}</span>
+          <span class="auto-target-hp">{{ showHP([c.currentHP, c.tempHP]) }}/{{ c.maxHP() }}</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="auto-actions">
+      <button
+        type="button"
+        class="auto-btn"
+        :disabled="!canRun"
+        title="在克隆世界上预览结果，不改变真实状态"
+        @click="runPreview"
+      >
+        推演
+      </button>
+      <button
+        type="button"
+        class="auto-btn auto-btn-primary"
+        :disabled="!canRun"
+        title="按当前程序在真实世界执行并结算消耗，写入历史（可用撤销回退）"
+        @click="execute"
+      >
+        执行（可撤销）
+      </button>
+      <span v-if="notice" class="auto-notice">{{ notice }}</span>
+      <span v-else-if="planStale && plan" class="auto-stale">配置已变更，请重新推演</span>
+    </div>
+
+    <PlanView :plan="plan" />
+  </div>
+</template>
+
+<style scoped>
+.auto-cast {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+  margin-top: 0.25em;
+}
+
+.auto-cast-head {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 0.5em 0.75em;
+}
+
+.auto-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2em;
+  min-width: 12em;
+}
+
+.auto-label,
+.auto-section-title {
+  color: var(--theme-text-muted);
+  font-size: 12px;
+}
+
+.auto-section-title {
+  font-weight: 500;
+}
+
+.auto-select,
+.auto-input {
+  background: var(--theme-surface);
+  color: var(--theme-text);
+  border: 1px solid var(--theme-border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 13px;
+  max-width: 100%;
+}
+
+.auto-input {
+  width: 6.5em;
+}
+
+.auto-input--ring {
+  width: 4.6em;
+}
+
+.auto-ring-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.auto-ring-unit {
+  font-size: 12px;
+  color: var(--theme-text-muted);
+}
+
+.auto-map-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  font-size: 13px;
+  padding: 4px 8px;
+  border: 1px solid var(--theme-border);
+  border-radius: 6px;
+  background: var(--theme-surface);
+  cursor: pointer;
+}
+
+.auto-map-hint {
+  font-size: 12px;
+  color: var(--theme-text-muted);
+  padding-bottom: 4px;
+}
+
+.auto-head-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-left: auto;
+}
+
+.auto-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--theme-text-muted);
+  line-height: 1.5;
+}
+
+.auto-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--theme-success-text, #1c6b2e);
+  background: var(--theme-success-bg, #e7f6ea);
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+
+.auto-params {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5em 0.9em;
+  padding: 6px 8px;
+  border: 1px solid var(--theme-border);
+  border-radius: 8px;
+  background: var(--theme-bg-soft);
+}
+
+.auto-param {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  font-size: 13px;
+}
+
+.auto-targets {
+  border: 1px solid var(--theme-border);
+  border-radius: 8px;
+  padding: 8px;
+  background: var(--theme-bg-soft);
+}
+
+.auto-targets-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5em;
+  margin-bottom: 6px;
+}
+
+.auto-target-note {
+  font-size: 12px;
+  color: var(--theme-text-muted);
+  flex: 1;
+  min-width: 8em;
+}
+
+.auto-target-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.auto-target-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid var(--theme-border);
+  border-radius: 999px;
+  background: var(--theme-surface);
+  color: var(--theme-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.auto-target-chip:hover {
+  background: var(--theme-hover);
+}
+
+.auto-target-chip.active {
+  border-color: var(--theme-accent);
+  background: var(--theme-accent-soft);
+}
+
+.auto-target-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.auto-target-hp {
+  color: var(--theme-text-muted);
+}
+
+.auto-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5em;
+}
+
+.auto-btn {
+  border: 1px solid var(--theme-border);
+  background: var(--theme-surface);
+  color: var(--theme-text);
+  border-radius: 6px;
+  padding: 5px 14px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.auto-btn:hover:not(:disabled) {
+  background: var(--theme-hover);
+}
+
+.auto-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.auto-btn-primary {
+  border-color: var(--theme-accent);
+  background: var(--theme-accent);
+  color: #fff;
+}
+
+.auto-btn-primary:hover:not(:disabled) {
+  background: var(--theme-accent);
+  filter: brightness(1.08);
+}
+
+.auto-btn-ghost {
+  padding: 3px 9px;
+  font-size: 12px;
+}
+
+.auto-notice {
+  font-size: 12px;
+  color: var(--theme-text-muted);
+}
+
+.auto-stale {
+  font-size: 12px;
+  color: var(--theme-text-muted);
+}
+</style>

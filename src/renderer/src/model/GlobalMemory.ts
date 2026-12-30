@@ -244,6 +244,8 @@ export interface MapToken {
   color: string
   /** Visual scale of the token artwork. Does not change its grid footprint. */
   imageScale?: number
+  /** 高度层（米）：正数 = 高空，负数 = 地下，0 = 地面；缺省视为 0 */
+  elevation?: number
 }
 
 export type MapAssetUsage = 'unused' | 'token' | 'background' | 'both' | 'portrait'
@@ -939,14 +941,18 @@ function addPositiveLayers(
   }
 }
 
-function attackerWeatherClimateLayers(creature: Creature | null): Record<string, number> {
+function attackerWeatherClimateLayers(
+  creature: Creature | null,
+  env: EnvMemory = envMemory.value,
+  map: MapMemory = mapMemory.value
+): Record<string, number> {
   const layers: Record<string, number> = {}
-  addPositiveLayers(layers, envMemory.value.climateBase)
-  addPositiveLayers(layers, envMemory.value.weatherLayers)
+  addPositiveLayers(layers, env.climateBase)
+  addPositiveLayers(layers, env.weatherLayers)
   if (creature) {
     addPositiveLayers(
       layers,
-      fieldLayersForCreature(creature, mapMemory.value),
+      fieldLayersForCreature(creature, map),
       new Set(['天气', '基本气候'])
     )
   }
@@ -955,16 +961,18 @@ function attackerWeatherClimateLayers(creature: Creature | null): Record<string,
 
 function activeFieldLayers(
   creature: Creature | null = null,
-  includeGlobal = true
+  includeGlobal = true,
+  env: EnvMemory = envMemory.value,
+  map: MapMemory = mapMemory.value
 ): Record<string, number> {
   const layers: Record<string, number> = {}
   const fieldCategories = new Set(['背景场地', '普通场地'])
   if (includeGlobal) {
-    addPositiveLayers(layers, envMemory.value.fieldLayers, fieldCategories)
-    addPositiveLayers(layers, envMemory.value.surfaceLayers, fieldCategories)
+    addPositiveLayers(layers, env.fieldLayers, fieldCategories)
+    addPositiveLayers(layers, env.surfaceLayers, fieldCategories)
   }
   if (creature) {
-    addPositiveLayers(layers, fieldLayersForCreature(creature, mapMemory.value), fieldCategories)
+    addPositiveLayers(layers, fieldLayersForCreature(creature, map), fieldCategories)
   }
   return layers
 }
@@ -986,10 +994,12 @@ function fieldClimateEffective(climateName: string, fieldLayers: Record<string, 
 export function envTypeMdfContributions(
   elements: string[],
   attacker: Creature | null = null,
-  defender: Creature | null = attacker
+  defender: Creature | null = attacker,
+  env: EnvMemory = envMemory.value,
+  map: MapMemory = mapMemory.value
 ): EnvModifierContribution[] {
   const result: EnvModifierContribution[] = []
-  const weatherClimateLayers = attackerWeatherClimateLayers(attacker)
+  const weatherClimateLayers = attackerWeatherClimateLayers(attacker, env, map)
 
   // 天气和基本气候按攻击者所在位置计算。
   for (const c of ClimateStates) {
@@ -1006,7 +1016,7 @@ export function envTypeMdfContributions(
   }
 
   // 背景场地和普通场地按受击者所在位置计算；面板场地为全局场地。
-  const fieldLayers = activeFieldLayers(defender)
+  const fieldLayers = activeFieldLayers(defender, true, env, map)
   for (const [name, layers] of Object.entries(fieldLayers)) {
     const state = getEnvState(name)
     if (!state || state.category == '天气' || state.category == '基本气候') continue
@@ -1025,9 +1035,11 @@ export function envTypeMdfContributions(
 export function envTypeMdfTotal(
   elements: string[],
   attacker: Creature | null = null,
-  defender: Creature | null = attacker
+  defender: Creature | null = attacker,
+  env: EnvMemory = envMemory.value,
+  map: MapMemory = mapMemory.value
 ): number {
-  return envTypeMdfContributions(elements, attacker, defender).reduce(
+  return envTypeMdfContributions(elements, attacker, defender, env, map).reduce(
     (sum, item) => sum + item.value,
     0
   )
@@ -1036,10 +1048,12 @@ export function envTypeMdfTotal(
 export function envEffectIntensityContributions(
   elemType: string,
   attacker: Creature | null = null,
-  defender: Creature | null = null
+  defender: Creature | null = null,
+  env: EnvMemory = envMemory.value,
+  map: MapMemory = mapMemory.value
 ): EnvModifierContribution[] {
   const result: EnvModifierContribution[] = []
-  const weatherClimateLayers = attackerWeatherClimateLayers(attacker)
+  const weatherClimateLayers = attackerWeatherClimateLayers(attacker, env, map)
 
   for (const c of ClimateStates) {
     const layers = fieldClimateEffective(c.name, weatherClimateLayers)
@@ -1051,7 +1065,7 @@ export function envEffectIntensityContributions(
     }
   }
 
-  const fieldLayers = activeFieldLayers(defender)
+  const fieldLayers = activeFieldLayers(defender, true, env, map)
   for (const [name, layers] of Object.entries(fieldLayers)) {
     if (layers < 5) continue
     const state = getEnvState(name)
@@ -1076,8 +1090,13 @@ export function envEffectIntensityContributions(
   return result
 }
 
-export function envEffectIntensity(elemType: string, creature: Creature | null = null): number {
-  return envEffectIntensityContributions(elemType, creature).reduce(
+export function envEffectIntensity(
+  elemType: string,
+  creature: Creature | null = null,
+  env: EnvMemory = envMemory.value,
+  map: MapMemory = mapMemory.value
+): number {
+  return envEffectIntensityContributions(elemType, creature, null, env, map).reduce(
     (sum, item) => sum + item.value,
     0
   )
@@ -1085,11 +1104,13 @@ export function envEffectIntensity(elemType: string, creature: Creature | null =
 
 export function localFieldEffectIntensityContributions(
   elemType: string,
-  defender: Creature | null
+  defender: Creature | null,
+  env: EnvMemory = envMemory.value,
+  map: MapMemory = mapMemory.value
 ): EnvModifierContribution[] {
   if (!defender) return []
-  const all = envEffectIntensityContributions(elemType, null, defender)
-  const global = envEffectIntensityContributions(elemType, null, null)
+  const all = envEffectIntensityContributions(elemType, null, defender, env, map)
+  const global = envEffectIntensityContributions(elemType, null, null, env, map)
   const globalByKey = new Map(global.map((item) => [`${item.source}:${item.name}`, item.value]))
   return all
     .map((item) => ({
@@ -1822,7 +1843,7 @@ export function applyAttackResult(): void {
   moveUseCharge()
 }
 
-export function applyHealResult(): void {
+export function applyHealResult(skipCharge = false): void {
   if (battleMemory.value.attacker == null || battleMemory.value.defender == null) {
     return
   }
@@ -1830,10 +1851,10 @@ export function applyHealResult(): void {
   battleMemory.value.attacker.takePP(-battleMemoryHeal.value.costPP)
   battleMemory.value.defender.takeHP([healCalc(), 0])
   battleMemoryHeal.value.costPP = 0
-  moveUseCharge()
+  if (!skipCharge) moveUseCharge()
 }
 
-export function applyHealShieldResult(): void {
+export function applyHealShieldResult(skipCharge = false): void {
   if (battleMemory.value.attacker == null || battleMemory.value.defender == null) {
     return
   }
@@ -1841,10 +1862,10 @@ export function applyHealShieldResult(): void {
   battleMemory.value.attacker.takePP(-battleMemoryHeal.value.costPP)
   battleMemory.value.defender.takeHP([0, healShieldCalc()], 1, battleMemoryHeal.value.stackShield)
   battleMemoryHeal.value.costPP = 0
-  moveUseCharge()
+  if (!skipCharge) moveUseCharge()
 }
 
-export function applyStatusResult(): void {
+export function applyStatusResult(skipCharge = false): void {
   if (battleMemory.value.defender == null) {
     return
   }
@@ -1857,10 +1878,10 @@ export function applyStatusResult(): void {
     normalizedShieldDamageRatio(battleMemoryStatus.value)
   )
   battleMemoryStatus.value.costPP = 0
-  moveUseCharge()
+  if (!skipCharge) moveUseCharge()
 }
 
-export function applyHealStatusResult(): void {
+export function applyHealStatusResult(skipCharge = false): void {
   if (battleMemory.value.defender == null) {
     return
   }
@@ -1870,10 +1891,10 @@ export function applyHealStatusResult(): void {
   }
   battleMemory.value.defender.takeHP([statusCalc(true), 0])
   battleMemoryStatus.value.costPP = 0
-  moveUseCharge()
+  if (!skipCharge) moveUseCharge()
 }
 
-export function applyHealShieldStatusResult(): void {
+export function applyHealShieldStatusResult(skipCharge = false): void {
   if (battleMemory.value.defender == null) {
     return
   }
@@ -1883,7 +1904,7 @@ export function applyHealShieldStatusResult(): void {
   }
   battleMemory.value.defender.takeHP([0, statusCalc(true)], 1, battleMemoryStatus.value.stackShield)
   battleMemoryStatus.value.costPP = 0
-  moveUseCharge()
+  if (!skipCharge) moveUseCharge()
 }
 
 export function getAttackAdvantage(mod: string): number {
@@ -1926,7 +1947,46 @@ export function currentMove(): Move {
 }
 
 export function moveUseCharge(): void {
-  if (battleMemory.value.attacker != null && currentMove().maxCharge > 0) {
-    currentMove().charge -= 1
-  }
+  if (battleMemory.value.attacker == null) return
+  const mv = currentMove()
+  if (mv.maxCharge > 0) mv.charge = Math.max(0, mv.charge - 1)
+  if (mv.cooldownTurns > 0) mv.cooldownLeft = mv.cooldownTurns
 }
+
+/** 自动招式的延迟效果队列记录（纯 JSON，随 AutoMemory 存档与推演克隆） */
+export interface PendingEffectRecord {
+  id: string
+  label: string
+  casterCode: string
+  targetCodes: string[]
+  /** 剩余轮数/回合数（到期时触发并从队列移除） */
+  remaining: number
+  /** round = 按轮（onRoundStart 递减）；turn = 按施法者自身回合（onTurnStart 递减） */
+  unit: 'round' | 'turn'
+  /** 排入队列时的招式程序快照（automation/ir 的 MoveProgram） */
+  program: unknown
+  /** 到期要执行的回调源码（delay() 传入函数的 toString） */
+  code: string
+  /** 到期要执行的本招式自定义函数名（推荐替代 code 闭包序列化） */
+  fnName?: string
+  /** 传给 fnName 的参数列表 */
+  fnArgs?: unknown[]
+  moveName: string
+  powerIdx: number
+  powerOverride?: unknown
+  ring?: number
+  baseRing?: number
+  params?: Record<string, number | boolean | string>
+  moveKey?: string
+}
+
+/** 「自动招式」模块的跨生物/跨招式状态（随存档与历史快照一起保存） */
+export class AutoMemory {
+  battleVars: Record<string, number | boolean | string> = {}
+  moveVars: Record<string, Record<string, number | boolean | string>> = {}
+  mapControl: boolean = false
+  lastProgramId: string = ''
+  pendingEffects: PendingEffectRecord[] = []
+}
+
+export const autoMemory = ref<AutoMemory>(new AutoMemory())

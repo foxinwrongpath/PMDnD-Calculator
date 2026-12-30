@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 
 export interface SidebarItem {
   label: string
@@ -17,28 +17,36 @@ export interface SidebarGroup {
   items?: SidebarItem[]
 }
 
-const props = defineProps<{
-  groups: SidebarGroup[]
-  homeLabel: string
-  homeActive: boolean
-  openedActions: ReadonlySet<string>
-  activeAction: string
-}>()
+const props = withDefaults(
+  defineProps<{
+    groups: SidebarGroup[]
+    footerGroups?: SidebarGroup[]
+    homeLabel: string
+    homeActive: boolean
+    openedActions: ReadonlySet<string>
+    activeAction: string
+  }>(),
+  { footerGroups: () => [] }
+)
 
 const emit = defineEmits<{ select: [action: string] }>()
 const expanded = ref(localStorage.getItem('scene-sidebar-expanded') != 'false')
-const openGroups = ref(new Set<string>())
+const openGroups = ref(new Set<string>(['常用']))
 
 const groupIcons: Record<string, string> = {
+  常用: '★',
   编辑: '✎',
   角色: '♟',
   战斗: '⚔',
   检定: '✓',
   场景: '▧',
   工具: '⌘',
+  资料: '◇',
   查阅: '◇',
   关于: 'i',
-  存档: '▣'
+  存档: '▣',
+  设置: '⚙',
+  快捷键帮助: '?'
 }
 
 function toggleExpanded(): void {
@@ -87,6 +95,19 @@ function groupIsOpened(group: SidebarGroup): boolean {
 function groupIsActive(group: SidebarGroup): boolean {
   return actionIsActive(group.action) || !!group.items?.some(itemIsActive)
 }
+
+watch(
+  () => [props.activeAction, [...props.openedActions].sort().join('|')],
+  () => {
+    const allGroups = [...props.groups, ...props.footerGroups]
+    for (const group of allGroups) {
+      if (group.items?.some((item) => itemIsActive(item) || itemIsOpened(item))) {
+        openGroups.value.add(group.label)
+      }
+    }
+  },
+  { immediate: true }
+)
 </script>
 
 <template>
@@ -121,6 +142,16 @@ function groupIsActive(group: SidebarGroup): boolean {
         >
           <span class="sidebar-icon" aria-hidden="true">⌂</span>
           <span v-if="expanded" class="sidebar-label">{{ homeLabel }}</span>
+        </button>
+        <button
+          type="button"
+          class="sidebar-primary-button sidebar-search-button"
+          title="搜索或跳转（Ctrl/⌘+K）"
+          @click="emit('select', 'command-palette')"
+        >
+          <span class="sidebar-icon" aria-hidden="true">⌕</span>
+          <span v-if="expanded" class="sidebar-label">搜索或跳转</span>
+          <span v-if="expanded" class="sidebar-shortcut">Ctrl/⌘+K</span>
         </button>
       </div>
 
@@ -200,6 +231,100 @@ function groupIsActive(group: SidebarGroup): boolean {
         </div>
       </section>
     </nav>
+
+    <div class="sidebar-footer">
+      <section
+        v-for="group in footerGroups"
+        :key="`footer-${group.label}`"
+        class="sidebar-group sidebar-group--footer"
+      >
+        <button
+          v-if="group.action"
+          type="button"
+          class="sidebar-group-heading sidebar-group-heading--action"
+          :class="{ active: groupIsActive(group) }"
+          :title="group.shortcut ? `${group.label}（${group.shortcut}）` : group.label"
+          @click="selectGroup(group)"
+        >
+          <span class="sidebar-icon" aria-hidden="true">{{ groupIcons[group.label] ?? '•' }}</span>
+          <span v-if="expanded" class="sidebar-label">{{ group.label }}</span>
+          <span v-if="expanded && group.shortcut" class="sidebar-shortcut">{{ group.shortcut }}</span>
+        </button>
+        <button
+          v-else
+          type="button"
+          class="sidebar-group-heading"
+          :class="{
+            opened: groupIsOpened(group),
+            active: groupIsActive(group)
+          }"
+          :title="group.shortcut ? `${group.label}（${group.shortcut}）` : group.label"
+          :aria-expanded="group.items?.length ? openGroups.has(group.label) : undefined"
+          @click="selectGroup(group)"
+        >
+          <span class="sidebar-icon" aria-hidden="true">{{ groupIcons[group.label] ?? '•' }}</span>
+          <span v-if="expanded" class="sidebar-label">{{ group.label }}</span>
+          <span v-if="expanded && group.shortcut" class="sidebar-shortcut">{{ group.shortcut }}</span>
+          <span
+            v-if="expanded && group.items?.length"
+            class="sidebar-group-chevron"
+            :class="{ open: openGroups.has(group.label) }"
+            aria-hidden="true"
+          >›</span>
+        </button>
+
+        <div
+          v-if="expanded && group.items?.length && openGroups.has(group.label)"
+          class="sidebar-items sidebar-items--footer"
+        >
+          <template v-for="(item, index) in group.items" :key="`footer-${group.label}-${index}`">
+            <div v-if="item.separator" class="sidebar-separator" />
+            <details v-else-if="item.children?.length" class="sidebar-nested">
+              <summary
+                :class="{
+                  disabled: item.disabled,
+                  opened: itemIsOpened(item),
+                  active: itemIsActive(item)
+                }"
+              >
+                <span>{{ item.label }}</span>
+                <span class="sidebar-item-meta">
+                  <span v-if="item.shortcut" class="sidebar-shortcut">{{ item.shortcut }}</span>
+                  <span class="sidebar-chevron">›</span>
+                </span>
+              </summary>
+              <button
+                v-for="(child, childIndex) in item.children"
+                :key="childIndex"
+                type="button"
+                class="sidebar-child-item"
+                :class="{ opened: itemIsOpened(child), active: itemIsActive(child) }"
+                :disabled="child.disabled"
+                :aria-current="itemIsActive(child) ? 'page' : undefined"
+                :title="child.shortcut ? `${child.label}（${child.shortcut}）` : child.label"
+                @click="selectItem(child)"
+              >
+                <span>{{ child.label }}</span>
+                <span v-if="child.shortcut" class="sidebar-shortcut">{{ child.shortcut }}</span>
+              </button>
+            </details>
+            <button
+              v-else
+              type="button"
+              class="sidebar-item"
+              :class="{ opened: itemIsOpened(item), active: itemIsActive(item) }"
+              :disabled="item.disabled"
+              :aria-current="itemIsActive(item) ? 'page' : undefined"
+              :title="item.shortcut ? `${item.label}（${item.shortcut}）` : item.label"
+              @click="selectItem(item)"
+            >
+              <span>{{ item.label }}</span>
+              <span v-if="item.shortcut" class="sidebar-shortcut">{{ item.shortcut }}</span>
+            </button>
+          </template>
+        </div>
+      </section>
+    </div>
   </aside>
 </template>
 
@@ -353,6 +478,17 @@ function groupIsActive(group: SidebarGroup): boolean {
 .sidebar-primary-button.active {
   background: #e8e5f6;
   color: #493c88;
+}
+
+.sidebar-search-button {
+  min-height: 36px;
+  color: #5d6575;
+  font-weight: 600;
+}
+
+.sidebar-search-button .sidebar-icon {
+  color: #6652be;
+  font-size: 19px;
 }
 
 .sidebar-icon {
@@ -519,6 +655,48 @@ function groupIsActive(group: SidebarGroup): boolean {
   height: 1px;
   margin: 4px 7px;
   background: #dfe2e9;
+}
+
+.sidebar-footer {
+  flex: 0 0 auto;
+  max-height: 58%;
+  padding: 6px 8px 8px;
+  overflow-y: auto;
+  border-top: 1px solid #dfe3eb;
+  background: rgba(246, 247, 251, 0.92);
+  scrollbar-width: thin;
+}
+
+.sidebar-group--footer {
+  padding-top: 1px;
+}
+
+.sidebar-group--footer .sidebar-items {
+  margin-bottom: 4px;
+}
+
+.sidebar-items--footer {
+  max-height: 32vh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.scene-sidebar--collapsed .sidebar-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 4px;
+}
+
+.scene-sidebar--collapsed .sidebar-group--footer {
+  width: 100%;
+}
+
+.scene-sidebar--collapsed .sidebar-group--footer .sidebar-group-heading {
+  justify-content: center;
+  padding-right: 0;
+  padding-left: 0;
 }
 
 @media (pointer: coarse) and (orientation: landscape) {

@@ -26,6 +26,8 @@ import FieldEditPanel from '../panels/FieldEditPanel.vue'
 import SettingsPanel from '../panels/SettingsPanel.vue'
 import TacticalMapPanel from '../panels/TacticalMapPanel.vue'
 import ReferencePanel from '../panels/ReferencePanel.vue'
+import MoveLibraryPanel from '../panels/MoveLibraryPanel.vue'
+import MoveEditorPanel from '../panels/MoveEditorPanel.vue'
 import DockviewPanelTab from './DockviewPanelTab.vue'
 
 const emit = defineEmits<{ ready: [event: DockviewReadyEvent] }>()
@@ -59,7 +61,9 @@ const dockviewComponents = {
   FieldEditPanel,
   SettingsPanel,
   TacticalMapPanel,
-  ReferencePanel
+  ReferencePanel,
+  MoveLibraryPanel,
+  MoveEditorPanel
 }
 </script>
 

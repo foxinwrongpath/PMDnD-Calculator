@@ -12,6 +12,7 @@ import {
   StatusMemory,
   SurviveMemory,
   ToolsMemory,
+  autoMemory,
   battleMemory,
   battleMemoryHeal,
   battleMemoryStatus,
@@ -28,6 +29,12 @@ import {
   toolsMemory
 } from './model/GlobalMemory'
 import ContextMenu from './components/ContextMenu.vue'
+import ToastHost from './components/ToastHost.vue'
+import ShortcutHelpDialog from './components/ShortcutHelpDialog.vue'
+import CommandPalette from './components/CommandPalette.vue'
+import type { PaletteCommand } from './commandPalette'
+import type { SerializedDockview } from 'dockview-core'
+import { showToast } from './toast'
 import type { ContextMenuAction } from './components/ContextMenu.vue'
 import { drawCanvasLabel } from './utils'
 import SceneSidebar from './components/SceneSidebar.vue'
@@ -38,25 +45,10 @@ import { readCardFromXlsx } from './model/CardReader'
 import { extractCharacterSheetPngs, type XlsxSheetImage } from './model/XlsxImages'
 import * as xlsx from 'xlsx'
 import ESSerializer from 'esserializer'
-import {
-  Ability,
-  Attribute,
-  BattleAbility,
-  ElemType,
-  Equipment,
-  ExtraResist,
-  Feature,
-  Item,
-  Move,
-  MovePower,
-  Profile,
-  Race,
-  Relative,
-  SizeAbility,
-  Skill,
-  Status
-} from './model/DataType'
-import { ResistManager, StatusManager } from './model/StatusManager'
+import { ESS_CLASSES } from './model/essClasses'
+import { consumeHistoryLabel } from './automation/historyLabel'
+import { registerSceneOps } from './automation/sceneOps'
+import { registerStatusesFromCreatures } from './automation/customStatus'
 import {
   assetUsesToken,
   normalizeMapAssets,
@@ -120,11 +112,9 @@ const calculatorHomeVisible = ref(true)
 const openPanelCount = ref(0)
 const openPanelIds = ref<ReadonlySet<string>>(new Set())
 const activePanelId = ref('')
-const calculatorHomeButtonLabel = computed(() =>
-  calculatorHomeVisible.value && openPanelCount.value > 0
-    ? `返回标签页（${openPanelCount.value}）`
-    : '工作台首页'
-)
+const calculatorHomeButtonLabel = '工作台首页'
+const shortcutHelpOpen = ref(false)
+const paletteOpen = ref(false)
 
 // ── Dockview ──
 const { dockviewApi, onDockviewReady, scheduleKeepFloatingPanelsReachable, cleanupDockview } =
@@ -415,6 +405,7 @@ function handleDockviewReady(event: DockviewReadyEvent): void {
     event.api.onDidLayoutChange(() => {
       rememberTrackedFloatingBounds()
       syncOpenPanelState()
+      saveDockLayoutSoon()
     }),
     event.api.onDidActivePanelChange(() => syncOpenPanelState()),
     event.api.onDidAddPanel((panel) => {
@@ -426,6 +417,10 @@ function handleDockviewReady(event: DockviewReadyEvent): void {
     event.api.onDidRemovePanel(() => nextTick(syncOpenPanelState))
   ]
   syncOpenPanelState()
+  if (restoreDockLayout()) {
+    syncOpenPanelState()
+    nextTick(() => fitCanvas())
+  }
   nextTick(rememberTrackedFloatingBounds)
 }
 
@@ -622,7 +617,14 @@ function openStatusPanelForCode(code: string): void {
   if (!creature) return
   statusMemory.value.cur = creature
   creature.shallowRefresh()
-  openPanel('StatusPanel', `status-${code}`, `${creature.name()} [${code}] · 状态`, { code })
+  const existing = dockviewApi.value?.getPanel('panel-status')
+  if (existing) {
+    calculatorHomeVisible.value = false
+    existing.api.updateParameters({ code })
+    existing.focus()
+    return
+  }
+  openPanel('StatusPanel', 'panel-status', '状态管理', { code })
 }
 
 function togglePanel(
@@ -639,6 +641,127 @@ function togglePanel(
     return
   }
   openPanel(component, id, title, params)
+}
+
+type LayoutPresetId = 'battle' | 'prep' | 'map'
+
+function saveDockLayoutSoon(): void {
+  if (dockLayoutSaveTimer) window.clearTimeout(dockLayoutSaveTimer)
+  dockLayoutSaveTimer = window.setTimeout(() => {
+    dockLayoutSaveTimer = null
+    const api = dockviewApi.value
+    if (!api) return
+    try {
+      localStorage.setItem(dockLayoutStorageKey, JSON.stringify(api.toJSON()))
+    } catch {
+      // 存储不可用时忽略布局持久化失败
+    }
+  }, 300)
+}
+
+function restoreDockLayout(): boolean {
+  const api = dockviewApi.value
+  if (!api) return false
+  const raw = localStorage.getItem(dockLayoutStorageKey)
+  if (!raw) return false
+  try {
+    const data = JSON.parse(raw) as Partial<SerializedDockview>
+    if (!data?.panels || Object.keys(data.panels).length == 0) return false
+    api.fromJSON(data as SerializedDockview)
+    calculatorHomeVisible.value = false
+    return true
+  } catch (err) {
+    console.warn('恢复工作区布局失败，已使用空白布局', err)
+    try {
+      api.clear()
+    } catch {
+      // 忽略清理失败
+    }
+    return false
+  }
+}
+
+function addPanelAt(
+  component: string,
+  id: string,
+  title: string,
+  params: Record<string, unknown>,
+  position?: {
+    referencePanel: string
+    direction: 'left' | 'right' | 'above' | 'below'
+  }
+): void {
+  const api = dockviewApi.value
+  if (!api) return
+  const preset = panelSizePresets[component] ?? defaultPanelSizePreset
+  registerPanel(component, id, title, params)
+  const referencePanel = position ? api.getPanel(position.referencePanel) : undefined
+  api.addPanel({
+    id,
+    component,
+    title,
+    params,
+    minimumWidth: preset.minWidth,
+    minimumHeight: preset.minHeight,
+    ...(referencePanel && position
+      ? { position: { referencePanel, direction: position.direction } }
+      : {})
+  })
+}
+
+function applyLayoutPreset(preset: LayoutPresetId): void {
+  const api = dockviewApi.value
+  if (!api) return
+  if (!calculatorMode.value) setWorkspaceMode('calculator')
+  panelRegistry.clear()
+  api.clear()
+
+  if (preset == 'battle') {
+    addPanelAt('InitiativePanel', 'panel-initiative', '先攻', {})
+    addPanelAt('MultiTargetPanel', 'panel-multi', '施法', {}, {
+      referencePanel: 'panel-initiative',
+      direction: 'below'
+    })
+    addPanelAt('CharacterListPanel', 'panel-chars', '角色列表', {}, {
+      referencePanel: 'panel-multi',
+      direction: 'right'
+    })
+    api.getPanel('panel-multi')?.focus()
+    nextTick(() => {
+      api.getPanel('panel-initiative')?.group.api.setSize({ height: 180 })
+      api.getPanel('panel-chars')?.group.api.setSize({ width: 320 })
+      fitCanvas()
+    })
+  } else if (preset == 'prep') {
+    addPanelAt('CharacterListPanel', 'panel-chars', '角色列表', {})
+    addPanelAt('ReferencePanel', 'panel-reference', '规则查阅', {}, {
+      referencePanel: 'panel-chars',
+      direction: 'right'
+    })
+    api.getPanel('panel-reference')?.focus()
+    nextTick(() => {
+      api.getPanel('panel-chars')?.group.api.setSize({ width: 340 })
+    })
+  } else {
+    addPanelAt('InitiativePanel', 'panel-initiative', '先攻', {})
+    addPanelAt('TacticalMapPanel', 'panel-map', '战术地图', {}, {
+      referencePanel: 'panel-initiative',
+      direction: 'below'
+    })
+    api.getPanel('panel-map')?.focus()
+    nextTick(() => {
+      api.getPanel('panel-initiative')?.group.api.setSize({ height: 150 })
+      fitCanvas()
+    })
+  }
+
+  activeLayoutPreset.value = preset
+  localStorage.setItem(layoutPresetStorageKey, preset)
+  calculatorHomeVisible.value = false
+  nextTick(() => {
+    calculatorHomeVisible.value = false
+  })
+  saveDockLayoutSoon()
 }
 
 function openFieldEditorForDrawing(idx: number): void {
@@ -679,6 +802,7 @@ function centerOnToken(code: string): void {
 }
 provide('centerOnToken', centerOnToken)
 provide('requestSceneDraw', draw)
+provide('historyUndo', () => undoHistory())
 
 function prepareBattlePanelFromCastingTargets(): void {
   const attackerCode = battleMemory.value.attacker?.code()
@@ -701,6 +825,39 @@ function prepareBattlePanelFromCastingTargets(): void {
 const xlsxFileInput = ref<HTMLInputElement | null>(null)
 const quickSaveSlots = ref<QuickSaveSlotInfo[]>([])
 const history = new HistoryManager()
+const isDirty = ref(false)
+const lastSavedAt = ref<number | null>(null)
+const layoutPresetStorageKey = 'pmdnd-calculator-layout-preset'
+const dockLayoutStorageKey = 'pmdnd-calculator-dock-layout-v1'
+const activeLayoutPreset = ref(localStorage.getItem(layoutPresetStorageKey) ?? '')
+let dockLayoutSaveTimer: number | null = null
+
+const saveStatusLabel = computed(() => {
+  if (isDirty.value) return '未保存'
+  return lastSavedAt.value ? '已保存' : '新会话'
+})
+
+const saveStatusText = computed(() => {
+  if (isDirty.value) return '有未保存更改'
+  if (lastSavedAt.value) {
+    const date = new Date(lastSavedAt.value)
+    const pad = (value: number) => String(value).padStart(2, '0')
+    return `上次保存 ${pad(date.getHours())}:${pad(date.getMinutes())}`
+  }
+  return '尚未保存'
+})
+
+const recentQuickSaves = computed(() =>
+  quickSaveSlots.value
+    .filter((slot) => slot.exists && slot.updatedAt)
+    .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+    .slice(0, 3)
+)
+
+function markSaved(): void {
+  isDirty.value = false
+  lastSavedAt.value = Date.now()
+}
 
 function currentQuickSlots(): QuickSaveSlotInfo[] {
   if (quickSaveSlots.value.length > 0) return quickSaveSlots.value
@@ -708,43 +865,34 @@ function currentQuickSlots(): QuickSaveSlotInfo[] {
 }
 
 const menuGroups = computed(() => {
-  const slots = currentQuickSlots()
   const statusPanelItems = Creatures.value.map((creature) => ({
     label: `${creature.name()} · ${creature.code()}`,
     action: `panel-status-code-${encodeURIComponent(creature.code())}`
   }))
   return [
     {
-      label: '角色',
+      label: '常用',
       items: [
-        { label: '角色列表', shortcut: 'Tab+1', action: 'panel-characters' },
-        { label: '导入角色...', action: 'import-xlsx' }
-      ]
-    },
-    {
-      label: '战斗',
-      items: [
-        { label: '先攻指示器', shortcut: 'Tab+2', action: 'panel-initiative' },
-        { label: '施法', action: 'panel-multi' },
-        { label: '伤害详细编辑', action: 'panel-battle' },
+        { label: '施法', shortcut: 'Ctrl/⌘+1', action: 'panel-multi' },
+        { label: '检定与豁免', shortcut: 'Ctrl/⌘+2', action: 'panel-survive' },
+        { label: '先攻', shortcut: 'Ctrl/⌘+3', action: 'panel-initiative' },
+        { label: '角色列表', shortcut: 'Ctrl/⌘+4', action: 'panel-characters' },
+        { label: '伤害详细编辑', shortcut: 'Ctrl/⌘+5', action: 'panel-battle' },
         {
           label: '状态管理',
           disabled: statusPanelItems.length == 0,
           children: statusPanelItems
-        }
+        },
+        { separator: true, label: '' },
+        { label: '导入角色...', action: 'import-xlsx' }
       ]
-    },
-    {
-      label: '检定',
-      shortcut: 'Tab+3',
-      action: 'panel-survive'
     },
     {
       label: '场景',
       items: [
-        { label: '战术地图', action: 'workspace-map' },
-        { label: '天气背景场地', shortcut: 'Tab+4', action: 'panel-weather' },
-        { label: '地图场地编辑', shortcut: 'Tab+5', action: 'panel-field-editor' },
+        { label: '战术地图', shortcut: 'Ctrl/⌘+6', action: 'workspace-map' },
+        { label: '天气背景场地', action: 'panel-weather' },
+        { label: '地图场地编辑', action: 'panel-field-editor' },
         { label: '背景设置', action: 'panel-background' },
         { label: '资产管理', action: 'panel-assets' }
       ]
@@ -752,6 +900,9 @@ const menuGroups = computed(() => {
     {
       label: '工具',
       items: [
+        { label: '招式库', action: 'panel-move-library' },
+        { label: '招式编辑器', action: 'panel-move-editor' },
+        { separator: true, label: '' },
         { label: '日历', action: 'panel-calendar' },
         { label: '短休与长休', action: 'panel-rest' },
         { label: '擒抱', action: 'panel-grapple' },
@@ -761,9 +912,15 @@ const menuGroups = computed(() => {
       ]
     },
     {
-      label: '查阅',
-      action: 'panel-reference'
-    },
+      label: '资料',
+      items: [{ label: '规则查阅', action: 'panel-reference' }]
+    }
+  ]
+})
+
+const footerGroups = computed(() => {
+  const slots = currentQuickSlots()
+  return [
     {
       label: '存档',
       items: [
@@ -797,35 +954,62 @@ const menuGroups = computed(() => {
         }
       ]
     },
-    {
-      label: '编辑',
-      items: [
-        {
-          label: '撤销',
-          shortcut: 'Ctrl/⌘+Z',
-          action: 'history-undo',
-          disabled: !history.canUndo.value
-        },
-        {
-          label: '重做',
-          shortcut: 'Ctrl/⌘+Shift+Z',
-          action: 'history-redo',
-          disabled: !history.canRedo.value
-        },
-        { separator: true, label: '' },
-        { label: '设置', action: 'panel-settings' }
-      ]
-    },
-    {
-      label: '关于',
-      items: [{ label: '关于PMDnD计算器', action: 'panel-about' }]
-    }
+    { label: '设置', action: 'panel-settings' },
+    { label: '快捷键帮助', shortcut: 'F1', action: 'shortcut-help' },
+    { label: '关于', action: 'panel-about' }
   ]
+})
+
+const paletteCommands = computed<PaletteCommand[]>(() => {
+  const commands: PaletteCommand[] = []
+  const add = (id: string, label: string, group: string, hint?: string, keywords?: string): void => {
+    commands.push({ id, label, group, hint, keywords })
+  }
+  add('panel-multi', '施法', '面板', 'Ctrl/⌘+1', '攻击 治疗 结算')
+  add('panel-survive', '检定与豁免', '面板', 'Ctrl/⌘+2', '掷骰 检定 豁免')
+  add('panel-initiative', '先攻', '面板', 'Ctrl/⌘+3', '先攻 顺序')
+  add('panel-characters', '角色列表', '面板', 'Ctrl/⌘+4', '角色')
+  add('panel-battle', '伤害详细编辑', '面板', 'Ctrl/⌘+5', '伤害')
+  add('workspace-map', '战术地图', '面板', 'Ctrl/⌘+6', '地图 Token 迷雾')
+  add('panel-reference', '规则查阅', '面板', undefined, '状态 规则 图鉴')
+  add('panel-move-library', '招式库', '工具', undefined, '自动 招式 程序 扩展')
+  add('panel-move-editor', '招式编辑器', '工具', undefined, '自动 招式 代码 脚本 编辑')
+  add('panel-weather', '天气背景场地', '面板')
+  add('panel-field-editor', '地图场地编辑', '面板')
+  add('panel-background', '背景设置', '面板')
+  add('panel-assets', '资产管理', '面板')
+  add('panel-calendar', '日历', '工具')
+  add('panel-rest', '短休与长休', '工具', undefined, '休息')
+  add('panel-grapple', '擒抱', '工具')
+  add('panel-fall-damage', '临时武器攻击及高空抛物', '工具', undefined, '坠落 伤害')
+  add('panel-crafting', '工匠装备打造', '工具', undefined, '打造 装备')
+  add('panel-race-stats', '种族值标准化', '工具', undefined, '种族值')
+  add('command-palette', '命令面板', '操作', 'Ctrl/⌘+K')
+  add('import-xlsx', '导入角色...', '操作', undefined, '导入 xlsx')
+  add('quick-save-current', '快速存档', '操作', 'F5')
+  add('save-dialog', '存档到文件', '操作', 'Ctrl/⌘+S')
+  add('load-dialog', '从文件读取', '操作')
+  add('panel-settings', '设置', '操作')
+  add('shortcut-help', '快捷键帮助', '操作', 'F1')
+  add('panel-about', '关于', '操作')
+  add('layout-battle', '切换到战斗布局', '布局', undefined, '先攻 施法 角色列表')
+  add('layout-prep', '切换到备团布局', '布局', undefined, '角色列表 规则查阅')
+  add('layout-map', '切换到地图布局', '布局', undefined, '先攻 战术地图')
+  for (const creature of Creatures.value) {
+    const encoded = encodeURIComponent(creature.code())
+    add(`open-character:${encoded}`, `打开角色：${creature.name()}`, '角色', creature.code())
+    add(`open-status:${encoded}`, `状态管理：${creature.name()}`, '角色', creature.code())
+  }
+  return commands
 })
 
 function sidebarActionForPanelId(panelId: string): string {
   if (panelId == 'panel-map') return 'workspace-map'
   if (panelId == 'panel-chars') return 'panel-characters'
+  if (panelId == 'panel-status') {
+    const code = statusMemory.value.cur?.code()
+    return code ? `panel-status-code-${encodeURIComponent(code)}` : 'panel-status'
+  }
   if (panelId.startsWith('status-')) {
     return `panel-status-code-${encodeURIComponent(panelId.slice('status-'.length))}`
   }
@@ -872,15 +1056,19 @@ async function saveQuickSlot(slot: number): Promise<void> {
   if (!window.api || !hasContent()) return
   await window.api.quickSave(ESSerializerSerialize(), slot)
   await refreshQuickSaveSlots()
+  markSaved()
+  showToast(`已快速存档到槽位 ${slot}`, 'success')
 }
 
 async function loadQuickSlot(slot: number): Promise<void> {
   if (!window.api) return
+  if (hasContent() && !window.confirm('读取快速存档会覆盖当前进度，确定继续吗？')) return
   const result = await window.api.quickLoad(slot)
   if (result.success && result.data) {
     loadFromJson(result.data)
+    showToast(`已读取槽位 ${slot} 的快速存档`, 'success')
   } else if (result.message) {
-    alert(result.message)
+    showToast(result.message, 'error')
   }
 }
 
@@ -888,6 +1076,7 @@ async function deleteQuickSlot(slot: number): Promise<void> {
   if (!window.api?.deleteQuickSave) return
   await window.api.deleteQuickSave(slot)
   await refreshQuickSaveSlots()
+  showToast(`已删除槽位 ${slot} 的快速存档`, 'info')
 }
 
 function characterPortraitAssetKey(code: string): string {
@@ -996,7 +1185,7 @@ function onXlsxChange(event: Event): void {
         captureHistory('导入角色')
         nextTick(() => draw())
       } catch (err) {
-        alert(err instanceof Error ? err.message : '导入失败')
+        showToast(err instanceof Error ? err.message : '导入失败', 'error')
       }
     }
     reader.readAsArrayBuffer(file)
@@ -1005,6 +1194,31 @@ function onXlsxChange(event: Event): void {
 }
 
 function handleMenuSelect(action: string): void {
+  if (action == 'command-palette') {
+    shortcutHelpOpen.value = false
+    paletteOpen.value = true
+    return
+  }
+  if (action == 'layout-battle' || action == 'layout-prep' || action == 'layout-map') {
+    applyLayoutPreset(action.slice('layout-'.length) as LayoutPresetId)
+    return
+  }
+  if (action == 'quick-save-current') {
+    buildSaveJson()
+    return
+  }
+  const openCharacterMatch = action.match(/^open-character:(.+)$/)
+  if (openCharacterMatch) {
+    const code = decodeURIComponent(openCharacterMatch[1])
+    const creature = Creatures.value.find((item) => item.code() == code)
+    if (creature) openPanel('CharacterFullPanel', `char-${code}`, creature.name(), { code })
+    return
+  }
+  const openStatusMatch = action.match(/^open-status:(.+)$/)
+  if (openStatusMatch) {
+    openStatusPanelForCode(decodeURIComponent(openStatusMatch[1]))
+    return
+  }
   if (action == 'workspace-home') {
     if (!calculatorMode.value) {
       setWorkspaceMode('calculator')
@@ -1028,6 +1242,10 @@ function handleMenuSelect(action: string): void {
   if (action.startsWith('panel-') && !calculatorMode.value) {
     setWorkspaceMode('calculator')
     calculatorHomeVisible.value = false
+  }
+  if (action == 'shortcut-help') {
+    shortcutHelpOpen.value = true
+    return
   }
   if (action == 'history-undo') {
     undoHistory()
@@ -1097,6 +1315,10 @@ function handleMenuSelect(action: string): void {
     openPanel('RaceStatsPanel', 'panel-race-stats', '种族值标准化', {})
   } else if (action == 'panel-reference') {
     openPanel('ReferencePanel', 'panel-reference', '查阅', {})
+  } else if (action == 'panel-move-library') {
+    openPanel('MoveLibraryPanel', 'panel-move-library', '招式库', {})
+  } else if (action == 'panel-move-editor') {
+    openPanel('MoveEditorPanel', 'panel-move-editor', '招式编辑器', {})
   } else if (action == 'panel-about') {
     openPanel('AboutPanel', 'panel-about', '关于PMDnD计算器', {})
   } else if (action == 'panel-battle') {
@@ -1179,6 +1401,10 @@ const baseMaxViewScale = 10 / defaultRenderScale
 mm.viewScale = currentRenderScale()
 
 let resizeObserver: ResizeObserver | null = null
+let canvasVisibilityObserver: IntersectionObserver | null = null
+const mapCanvasVisible = ref(true)
+let wheelInteracting = false
+let wheelInteractionTimer: number | null = null
 
 function currentRenderScale(): number {
   return normalizeRenderScale(appSettings.renderScale)
@@ -1246,6 +1472,7 @@ function draw(): void {
   if (drawFrameId != null) return
   drawFrameId = window.requestAnimationFrame(() => {
     drawFrameId = null
+    if (!mapCanvasVisible.value) return
     renderCanvas()
   })
 }
@@ -1253,8 +1480,11 @@ function draw(): void {
 function renderCanvas(): void {
   const canvas = canvasRef.value
   if (!canvas) return
+  if (canvas.width <= 0 || canvas.height <= 0) return
   const ctx = canvas.getContext('2d')
   if (!ctx) return
+  // 拖动、平移、缩放期间使用快速模式：跳过昂贵的阴影模糊与文字描边，松手后再完整重绘。
+  const fastMode = dragMode != null || wheelInteracting
 
   const w = canvas.width
   const h = canvas.height
@@ -1282,16 +1512,19 @@ function renderCanvas(): void {
   ctx.setLineDash(gridDashLength > 0 ? [gridDashLength, gridDashLength] : [])
   const startX = Math.floor((worldLeft - ox) / cs) * cs + ox
   const startY = Math.floor((worldTop - oy) / cs) * cs + oy
-  for (let x = startX; x <= worldRight; x += cs) {
+  const gridColumns = Math.max(0, Math.floor((worldRight - startX) / cs) + 1)
+  const gridRows = Math.max(0, Math.floor((worldBottom - startY) / cs) + 1)
+  // 所有网格线合并为一条路径一次描边，避免逐线 stroke 造成的海量绘制调用；极端缩放下跳过多余网格。
+  if (gridColumns + gridRows <= 4000) {
     ctx.beginPath()
-    ctx.moveTo(x, worldTop)
-    ctx.lineTo(x, worldBottom)
-    ctx.stroke()
-  }
-  for (let y = startY; y <= worldBottom; y += cs) {
-    ctx.beginPath()
-    ctx.moveTo(worldLeft, y)
-    ctx.lineTo(worldRight, y)
+    for (let x = startX; x <= worldRight; x += cs) {
+      ctx.moveTo(x, worldTop)
+      ctx.lineTo(x, worldBottom)
+    }
+    for (let y = startY; y <= worldBottom; y += cs) {
+      ctx.moveTo(worldLeft, y)
+      ctx.lineTo(worldRight, y)
+    }
     ctx.stroke()
   }
   ctx.setLineDash([])
@@ -1321,8 +1554,10 @@ function renderCanvas(): void {
     const half = size / 2
     const tokImg = findTokenImage(c.code(), c.name())
 
-    ctx.shadowColor = tokenColor
-    ctx.shadowBlur = Math.max(2, size * 0.15) * 2 * (rs / defaultRenderScale)
+    if (!fastMode) {
+      ctx.shadowColor = tokenColor
+      ctx.shadowBlur = Math.max(2, size * 0.15) * 2 * (rs / defaultRenderScale)
+    }
     if (isUsableTokenImage(tokImg)) {
       const iw = tokImg.naturalWidth
       const ih = tokImg.naturalHeight
@@ -1337,8 +1572,10 @@ function renderCanvas(): void {
     } else {
       drawFallbackToken(ctx, c, cx, cy, size, tokenColor, mm.viewScale)
     }
-    ctx.shadowColor = 'transparent'
-    ctx.shadowBlur = 0
+    if (!fastMode) {
+      ctx.shadowColor = 'transparent'
+      ctx.shadowBlur = 0
+    }
 
     if (ctxMenuHighlight.value?.type == 'token' && ctxMenuHighlight.value?.code == t.code) {
       ctx.strokeStyle = '#ffd700'
@@ -1519,44 +1756,46 @@ function renderCanvas(): void {
       ctx.fillStyle = factionHpColor[c.faction] ?? '#4caf50'
       ctx.fillRect(td.cx - td.half, barY, td.size * hpPct, barH)
 
-      const fs = Math.max(6, cs * 0.08) * 2
-      const rx = td.cx + td.half - 2 / (mm.viewScale || 1)
-      ctx.font = `bold ${fs}px -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif`
-      ctx.textAlign = 'right'
-      ctx.strokeStyle = 'rgba(0,0,0,0.7)'
-      ctx.lineWidth = fs * 0.15
-
-      if (hpLevel >= 2) {
-        ctx.textBaseline = 'middle'
-        ctx.strokeText(`${c.currentHP}`, rx, barY + barH / 2)
-        ctx.fillStyle = '#fff'
-        ctx.fillText(`${c.currentHP}`, rx, barY + barH / 2)
-        if (c.tempHP > 0) {
-          ctx.textBaseline = 'alphabetic'
-          ctx.strokeText(`+${c.tempHP}`, rx, barY + barH / 2 - fs * 0.6)
-          ctx.fillStyle = '#ffd54f'
-          ctx.fillText(`+${c.tempHP}`, rx, barY + barH / 2 - fs * 0.6)
-        }
-      } else {
-        let displayPct = Math.floor(hpPct * 100)
-        if (c.currentHP > 0 && displayPct == 0) displayPct = 1
-        ctx.textBaseline = 'middle'
-        ctx.strokeText(`${displayPct}%`, rx, barY + barH / 2)
-        ctx.fillStyle = '#fff'
-        ctx.fillText(`${displayPct}%`, rx, barY + barH / 2)
-      }
-      if (hpLevel >= 3) {
-        const ppFs = Math.max(6, cs * 0.07) * 2
-        ctx.font = `bold ${ppFs}px -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif`
-        ctx.textAlign = 'left'
-        ctx.textBaseline = 'bottom'
+      if (!fastMode) {
+        const fs = Math.max(6, cs * 0.08) * 2
+        const rx = td.cx + td.half - 2 / (mm.viewScale || 1)
+        ctx.font = `bold ${fs}px -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif`
+        ctx.textAlign = 'right'
         ctx.strokeStyle = 'rgba(0,0,0,0.7)'
-        ctx.lineWidth = ppFs * 0.15
-        const ppx = td.cx - td.half + 2 / (mm.viewScale || 1)
-        const ppy = td.cy - td.half + ppFs + 2 / (mm.viewScale || 1)
-        ctx.strokeText(`${c.currentPP}`, ppx, ppy)
-        ctx.fillStyle = '#4dc9f6'
-        ctx.fillText(`${c.currentPP}`, ppx, ppy)
+        ctx.lineWidth = fs * 0.15
+
+        if (hpLevel >= 2) {
+          ctx.textBaseline = 'middle'
+          ctx.strokeText(`${c.currentHP}`, rx, barY + barH / 2)
+          ctx.fillStyle = '#fff'
+          ctx.fillText(`${c.currentHP}`, rx, barY + barH / 2)
+          if (c.tempHP > 0) {
+            ctx.textBaseline = 'alphabetic'
+            ctx.strokeText(`+${c.tempHP}`, rx, barY + barH / 2 - fs * 0.6)
+            ctx.fillStyle = '#ffd54f'
+            ctx.fillText(`+${c.tempHP}`, rx, barY + barH / 2 - fs * 0.6)
+          }
+        } else {
+          let displayPct = Math.floor(hpPct * 100)
+          if (c.currentHP > 0 && displayPct == 0) displayPct = 1
+          ctx.textBaseline = 'middle'
+          ctx.strokeText(`${displayPct}%`, rx, barY + barH / 2)
+          ctx.fillStyle = '#fff'
+          ctx.fillText(`${displayPct}%`, rx, barY + barH / 2)
+        }
+        if (hpLevel >= 3) {
+          const ppFs = Math.max(6, cs * 0.07) * 2
+          ctx.font = `bold ${ppFs}px -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif`
+          ctx.textAlign = 'left'
+          ctx.textBaseline = 'bottom'
+          ctx.strokeStyle = 'rgba(0,0,0,0.7)'
+          ctx.lineWidth = ppFs * 0.15
+          const ppx = td.cx - td.half + 2 / (mm.viewScale || 1)
+          const ppy = td.cy - td.half + ppFs + 2 / (mm.viewScale || 1)
+          ctx.strokeText(`${c.currentPP}`, ppx, ppy)
+          ctx.fillStyle = '#4dc9f6'
+          ctx.fillText(`${c.currentPP}`, ppx, ppy)
+        }
       }
     }
   }
@@ -2103,7 +2342,6 @@ let canvasMousePos = { x: 0, y: 0 }
 let drawingMoveBackup: { x: number; y: number }[] | null = null
 let drawingMoveOffset = { x: 0, y: 0 }
 let ctrlPressed = false
-let tabPressed = false
 const activeCanvasPointers = new Map<number, { clientX: number; clientY: number }>()
 let canvasLongPressTimer: number | null = null
 let canvasLongPressPointerId: number | null = null
@@ -3138,6 +3376,15 @@ function fitCanvas(): void {
 
 function attachTacticalMap(container: HTMLElement, canvas: HTMLCanvasElement): void {
   canvasRef.value = canvas
+  canvasVisibilityObserver?.disconnect()
+  mapCanvasVisible.value = true
+  canvasVisibilityObserver = new IntersectionObserver((entries) => {
+    const visible = entries.some((entry) => entry.isIntersecting)
+    const wasVisible = mapCanvasVisible.value
+    mapCanvasVisible.value = visible
+    if (visible && !wasVisible) draw()
+  })
+  canvasVisibilityObserver.observe(canvas)
   resizeObserver?.disconnect()
   resizeObserver = new ResizeObserver(() => {
     fitCanvas()
@@ -3149,6 +3396,9 @@ function attachTacticalMap(container: HTMLElement, canvas: HTMLCanvasElement): v
 
 function detachTacticalMap(canvas: HTMLCanvasElement): void {
   if (canvasRef.value != canvas) return
+  canvasVisibilityObserver?.disconnect()
+  canvasVisibilityObserver = null
+  mapCanvasVisible.value = true
   resizeObserver?.disconnect()
   resizeObserver = null
   canvasRef.value = null
@@ -3161,6 +3411,10 @@ onMounted(() => {
   refreshQuickSaveSlots()
   fitCanvas()
   history.initialize(historySnapshot())
+  registerSceneOps({
+    refresh: () => draw(),
+    centerOn: (code) => centerOnToken(code)
+  })
   nextTick(() => draw())
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
@@ -3288,7 +3542,8 @@ onMounted(() => {
       battleMemorySaveData(battleMemory.value),
       battleMemorySaveData(battleMemoryHeal.value),
       battleMemorySaveData(battleMemoryStatus.value),
-      moveMemory.value
+      moveMemory.value,
+      autoMemory.value
     ],
     () => scheduleHistoryCapture(),
     { deep: true, flush: 'post' }
@@ -3296,9 +3551,18 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  registerSceneOps(null)
   if (resizeObserver) {
     resizeObserver.disconnect()
     resizeObserver = null
+  }
+  if (canvasVisibilityObserver) {
+    canvasVisibilityObserver.disconnect()
+    canvasVisibilityObserver = null
+  }
+  if (wheelInteractionTimer != null) {
+    window.clearTimeout(wheelInteractionTimer)
+    wheelInteractionTimer = null
   }
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('keyup', onKeyUp)
@@ -3328,14 +3592,55 @@ function onKeyDown(e: KeyboardEvent): void {
     return
   }
 
-  if (e.key == 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+  if (e.key == 'Escape') {
+    if (paletteOpen.value) {
+      e.preventDefault()
+      paletteOpen.value = false
+      return
+    }
+    if (shortcutHelpOpen.value) {
+      e.preventDefault()
+      shortcutHelpOpen.value = false
+      return
+    }
+  }
+  if (e.key == 'F1') {
     e.preventDefault()
-    tabPressed = true
+    paletteOpen.value = false
+    shortcutHelpOpen.value = !shortcutHelpOpen.value
     return
   }
-
   const key = e.key.toLowerCase()
-  if ((e.ctrlKey || e.metaKey) && key == 'z') {
+  const mod = e.ctrlKey || e.metaKey
+  if (mod && !e.altKey && !e.shiftKey && key == 'k') {
+    e.preventDefault()
+    shortcutHelpOpen.value = false
+    paletteOpen.value = !paletteOpen.value
+    return
+  }
+  if (paletteOpen.value || shortcutHelpOpen.value) return
+  if (mod && !e.altKey && !e.shiftKey && /^[1-6]$/.test(e.key)) {
+    e.preventDefault()
+    const panelShortcuts: Record<string, () => void> = {
+      '1': () => openPanel('MultiTargetPanel', 'panel-multi', '施法', {}),
+      '2': () => togglePanel('SurvivePanel', 'panel-survive', '检定与豁免', {}),
+      '3': () => openPanel('InitiativePanel', 'panel-initiative', '先攻', {}),
+      '4': () => openPanel('CharacterListPanel', 'panel-chars', '角色列表', {}),
+      '5': () => {
+        prepareBattlePanelFromCastingTargets()
+        openPanel('BattlePanel', 'panel-battle', '伤害详细编辑', {})
+      },
+      '6': () => openPanel('TacticalMapPanel', 'panel-map', '战术地图', {})
+    }
+    panelShortcuts[e.key]?.()
+    return
+  }
+  if (mod && key == 's') {
+    e.preventDefault()
+    saveToFile()
+    return
+  }
+  if (mod && key == 'z') {
     e.preventDefault()
     if (e.shiftKey) redoHistory()
     else undoHistory()
@@ -3354,27 +3659,6 @@ function onKeyDown(e: KeyboardEvent): void {
   if (e.key == 'F9') {
     e.preventDefault()
     loadFromQuickSave()
-    return
-  }
-
-  if (
-    !e.repeat &&
-    tabPressed &&
-    !e.ctrlKey &&
-    !e.metaKey &&
-    !e.shiftKey &&
-    !e.altKey &&
-    /^[1-5]$/.test(e.key)
-  ) {
-    e.preventDefault()
-    const panelShortcuts = [
-      () => openPanel('CharacterListPanel', 'panel-chars', '角色列表', {}),
-      () => openPanel('InitiativePanel', 'panel-initiative', '先攻', {}),
-      () => openPanel('SurvivePanel', 'panel-survive', '检定与豁免', {}),
-      () => openPanel('WeatherFieldPanel', 'panel-weather', '天气背景场地', {}),
-      () => openFieldEditorForTemplate()
-    ]
-    panelShortcuts[Number(e.key) - 1]?.()
     return
   }
 
@@ -3397,7 +3681,6 @@ function onKeyDown(e: KeyboardEvent): void {
 
 function onKeyUp(e: KeyboardEvent): void {
   if (e.key == 'Control' || e.key == 'Meta') ctrlPressed = false
-  if (e.key == 'Tab') tabPressed = false
 }
 
 function battleMemorySaveData(memory: BattleMemory): Record<string, unknown> {
@@ -3498,6 +3781,13 @@ function ESSerializerSerialize(options: SerializeStateOptions = {}): string {
       prevChosen: Array.from(surviveMemory.value.prevChosen)
     },
     character: characterMemorySaveData(),
+    auto: {
+      battleVars: { ...autoMemory.value.battleVars },
+      moveVars: { ...autoMemory.value.moveVars },
+      mapControl: autoMemory.value.mapControl,
+      lastProgramId: autoMemory.value.lastProgramId,
+      pendingEffects: JSON.parse(JSON.stringify(autoMemory.value.pendingEffects ?? []))
+    },
     battle: {
       attack: battleMemorySaveData(battleMemory.value),
       heal: battleMemorySaveData(battleMemoryHeal.value),
@@ -3539,10 +3829,12 @@ function historyTrackedMapState(): unknown[] {
 
 function captureHistory(label = '操作'): void {
   history.capture(historySnapshot(), label)
+  isDirty.value = true
 }
 
-function scheduleHistoryCapture(label = '编辑'): void {
-  history.captureDebounced(historySnapshot, label)
+function scheduleHistoryCapture(label?: string): void {
+  history.captureDebounced(historySnapshot, () => label ?? consumeHistoryLabel())
+  isDirty.value = true
 }
 
 function undoHistory(): void {
@@ -3558,9 +3850,22 @@ function redoHistory(): void {
 }
 
 async function loadFromQuickSave(): Promise<void> {
+  if (hasContent() && !window.confirm('快速读取会覆盖当前进度，确定继续吗？')) return
   const result = await window.api.quickLoad()
-  if (result.success && result.data) loadFromJson(result.data)
-  else if (result.message) alert(result.message)
+  if (result.success && result.data) {
+    loadFromJson(result.data)
+    showToast('已读取快速存档', 'success')
+  } else if (result.message) showToast(result.message, 'error')
+}
+
+function markWheelInteraction(): void {
+  wheelInteracting = true
+  if (wheelInteractionTimer != null) window.clearTimeout(wheelInteractionTimer)
+  wheelInteractionTimer = window.setTimeout(() => {
+    wheelInteractionTimer = null
+    wheelInteracting = false
+    draw()
+  }, 160)
 }
 
 function canvasWheel(e: WheelEvent): void {
@@ -3573,44 +3878,29 @@ function canvasWheel(e: WheelEvent): void {
   // 缩放中心为鼠标位置
   mm.viewX = point.mx - (point.mx - mm.viewX) * (mm.viewScale / oldScale)
   mm.viewY = point.my - (point.my - mm.viewY) * (mm.viewScale / oldScale)
+  markWheelInteraction()
   draw()
 }
 
 async function saveToFile(): Promise<void> {
-  if (window.api && hasContent()) {
-    const result = await window.api.saveState(ESSerializerSerialize())
-    if (result.success) console.log('Saved to:', result.filePath)
-    else if (result.message) alert(result.message)
-  }
+  if (!window.api || !hasContent()) return
+  const result = await window.api.saveState(ESSerializerSerialize())
+  if (result.success) {
+    console.log('Saved to:', result.filePath)
+    markSaved()
+    showToast('已保存到文件', 'success')
+  } else if (result.message) showToast(result.message, 'error')
 }
 
 async function loadFromFile(): Promise<void> {
   if (!window.api) return
+  if (hasContent() && !window.confirm('从文件读取会覆盖当前进度，确定继续吗？')) return
   const result = await window.api.openLoadDialog()
-  if (result.success && result.data) loadFromJson(result.data)
+  if (result.success && result.data) {
+    loadFromJson(result.data)
+    showToast('已读取存档文件', 'success')
+  }
 }
-
-const ESS_CLASSES = [
-  Profile,
-  Relative,
-  Ability,
-  BattleAbility,
-  SizeAbility,
-  Attribute,
-  Race,
-  MovePower,
-  Move,
-  Skill,
-  ElemType,
-  ExtraResist,
-  Status,
-  StatusManager,
-  ResistManager,
-  Feature,
-  Equipment,
-  Item,
-  Creature
-]
 
 interface LoadJsonOptions {
   clearHistory?: boolean
@@ -3634,6 +3924,8 @@ function loadFromJson(json: string, options: LoadJsonOptions = {}): void {
           c.validate()
           Creatures.value.push(c)
         }
+        // 招式内嵌程序携带的自定义状态在读档后重新注册
+        registerStatusesFromCreatures(Creatures.value)
       }
       loadEnvData((data.env as Record<string, unknown>) ?? {})
       loadMapData((data.map as Record<string, unknown>) ?? {}, {
@@ -3654,8 +3946,14 @@ function loadFromJson(json: string, options: LoadJsonOptions = {}): void {
     drawingMoveBackup = null
     drawingMoveOffset = { x: 0, y: 0 }
     draw()
-    if (clearHistory) history.clear(historySnapshot())
-    else history.markRestored(historySnapshot())
+    if (clearHistory) {
+      history.clear(historySnapshot())
+      isDirty.value = false
+      lastSavedAt.value = Date.now()
+    } else {
+      history.markRestored(historySnapshot())
+      isDirty.value = true
+    }
   } finally {
     history.isRestoring.value = wasRestoring
   }
@@ -3761,6 +4059,18 @@ function loadContextData(data: Record<string, unknown>): void {
     new MoveMemory(),
     (battle.move as Record<string, unknown> | undefined) ?? {}
   )
+
+  const auto = (data.auto as Record<string, unknown> | undefined) ?? {}
+  autoMemory.value.battleVars = { ...((auto.battleVars as Record<string, number>) ?? {}) }
+  autoMemory.value.moveVars = {
+    ...((auto.moveVars as Record<string, Record<string, number>>) ?? {})
+  }
+  autoMemory.value.mapControl = Boolean(auto.mapControl)
+  autoMemory.value.lastProgramId =
+    typeof auto.lastProgramId == 'string' ? auto.lastProgramId : ''
+  autoMemory.value.pendingEffects = Array.isArray(auto.pendingEffects)
+    ? (JSON.parse(JSON.stringify(auto.pendingEffects)) as typeof autoMemory.value.pendingEffects)
+    : []
 }
 
 function loadMapData(
@@ -3836,6 +4146,8 @@ async function buildSaveJson(): Promise<void> {
   if (window.api && hasContent()) {
     await window.api.quickSave(ESSerializerSerialize())
     await refreshQuickSaveSlots()
+    markSaved()
+    showToast('已快速存档', 'success')
   }
 }
 
@@ -3868,6 +4180,7 @@ provide('tacticalMapContext', {
   <div class="desktop" :class="{ 'desktop--calculator': calculatorMode }">
     <SceneSidebar
       :groups="menuGroups"
+      :footer-groups="footerGroups"
       :home-label="calculatorHomeButtonLabel"
       :home-active="calculatorMode && calculatorHomeVisible"
       :opened-actions="openedSidebarActions"
@@ -3887,6 +4200,11 @@ provide('tacticalMapContext', {
         v-if="calculatorMode && calculatorHomeVisible"
         :character-count="thisCreatures.length"
         :has-map="Boolean(backgroundDataUrl || mm.tokens.length || mm.drawings.length)"
+        :quick-saves="recentQuickSaves"
+        :dirty="isDirty"
+        :save-label="saveStatusLabel"
+        :last-saved-text="saveStatusText"
+        :active-layout="activeLayoutPreset"
         @select="handleMenuSelect"
       />
       <SceneDockview
@@ -3911,6 +4229,14 @@ provide('tacticalMapContext', {
     @click="closeContextMenu"
     @contextmenu.prevent="closeContextMenu"
   />
+  <ToastHost />
+  <CommandPalette
+    :open="paletteOpen"
+    :commands="paletteCommands"
+    @close="paletteOpen = false"
+    @select="handleMenuSelect"
+  />
+  <ShortcutHelpDialog :open="shortcutHelpOpen" @close="shortcutHelpOpen = false" />
 </template>
 
 <style scoped>

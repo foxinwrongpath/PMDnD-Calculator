@@ -9,6 +9,7 @@ _logs
 
 .vscode
 .claude
+.idea/
 dist-web
 
 # Logs

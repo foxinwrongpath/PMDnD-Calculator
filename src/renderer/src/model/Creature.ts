@@ -76,6 +76,15 @@ export class Creature {
 
   currentLoadCapacity: number
 
+  /** 招式程序自定义变量（key → 数值），由「自动招式」运行时读写 */
+  vars: Record<string, number | boolean | string> = {}
+
+  /** 借机攻击标记：已触发/已使用借机攻击，回合重置前不再触发 onLeaveReach 被动 */
+  opportunityMark: boolean = false
+
+  /** 结束回合标记：招式 endTurn() 设置，先攻面板「下一位」推进后清除 */
+  endTurnMarked: boolean = false
+
   moves: Move[]
 
   status: StatusManager
@@ -254,6 +263,18 @@ export class Creature {
     this.restHPCoef = Number(this.restHPCoef) || 0
     this.restPPCoef = Number(this.restPPCoef) || 0
     this.inRound = Boolean(this.inRound)
+    this.opportunityMark = Boolean(this.opportunityMark)
+    this.endTurnMarked = Boolean(this.endTurnMarked)
+
+    if (!this.vars || typeof this.vars != 'object' || Array.isArray(this.vars)) {
+      this.vars = {}
+    }
+    for (const key of Object.keys(this.vars)) {
+      const raw = this.vars[key]
+      if (typeof raw == 'boolean' || typeof raw == 'string') continue
+      const value = Number(raw)
+      this.vars[key] = isFinite(value) ? value : 0
+    }
 
     this.attributeDBase.validate()
     this.attributeDEquip.validate()
@@ -356,7 +377,49 @@ export class Creature {
 
   refreshGrandStatus(): void {
     // costly
-    this.cachedGrandStatus = this.status.grandStatus()
+    const prev = this.cachedGrandStatus
+    const prevAction = prev?.actionMdf ?? 0
+    const prevBonus = prev?.bonusActionMdf ?? 0
+    const prevReaction = prev?.reactionMdf ?? 0
+    const prevMov = prev?.movMdf ?? 0
+    const next = this.status.grandStatus()
+    this.cachedGrandStatus = next
+    this.applyStatusResourceDelta(prevAction, next.actionMdf, 'currentAction', this.action ?? 0)
+    this.applyStatusResourceDelta(
+      prevBonus,
+      next.bonusActionMdf,
+      'currentBonusAction',
+      this.bonusAction ?? 0
+    )
+    this.applyStatusResourceDelta(
+      prevReaction,
+      next.reactionMdf,
+      'currentReaction',
+      this.reaction ?? 0
+    )
+    this.applyStatusResourceDelta(prevMov, next.movMdf, 'currentMov', this.sizeAbility?.mov ?? 0)
+  }
+
+  /**
+   * 状态行动修正生效：负向修正（眩晕/束缚等）立即扣减当前可用资源；
+   * 正向修正不自动返还已花费的资源（新回合按有效上限重置）。
+   */
+  applyStatusResourceDelta(
+    prevMdf: number,
+    nextMdf: number,
+    field: 'currentAction' | 'currentBonusAction' | 'currentReaction' | 'currentMov',
+    base: number
+  ): void {
+    const cur = this[field]
+    if (!Number.isFinite(cur)) return
+    const delta = nextMdf - prevMdf
+    // 行动修正未变化时不要夹紧当前资源：保留额外获得的动作/移动力（如「下回合额外 1 倍移动力」）
+    if (delta == 0) return
+    let value = cur
+    if (delta < 0) value = Math.max(0, value + delta)
+    const max = Math.max(0, base + nextMdf)
+    if (value > max) value = max
+    this[field] = value
   }
 
   characterLv(): number {
@@ -423,13 +486,19 @@ export class Creature {
   attribute(index: number, equip: boolean = true): number {
     // this.validate()
     let val = this.attributeRaw(index)
-    const mod1: number = equip
+    let mod1: number = equip
       ? this.attributeDBase.get(index) + this.attributeDEquip.get(index)
       : 0
-    const mod2: number =
+    let mod2: number =
       this.attributeChange.get(index) +
       this.attributeDChange.get(index) +
       this.grandStatus().attributeMdf.get(index)
+
+    // 防御锁定（如「火焰守护」）：物防（index 2）/ 特防（index 4）无法被降低，忽略负向修正
+    if ((index == 2 || index == 4) && this.grandStatus().lockDefense) {
+      if (mod1 < 0) mod1 = 0
+      if (mod2 < 0) mod2 = 0
+    }
 
     if (index > 0 && index < 6) {
       if (mod1 >= 0) {
@@ -772,6 +841,24 @@ export class Creature {
     return Math.max(1, Math.floor((10 + this.castLv()) / 20))
   }
 
+  /** 有效动作上限（基础动作 + 状态 actionMdf） */
+  maxAction(): number {
+    return Math.max(0, (this.action || 0) + this.status.actionMdf())
+  }
+
+  maxBonusAction(): number {
+    return Math.max(0, (this.bonusAction || 0) + this.status.bonusActionMdf())
+  }
+
+  maxReaction(): number {
+    return Math.max(0, (this.reaction || 0) + this.status.reactionMdf())
+  }
+
+  /** 有效移动力上限（基础移动力 + 状态 movMdf） */
+  maxMov(): number {
+    return Math.max(0, (this.sizeAbility?.mov || 0) + this.status.movMdf())
+  }
+
   maxPokemonRing(): number {
     let totalLevel = 0
     for (const r of this.races) {
@@ -951,18 +1038,26 @@ export class Creature {
   }
 
   resetRoundResources(): void {
-    this.currentAction = this.action
-    this.currentBonusAction = this.bonusAction
-    this.currentReaction = this.reaction
-    this.currentMov = this.sizeAbility.mov
+    this.opportunityMark = false
+    this.endTurnMarked = false
+    this.currentAction = this.maxAction()
+    this.currentBonusAction = this.maxBonusAction()
+    this.currentReaction = this.maxReaction()
+    this.currentMov = this.maxMov()
     this.attributeChangeFade()
 
     this.validate()
   }
 
   newRound(): void {
-    this.resetRoundResources()
+    // 先结算回合开始的状态流逝/严重状态转化，再按有效上限重置资源
     this.status.triggerOnTurn()
+    this.shallowRefresh()
+    this.resetRoundResources()
+    // 结构化冷却递减
+    for (const m of this.moves ?? []) {
+      if (m.cooldownLeft > 0) m.cooldownLeft = Math.max(0, m.cooldownLeft - 1)
+    }
     this.validate()
   }
 

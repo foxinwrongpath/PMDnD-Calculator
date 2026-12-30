@@ -54,6 +54,7 @@ function applyRestResult(): void {
     for (let m of i.moves) {
       if (m.chargeAt == '每长休' && lastSetRest.value >= 100) m.charge = m.maxCharge
       else if (m.chargeAt == '每短休' && lastSetRest.value >= 50) m.charge = m.maxCharge
+      if (lastSetRest.value >= 100) m.cooldownLeft = 0
     }
   }
   lastSetRest.value = 0
@@ -64,9 +65,27 @@ function applyRestResult(): void {
 <template>
   <div class="panel-page">
     <div class="panel-toolbar">
-      <button class="w3-button w3-light-gray" @click="setRest(50)">设置短休</button>
-      <button class="w3-button w3-light-gray" @click="setRest(100)">设置长休</button>
-      <button class="w3-button w3-light-gray" @click="resetRest()">清空系数</button>
+      <button
+        class="w3-button w3-light-gray"
+        title="把所有角色的恢复系数填为短休档（HP 50% / PP 50%）；不会执行休整，执行请点下方「完成一次短休」"
+        @click="setRest(50)"
+      >
+        按短休填系数(50%)
+      </button>
+      <button
+        class="w3-button w3-light-gray"
+        title="把所有角色的恢复系数填为长休档（HP 100% / PP 100%）；不会执行休整，执行请点下方「完成一次长休」"
+        @click="setRest(100)"
+      >
+        按长休填系数(100%)
+      </button>
+      <button
+        class="w3-button w3-light-gray"
+        title="把所有角色的恢复系数清零（不执行休整）"
+        @click="resetRest()"
+      >
+        系数清零
+      </button>
     </div>
     <div class="faction-rest-grid">
       <span v-for="f in FACTION_NAMES" :key="f" class="faction-rest-row">
@@ -80,11 +99,27 @@ function applyRestResult(): void {
           }"
           >{{ f }}</span
         >
-        <button class="w3-button w3-tiny w3-light-gray" @click="setFactionRest(f, 50)">短休</button>
-        <button class="w3-button w3-tiny w3-light-gray" @click="setFactionRest(f, 100)">
-          长休
+        <button
+          class="w3-button w3-tiny w3-light-gray"
+          title="把该阵营角色的恢复系数填为短休档（50%）"
+          @click="setFactionRest(f, 50)"
+        >
+          短休系数
         </button>
-        <button class="w3-button w3-tiny w3-light-gray" @click="setFactionRest(f, 0)">清除</button>
+        <button
+          class="w3-button w3-tiny w3-light-gray"
+          title="把该阵营角色的恢复系数填为长休档（100%）"
+          @click="setFactionRest(f, 100)"
+        >
+          长休系数
+        </button>
+        <button
+          class="w3-button w3-tiny w3-light-gray"
+          title="把该阵营角色的恢复系数清零"
+          @click="setFactionRest(f, 0)"
+        >
+          清零
+        </button>
       </span>
     </div>
     <p class="panel-note">HP 为 0 的角色无法享受短休或长休的收益。</p>

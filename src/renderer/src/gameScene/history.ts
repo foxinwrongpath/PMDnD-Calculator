@@ -57,6 +57,8 @@ export class HistoryManager {
   private readonly debounceMs: number
   private currentSnapshot = ''
   private debounceTimer: number | null = null
+  private pendingSnapshot: (() => string) | null = null
+  private pendingLabel: string | (() => string) = '编辑'
   private transactionDepth = 0
   private transactionLabel = ''
 
@@ -73,7 +75,7 @@ export class HistoryManager {
   }
 
   initialize(snapshot: string): void {
-    this.clearTimers()
+    this.cancelPending()
     this.currentSnapshot = snapshot
     this.undoStack.value = []
     this.redoStack.value = []
@@ -88,7 +90,7 @@ export class HistoryManager {
   beginTransaction(label: string): void {
     if (this.isRestoring.value) return
     if (this.transactionDepth == 0) {
-      this.clearTimers()
+      this.cancelPending()
       this.transactionLabel = label
     }
     this.transactionDepth += 1
@@ -111,21 +113,34 @@ export class HistoryManager {
   capture(snapshot: string, label = '操作'): void {
     if (this.isRestoring.value) return
     if (this.transactionDepth > 0) return
-    this.clearTimers()
+    this.cancelPending()
     this.commit(snapshot, label)
   }
 
-  captureDebounced(snapshotFactory: () => string, label = '编辑'): void {
+  captureDebounced(snapshotFactory: () => string, label: string | (() => string) = '编辑'): void {
     if (this.isRestoring.value || this.transactionDepth > 0) return
-    this.clearTimers()
+    this.cancelPending()
+    this.pendingSnapshot = snapshotFactory
+    this.pendingLabel = label
     this.debounceTimer = window.setTimeout(() => {
       this.debounceTimer = null
-      this.commit(snapshotFactory(), label)
+      this.flushPending()
     }, this.debounceMs)
   }
 
+  /** 立即提交尚未到防抖时间的待捕获快照（撤销/重做前调用，避免刚做的操作被丢弃） */
+  flushPending(): void {
+    const factory = this.pendingSnapshot
+    if (!factory) return
+    const label = this.pendingLabel
+    this.cancelPending()
+    const text = typeof label == 'function' ? label() : label
+    this.commit(factory(), text)
+  }
+
   undo(): string | null {
-    this.clearTimers()
+    this.flushPending()
+    this.cancelPending()
     const previous = this.undoStack.value.pop()
     if (!previous) return null
     this.redoStack.value.push(this.makeSnapshot(this.currentSnapshot, previous.label))
@@ -135,7 +150,8 @@ export class HistoryManager {
   }
 
   redo(): string | null {
-    this.clearTimers()
+    this.flushPending()
+    this.cancelPending()
     const next = this.redoStack.value.pop()
     if (!next) return null
     this.undoStack.value.push(this.makeSnapshot(this.currentSnapshot, next.label))
@@ -149,7 +165,7 @@ export class HistoryManager {
   }
 
   dispose(): void {
-    this.clearTimers()
+    this.cancelPending()
   }
 
   private commit(snapshot: string, label: string): void {
@@ -191,9 +207,12 @@ export class HistoryManager {
     )
   }
 
-  private clearTimers(): void {
-    if (!this.debounceTimer) return
-    window.clearTimeout(this.debounceTimer)
-    this.debounceTimer = null
+  private cancelPending(): void {
+    if (this.debounceTimer != null) {
+      window.clearTimeout(this.debounceTimer)
+      this.debounceTimer = null
+    }
+    this.pendingSnapshot = null
+    this.pendingLabel = '编辑'
   }
 }

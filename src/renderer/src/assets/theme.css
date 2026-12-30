@@ -11,6 +11,13 @@
   --theme-accent-soft: #e8e5f6;
   --theme-hover: #eef0f5;
   --theme-shadow: rgba(25, 34, 50, 0.1);
+  /* 代码编辑器语法高亮（浅色） */
+  --theme-syntax-keyword: #8250df;
+  --theme-syntax-string: #0a7a42;
+  --theme-syntax-number: #b35900;
+  --theme-syntax-comment: #7a8699;
+  --theme-syntax-function: #1d5ec4;
+  --theme-syntax-property: #3b6ea5;
 }
 
 :root[data-theme='dark'] {
@@ -41,6 +48,13 @@
   --theme-error-text: #f08a82;
   --theme-focus-bg: #3d300c;
   --theme-focus-text: #f0c84d;
+  /* 代码编辑器语法高亮（暗色） */
+  --theme-syntax-keyword: #c4a7ff;
+  --theme-syntax-string: #7ee787;
+  --theme-syntax-number: #f0a35e;
+  --theme-syntax-comment: #8b949e;
+  --theme-syntax-function: #79b8ff;
+  --theme-syntax-property: #9ecbff;
 }
 
 html,

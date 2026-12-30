@@ -82,6 +82,7 @@ function applyRestResult(): void {
       } else if (m.chargeAt == '每短休' && lastSetRest.value >= 50) {
         m.charge = m.maxCharge
       }
+      if (lastSetRest.value >= 100) m.cooldownLeft = 0
     }
   }
   lastSetRest.value = 0
@@ -548,14 +549,29 @@ function formatLocalDate(dateString: string): string {
     <div v-if="toolsName[3] == memory.pageName">
       <h3>短休与长休</h3>
       <div>
-        <button class="w3-button w3-light-gray" style="width: 14%" @click="setRest(50)">
-          设置短休
+        <button
+          class="w3-button w3-light-gray"
+          style="width: 20%"
+          title="把所有角色的恢复系数填为短休档（HP 50% / PP 50%）；不会执行休整"
+          @click="setRest(50)"
+        >
+          按短休填系数(50%)
         </button>
-        <button class="w3-button w3-light-gray" style="width: 14%" @click="setRest(100)">
-          设置长休
+        <button
+          class="w3-button w3-light-gray"
+          style="width: 20%"
+          title="把所有角色的恢复系数填为长休档（HP 100% / PP 100%）；不会执行休整"
+          @click="setRest(100)"
+        >
+          按长休填系数(100%)
         </button>
-        <button class="w3-button w3-light-gray" style="width: 14%" @click="resetRest()">
-          清空系数
+        <button
+          class="w3-button w3-light-gray"
+          style="width: 14%"
+          title="把所有角色的恢复系数清零（不执行休整）"
+          @click="resetRest()"
+        >
+          系数清零
         </button>
       </div>
       <div style="margin-top: 0.5em">
@@ -573,14 +589,26 @@ function formatLocalDate(dateString: string): string {
             }"
             >{{ f }}</span
           >
-          <button class="w3-button w3-tiny w3-light-gray" @click="setFactionRest(f, 50)">
-            短休
+          <button
+            class="w3-button w3-tiny w3-light-gray"
+            title="把该阵营角色的恢复系数填为短休档（50%）"
+            @click="setFactionRest(f, 50)"
+          >
+            短休系数
           </button>
-          <button class="w3-button w3-tiny w3-light-gray" @click="setFactionRest(f, 100)">
-            长休
+          <button
+            class="w3-button w3-tiny w3-light-gray"
+            title="把该阵营角色的恢复系数填为长休档（100%）"
+            @click="setFactionRest(f, 100)"
+          >
+            长休系数
           </button>
-          <button class="w3-button w3-tiny w3-light-gray" @click="setFactionRest(f, 0)">
-            清除
+          <button
+            class="w3-button w3-tiny w3-light-gray"
+            title="把该阵营角色的恢复系数清零"
+            @click="setFactionRest(f, 0)"
+          >
+            清零
           </button>
         </span>
       </div>

@@ -1,0 +1,631 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  assertSafeScript,
+  compileSandboxFunction,
+  extractScriptLocation
+} from '../src/renderer/src/automation/sandbox'
+import { isAllyOf, isEnemyOf, resolveAutoTargets } from '../src/renderer/src/automation/targeting'
+import { ScriptError } from '../src/renderer/src/automation/values'
+import { validateProgram } from '../src/renderer/src/automation/validate'
+import { BUILTIN_PROGRAMS } from '../src/renderer/src/automation/presets'
+import { MOVE_TEMPLATES } from '../src/renderer/src/automation/templates'
+import { IR_SCHEMA, type MoveProgram } from '../src/renderer/src/automation/ir'
+import { runProgram, testProgramFunction } from '../src/renderer/src/automation/runtime'
+import {
+  deleteSharedFunction,
+  exportSharedFunctionsJson,
+  importSharedFunctionsJson,
+  importSharedIntoProgram,
+  sharedFunctions,
+  upsertSharedFromCustomFn
+} from '../src/renderer/src/automation/functionLibrary'
+import { attachProgramToCreature } from '../src/renderer/src/automation/library'
+import { Creature } from '../src/renderer/src/model/Creature'
+import {
+  Ability,
+  Attribute,
+  BattleAbility,
+  ElemType,
+  Profile,
+  SizeAbility,
+  Skill
+} from '../src/renderer/src/model/DataType'
+import { ResistManager, StatusManager } from '../src/renderer/src/model/StatusManager'
+import { EnvMemory, type PendingEffectRecord } from '../src/renderer/src/model/GlobalMemory'
+
+function makeTestCreature(code: string, name: string, faction: string): Creature {
+  const profile = new Profile(name, code, '宝可梦', '', '', '')
+  const zeroAttr = () => new Attribute(0, 0, 0, 0, 0, 0, 0)
+  const zeroAbility = () => new Ability(0, 0, 0, 0, 0, 0)
+  const zeroBattle = () => new BattleAbility(0, 0, 0, 0, 0, 0, 0, 0)
+  const zeroElem = () => new ElemType()
+  const c = new Creature(
+    profile,
+    [],
+    new Attribute(100, 50, 50, 50, 50, 50, 50),
+    zeroAttr(),
+    zeroAttr(),
+    zeroAttr(),
+    new Ability(10, 10, 10, 10, 10, 10),
+    zeroAbility(),
+    zeroAbility(),
+    zeroAbility(),
+    zeroBattle(),
+    zeroBattle(),
+    zeroBattle(),
+    zeroBattle(),
+    new SizeAbility(1, 9, 0, 0, 0, 0),
+    new Skill([]),
+    new Skill([]),
+    new Skill([]),
+    new Skill([]),
+    new Skill([]),
+    new Skill([]),
+    zeroElem(),
+    zeroElem(),
+    zeroElem(),
+    zeroElem(),
+    zeroElem(),
+    zeroElem(),
+    zeroElem(),
+    zeroElem(),
+    zeroElem(),
+    zeroElem(),
+    zeroElem(),
+    zeroElem(),
+    1,
+    1,
+    faction,
+    100,
+    0,
+    50,
+    1,
+    1,
+    1,
+    'standard',
+    [],
+    new StatusManager([]),
+    new ResistManager([]),
+    0
+  )
+  return c
+}
+
+test('sandbox: 注释与字符串中的关键字不会误报', () => {
+  assert.doesNotThrow(() => {
+    assertSafeScript(`
+      // 这里提到 window Date parent history self frames
+      /* constructor prototype __proto__ */
+      const msg = "parent history Date self frames"
+      const tpl = \`Date: \${1 + 2}\`
+      const re = /window|fetch/
+      log(msg, tpl, re)
+    `)
+  })
+})
+
+test('sandbox: 真实访问受限全局与模板插值表达式会被拦截', () => {
+  assert.throws(() => assertSafeScript('window.alert(1)'), /受限内容/)
+  assert.throws(() => assertSafeScript('fetch("https://example.com")'), /受限内容/)
+  assert.throws(() => assertSafeScript('Math.random()'), /受限内容/)
+  assert.throws(() => assertSafeScript('const x = `${eval("1")}`'), /受限内容/)
+  assert.throws(() => assertSafeScript('__loopGuard()'), /受限内容/)
+})
+
+test('sandbox: 死循环会被步数守卫拦截而非卡死', () => {
+  const whileFn = compileSandboxFunction('while (true) {}', [])
+  assert.throws(() => whileFn({}), /死循环/)
+
+  const forFn = compileSandboxFunction('for (;;) {}', [])
+  assert.throws(() => forFn({}), /死循环/)
+
+  const doFn = compileSandboxFunction('do {} while (true)', [])
+  assert.throws(() => doFn({}), /死循环/)
+
+  // 正常循环不受影响
+  const sumFn = compileSandboxFunction('let s = 0; for (let i = 1; i <= 10; i++) { s += i } return s', [])
+  assert.equal(sumFn({}), 55)
+})
+
+test('validate: 所有内置示例与模板招式均通过校验', () => {
+  for (const p of BUILTIN_PROGRAMS) {
+    const errors = validateProgram(p)
+    assert.deepEqual(errors, [], `内置招式 ${p.id} (${p.name}) 校验失败: ${errors.join('; ')}`)
+  }
+  for (const tpl of MOVE_TEMPLATES) {
+    const p = tpl.build()
+    const errors = validateProgram(p)
+    assert.deepEqual(errors, [], `模板 ${tpl.id} (${tpl.name}) 校验失败: ${errors.join('; ')}`)
+  }
+})
+
+test('testProgramFunction: 克隆世界隔离，不改动真实角色', () => {
+  const caster = makeTestCreature('A', '皮卡丘', '玩家')
+  const target = makeTestCreature('B', '小火龙', '敌方')
+  caster.currentHP = 50
+  const beforeCasterHP = caster.currentHP
+  const beforeTargetHP = target.currentHP
+  const beforeTargetStatus = target.status.stackOfStatus('灼伤')
+
+  const program: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.isolation',
+    name: '隔离测试',
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    handlers: [],
+    functions: [
+      {
+        name: '伤敌并回血',
+        params: ['t'],
+        code: 'status(t, "灼伤", 2); heal(caster, 20); return t.status("灼伤")'
+      }
+    ]
+  }
+
+  const res = testProgramFunction(program, '伤敌并回血', [{ creature: 'B' }], [caster, target], 'A')
+  assert.equal(res.ok, true)
+  assert.equal(res.value, 2)
+  assert.ok((res.diffs?.length ?? 0) > 0, '应记录推演产生的 Diff')
+  assert.equal(caster.currentHP, beforeCasterHP, '真实施法者 HP 不应被修改')
+  assert.equal(target.currentHP, beforeTargetHP, '真实目标 HP 不应被修改')
+  assert.equal(target.status.stackOfStatus('灼伤'), beforeTargetStatus, '真实目标状态不应被修改')
+})
+
+test('自定义函数: 支持省略可选参数与传入多余参数', () => {
+  const caster = makeTestCreature('A', '皮卡丘', '玩家')
+  const program: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.optional-args',
+    name: '可选参数测试',
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    handlers: [
+      {
+        on: 'cast',
+        code: 'log(加成(10)); log(加成(10, 5)); log(加成(10, 5, 999))'
+      }
+    ],
+    functions: [
+      {
+        name: '加成',
+        params: ['base', 'bonus'],
+        code: 'const b = bonus === undefined ? 2 : bonus; return base + b'
+      }
+    ]
+  }
+  assert.deepEqual(validateProgram(program), [])
+  const res = runProgram({
+    program,
+    world: { creatures: [caster], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: [],
+    params: {},
+    moveName: '可选参数测试',
+    powerIdx: 0,
+    moveKey: 'A::可选参数测试',
+    seed: 42,
+    mapControl: false
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.deepEqual(res.logs, ['12', '15', '15'])
+})
+
+test('vars: 支持 number / boolean / string 类型', () => {
+  const caster = makeTestCreature('A', '皮卡丘', '玩家')
+  const program: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.typed-vars',
+    name: '变量类型测试',
+    params: [],
+    vars: [
+      { key: '计数', scope: 'caster', initial: 1, lifetime: 'encounter' },
+      { key: '蓄力中', scope: 'caster', initial: false, lifetime: 'encounter' },
+      { key: '形态', scope: 'battle', initial: '普通', lifetime: 'encounter' }
+    ],
+    target: { mode: 'manual' },
+    handlers: [
+      {
+        on: 'cast',
+        code: `
+          vars.计数 += 2
+          vars.蓄力中 = true
+          vars.形态 = '雷神'
+          log(typeof vars.计数, vars.计数, typeof vars.蓄力中, vars.蓄力中, typeof vars.形态, vars.形态)
+        `
+      }
+    ]
+  }
+  assert.deepEqual(validateProgram(program), [])
+  const battleVars: Record<string, number | boolean | string> = {}
+  const res = runProgram({
+    program,
+    world: { creatures: [caster], battleVars, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: [],
+    params: {},
+    moveName: '变量类型测试',
+    powerIdx: 0,
+    moveKey: 'A::变量类型测试',
+    seed: 42,
+    mapControl: false
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.equal(caster.vars['计数'], 3)
+  assert.equal(caster.vars['蓄力中'], true)
+  assert.equal(battleVars['形态'], '雷神')
+})
+
+test('delay: 支持直接传入自定义函数名与参数', () => {
+  const caster = makeTestCreature('A', '皮卡丘', '玩家')
+  const program: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.named-delay',
+    name: '延迟函数测试',
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    handlers: [
+      {
+        on: 'cast',
+        code: 'delay(2, "后置结算", { label: "预知未来", args: [12, "超能"] })'
+      }
+    ],
+    functions: [
+      {
+        name: '后置结算',
+        params: ['bonus', 'elem'],
+        code: 'log(elem + ":" + bonus)'
+      }
+    ]
+  }
+  const pendingEffects: PendingEffectRecord[] = []
+  const castRes = runProgram({
+    program,
+    world: {
+      creatures: [caster],
+      battleVars: {},
+      moveVars: {},
+      tokens: [],
+      env: new EnvMemory(),
+      pendingEffects
+    },
+    casterCode: 'A',
+    targetCodes: [],
+    params: {},
+    moveName: '延迟函数测试',
+    powerIdx: 0,
+    moveKey: 'A::延迟函数测试',
+    seed: 7,
+    mapControl: false
+  })
+  assert.equal(castRes.ok, true, castRes.error)
+  assert.equal(pendingEffects.length, 1)
+  assert.equal(pendingEffects[0].fnName, '后置结算')
+  assert.deepEqual(pendingEffects[0].fnArgs, [12, '超能'])
+
+  const trigRes = runProgram({
+    program,
+    world: { creatures: [caster], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: [],
+    params: {},
+    moveName: '延迟函数测试',
+    powerIdx: 0,
+    moveKey: 'A::延迟函数测试',
+    seed: 8,
+    mapControl: false,
+    pendingFnName: pendingEffects[0].fnName,
+    pendingFnArgs: pendingEffects[0].fnArgs,
+    pendingLabel: pendingEffects[0].label
+  })
+  assert.equal(trigRes.ok, true, trigRes.error)
+  assert.deepEqual(trigRes.logs, ['超能:12'])
+})
+
+test('functionLibrary: 共享函数校验、保存、引入与 JSON 导入导出', () => {
+  sharedFunctions.value = []
+  const saved = upsertSharedFromCustomFn(
+    { name: '生命比例', params: ['t'], code: 'return t.hp / Math.max(1, t.maxHp)' },
+    '返回 0~1 的生命比例'
+  )
+  assert.equal(saved.ok, true)
+  assert.equal(saved.updated, false)
+  assert.equal(sharedFunctions.value.length, 1)
+
+  // 同名更新
+  const updated = upsertSharedFromCustomFn({
+    name: '生命比例',
+    params: ['t'],
+    code: 'return Math.round((t.hp / Math.max(1, t.maxHp)) * 100)'
+  })
+  assert.equal(updated.ok, true)
+  assert.equal(updated.updated, true)
+  assert.equal(sharedFunctions.value.length, 1)
+
+  // 禁止与内置函数重名
+  const bad = upsertSharedFromCustomFn({ name: 'damage', params: [], code: 'return 1' })
+  assert.equal(bad.ok, false)
+
+  // 引入到招式程序（内联副本）
+  const program: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.import-shared',
+    name: '引入测试',
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    handlers: []
+  }
+  assert.equal(importSharedIntoProgram(program, sharedFunctions.value[0]), 'added')
+  assert.equal(importSharedIntoProgram(program, sharedFunctions.value[0]), 'updated')
+  assert.equal(program.functions?.length, 1)
+
+  // JSON 导出/导入
+  const json = exportSharedFunctionsJson()
+  deleteSharedFunction(sharedFunctions.value[0].id)
+  assert.equal(sharedFunctions.value.length, 0)
+  const imported = importSharedFunctionsJson(json)
+  assert.equal(imported.ok, true)
+  assert.equal(imported.added, 1)
+  assert.equal(sharedFunctions.value.length, 1)
+})
+
+test('sandbox: 静态拦截与运行时报错能精确定位行列号', () => {
+  try {
+    assertSafeScript('const a = 1\nconst b = 2\nwindow.alert(1)')
+    assert.fail('应抛出 ScriptError')
+  } catch (e) {
+    assert.ok(e instanceof ScriptError)
+    assert.equal(e.line, 3)
+    assert.equal(e.col, 1)
+  }
+
+  const fn = compileSandboxFunction('const x = 1\nconst y = 2\nreturn unknownVar', [])
+  try {
+    fn({})
+    assert.fail('应抛出运行时错误')
+  } catch (e) {
+    const loc = extractScriptLocation(e)
+    assert.ok(loc, '应能提取行列号')
+    assert.equal(loc.line, 3)
+  }
+})
+
+test('targeting: 阵营判定与自动目标规则（含范围回退）', () => {
+  const player = makeTestCreature('P', '皮卡丘', '玩家')
+  const ally = makeTestCreature('F', '妙蛙种子', '友方')
+  const enemy = makeTestCreature('E', '小火龙', '敌方')
+
+  assert.equal(isAllyOf(player, ally), true)
+  assert.equal(isEnemyOf(player, enemy), true)
+  assert.equal(isEnemyOf(player, ally), false)
+
+  const enemies = resolveAutoTargets({ mode: 'allEnemies' }, player, [player, ally, enemy], [], false)
+  assert.deepEqual(enemies?.codes, ['E'])
+
+  const allies = resolveAutoTargets({ mode: 'allAllies' }, player, [player, ally, enemy], [], false)
+  assert.deepEqual(allies?.codes, ['P', 'F'])
+
+  const inRangeFallback = resolveAutoTargets(
+    { mode: 'inRange', side: 'enemy', range: 3 },
+    player,
+    [player, ally, enemy],
+    [],
+    false
+  )
+  assert.deepEqual(inRangeFallback?.codes, ['E'])
+  assert.ok(inRangeFallback?.note.includes('未开启地图控制'))
+})
+
+test('presets: 全部内置示例招式均可无错执行（headless 回归）', () => {
+  for (const preset of BUILTIN_PROGRAMS) {
+    const caster = makeTestCreature('A', '施法者', '玩家')
+    const ally = makeTestCreature('F', '友军', '友方')
+    const target = makeTestCreature('B', '目标', '敌方')
+    caster.currentHP = 80
+    target.currentHP = 100
+    const res = runProgram({
+      program: preset,
+      world: {
+        creatures: [caster, ally, target],
+        battleVars: {},
+        moveVars: {},
+        tokens: [
+          { code: 'A', x: 0, y: 0, elevation: 0 },
+          { code: 'F', x: 1, y: 0, elevation: 0 },
+          { code: 'B', x: 2, y: 0, elevation: 0 }
+        ],
+        drawings: [],
+        env: new EnvMemory(),
+        pendingEffects: []
+      },
+      casterCode: 'A',
+      targetCodes: ['B'],
+      params: Object.fromEntries((preset.params ?? []).map((p) => [p.key, p.default])),
+      moveName: preset.name,
+      powerIdx: 0,
+      powerOverride: { power: preset.meta?.power ?? 50, elemType: preset.meta?.elemType ?? '火', psType: preset.meta?.psType ?? '特殊' },
+      moveKey: `A::${preset.name}`,
+      seed: 12345,
+      mapControl: true,
+      ring: preset.meta?.ring ?? 1,
+      baseRing: preset.meta?.ring ?? 1
+    })
+    assert.equal(res.ok, true, `内置招式 ${preset.id} (${preset.name}) 执行失败: ${res.error}`)
+  }
+})
+
+test('sandbox (acorn AST): 属性名不误报，绕过写法与无大括号死循环被拦截', () => {
+  // 普通属性名与对象键不误报
+  assert.doesNotThrow(() => {
+    assertSafeScript('const o = { parent: 1, Date: 2 }; return o.parent + o.Date')
+  })
+
+  // 计算属性绕过拦截
+  assert.throws(() => assertSafeScript('const x = {}; return x["constructor"]'), /受限内容/)
+  assert.throws(() => assertSafeScript('const x = {}; return x["__proto__"]'), /受限内容/)
+  assert.throws(() => assertSafeScript('return Math["random"]()'), /受限内容/)
+  assert.throws(() => assertSafeScript('return new Function("return 1")'), /受限内容/)
+  assert.throws(() => assertSafeScript('return import.meta'), /受限内容|import\.meta/)
+
+  // 无大括号单句死循环也会被 AST 守卫拦截
+  const bracelessWhile = compileSandboxFunction('let i = 0; while (true) i++', [])
+  assert.throws(() => bracelessWhile({}), /死循环/)
+  const bracelessFor = compileSandboxFunction('let i = 0; for (;;) i++', [])
+  assert.throws(() => bracelessFor({}), /死循环/)
+})
+
+test('delay: 参数序列化校验与生物引用归一化/还原', () => {
+  const caster = makeTestCreature('A', '皮卡丘', '玩家')
+  const target = makeTestCreature('B', '小火龙', '敌方')
+
+  const program: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.delay-ref',
+    name: '延迟引用测试',
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    handlers: [
+      {
+        on: 'cast',
+        code: 'delay(1, "延迟打击", { args: [targets[0], 15] })'
+      }
+    ],
+    functions: [
+      {
+        name: '延迟打击',
+        params: ['t', 'bonus'],
+        code: 'log(t.name + ":" + bonus)'
+      }
+    ]
+  }
+  const pendingEffects: PendingEffectRecord[] = []
+  const castRes = runProgram({
+    program,
+    world: {
+      creatures: [caster, target],
+      battleVars: {},
+      moveVars: {},
+      tokens: [],
+      env: new EnvMemory(),
+      pendingEffects
+    },
+    casterCode: 'A',
+    targetCodes: ['B'],
+    params: {},
+    moveName: '延迟引用测试',
+    powerIdx: 0,
+    moveKey: 'A::延迟引用测试',
+    seed: 11,
+    mapControl: false
+  })
+  assert.equal(castRes.ok, true, castRes.error)
+  assert.deepEqual(pendingEffects[0].fnArgs, [{ __kind: 'creature', code: 'B' }, 15])
+
+  // 到期触发时自动还原为场上实时生物代理
+  target.profile.name = '喷火龙'
+  const trigRes = runProgram({
+    program,
+    world: { creatures: [caster, target], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: [],
+    params: {},
+    moveName: '延迟引用测试',
+    powerIdx: 0,
+    moveKey: 'A::延迟引用测试',
+    seed: 12,
+    mapControl: false,
+    pendingFnName: pendingEffects[0].fnName,
+    pendingFnArgs: pendingEffects[0].fnArgs
+  })
+  assert.equal(trigRes.ok, true, trigRes.error)
+  assert.deepEqual(trigRes.logs, ['喷火龙:15'])
+
+  // 禁止传入不可序列化的函数
+  const badProgram: MoveProgram = {
+    ...program,
+    id: 'test.delay-bad',
+    handlers: [{ on: 'cast', code: 'delay(1, "延迟打击", { args: [() => {}] })' }]
+  }
+  const badRes = runProgram({
+    program: badProgram,
+    world: {
+      creatures: [caster, target],
+      battleVars: {},
+      moveVars: {},
+      tokens: [],
+      env: new EnvMemory(),
+      pendingEffects: []
+    },
+    casterCode: 'A',
+    targetCodes: ['B'],
+    params: {},
+    moveName: '延迟引用测试',
+    powerIdx: 0,
+    moveKey: 'A::延迟引用测试',
+    seed: 13,
+    mapControl: false
+  })
+  assert.equal(badRes.ok, false)
+  assert.match(badRes.error ?? '', /不能包含函数/)
+})
+
+test('attrMod & MoveMeta: 固定战斗属性修正与短休/长休次数挂载', () => {
+  const caster = makeTestCreature('A', '快龙', '玩家')
+  const program: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.dragon-dance',
+    name: '龙之舞',
+    meta: {
+      ring: 2,
+      power: 0,
+      elemType: '龙',
+      psType: '特殊',
+      costPP: 0,
+      maxCharge: 2,
+      chargeAt: '每短休'
+    },
+    params: [],
+    vars: [],
+    target: { mode: 'self' },
+    handlers: [
+      {
+        on: 'cast',
+        code: `
+          attrMod(caster, '物攻', 35)
+          attrMod(caster, '速度', 10)
+        `
+      }
+    ]
+  }
+  const mounted = attachProgramToCreature(program, caster)
+  assert.equal(mounted.ok, true, mounted.message)
+  const move = caster.getMove('龙之舞')
+  assert.ok(move)
+  assert.equal(move.maxCharge, 2)
+  assert.equal(move.charge, 2)
+  assert.equal(move.chargeAt, '每短休')
+
+  const res = runProgram({
+    program,
+    world: { creatures: [caster], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: ['A'],
+    params: {},
+    moveName: '龙之舞',
+    powerIdx: 0,
+    moveKey: 'A::龙之舞',
+    seed: 1,
+    mapControl: false
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.equal(caster.attributeDChange.patk, 35)
+  assert.equal(caster.attributeDChange.spd, 10)
+  // 施放后自动扣除 1 次使用次数
+  assert.equal(move.charge, 1)
+})

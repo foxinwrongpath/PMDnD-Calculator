@@ -5,11 +5,26 @@ import { mapMemory, statusMemory, StatusMemory } from '@renderer/model/GlobalMem
 import { advanceFieldRounds } from '@renderer/model/MapFields'
 import { assetUsesToken } from '@renderer/model/MapAssets'
 import { d10 } from '@renderer/utils'
+import { EVENT_LABELS } from '@renderer/automation/ir'
+import { fireTurnEvent, settleCreatureNewRound, type TurnEvent } from '@renderer/automation/triggers'
+import {
+  claimTurnEnd,
+  claimTurnStart,
+  createTurnLedger,
+  nextAliveGroupIndex,
+  resetTurnLedger,
+  turnGroupKey
+} from '@renderer/automation/turnLedger'
+import { showToast } from '@renderer/toast'
+import { setNextHistoryLabel } from '@renderer/automation/historyLabel'
 
 const thisCreatures = computed<Creature[]>(() => Creatures.value)
 const memory = ref<StatusMemory>(statusMemory.value)
 const mm = mapMemory.value
+/** 本轮回合事件去重记录（行动组开始/结束是否已触发） */
+const turnLedger = createTurnLedger()
 const requestSceneDraw = inject<() => void>('requestSceneDraw', () => {})
+const requestHistoryUndo = inject<() => void>('historyUndo', () => {})
 const activeCodes = ref<Set<string>>(new Set())
 const initiativeRollText = ref('')
 const initiativeCopyState = ref<'idle' | 'copied' | 'failed'>('idle')
@@ -25,11 +40,8 @@ const panelRef = ref<HTMLElement | null>(null)
 const cardsRef = ref<HTMLElement | null>(null)
 const panelHeight = ref(0)
 const cardAreaHeight = ref(0)
-const initiativeRefreshTick = ref(0)
-let initiativeSignature = ''
 let panelResizeObserver: ResizeObserver | null = null
 let cardsResizeObserver: ResizeObserver | null = null
-let initiativeRefreshTimer: number | null = null
 
 const factionOrder: Record<string, number> = { 玩家: 0, 友方: 1, 中立: 2, 敌方: 3 }
 const factionColor: Record<string, string> = {
@@ -45,8 +57,14 @@ const factionBg: Record<string, string> = {
   敌方: 'rgba(255,179,179,0.9)'
 }
 
+const initiativeSignature = computed(() =>
+  thisCreatures.value
+    .map((c) => `${c.code()}:${c.faction}:${c.initiative()}:${c.tempInitiative}:${c.inRound}`)
+    .join('|')
+)
+
 const initiativeList = computed<Creature[]>(() => {
-  initiativeRefreshTick.value
+  initiativeSignature.value
   return [...thisCreatures.value].sort((a, b) => {
     const diff = b.initiative() + b.tempInitiative - (a.initiative() + a.tempInitiative)
     if (diff != 0) return diff
@@ -54,11 +72,33 @@ const initiativeList = computed<Creature[]>(() => {
   })
 })
 
-function buildInitiativeSignature(): string {
-  return thisCreatures.value
-    .map((c) => `${c.code()}:${c.faction}:${c.initiative()}:${c.tempInitiative}:${c.inRound}`)
-    .join('|')
-}
+/** 按当前分组模式（按角色 / 同阵营合并）划分的行动组 */
+const initiativeGroups = computed<Creature[][]>(() => {
+  const list = initiativeList.value
+  if (memory.value.initMode != 'grouped') return list.map((c) => [c])
+  const groups: Creature[][] = []
+  for (const c of list) {
+    const last = groups[groups.length - 1]
+    if (last && last[0].faction == c.faction) last.push(c)
+    else groups.push([c])
+  }
+  return groups
+})
+
+/** 当前选中角色所在的行动组序号（从 1 开始） */
+const currentGroupNumber = computed(() => {
+  const cur = initiativeList.value[memory.value.currentInitiativeIdx]
+  if (!cur) return 0
+  const idx = initiativeGroups.value.findIndex((g) => g.some((m) => m.code() == cur.code()))
+  return idx >= 0 ? idx + 1 : 0
+})
+
+/** 当前行动组是否有成员被招式标记「本回合立即结束」 */
+const currentEndTurnMarked = computed(() => {
+  const cur = initiativeList.value[memory.value.currentInitiativeIdx]
+  if (!cur) return false
+  return getGroup(cur).some((m) => m.endTurnMarked)
+})
 
 function restoreActiveTurn(): void {
   const active = initiativeList.value.filter((c) => c.inRound)
@@ -69,14 +109,6 @@ function restoreActiveTurn(): void {
   } else if (memory.value.currentInitiativeIdx >= initiativeList.value.length) {
     memory.value.currentInitiativeIdx = Math.max(0, initiativeList.value.length - 1)
   }
-}
-
-function refreshInitiativeSignature(): void {
-  const nextSignature = buildInitiativeSignature()
-  if (nextSignature == initiativeSignature) return
-  initiativeSignature = nextSignature
-  initiativeRefreshTick.value++
-  restoreActiveTurn()
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -166,11 +198,18 @@ function resetCardScale(): void {
 onMounted(() => {
   observePanel(panelRef.value)
   observeCards(cardsRef.value)
-  refreshInitiativeSignature()
-  initiativeRefreshTimer = window.setInterval(refreshInitiativeSignature, 250)
+  restoreActiveTurn()
 })
 
 watch(cardsRef, (el) => observeCards(el), { flush: 'post' })
+
+watch(
+  initiativeSignature,
+  () => {
+    restoreActiveTurn()
+  },
+  { flush: 'post' }
+)
 
 watch(
   initiativeList,
@@ -190,10 +229,6 @@ watch(
 onBeforeUnmount(() => {
   panelResizeObserver?.disconnect()
   cardsResizeObserver?.disconnect()
-  if (initiativeRefreshTimer != null) {
-    window.clearInterval(initiativeRefreshTimer)
-    initiativeRefreshTimer = null
-  }
 })
 
 // 找出当前角色所在的先攻组（连续同阵营角色）
@@ -225,16 +260,116 @@ function selectCreature(code: string): void {
   }
 }
 
+function runTurnTrigger(event: TurnEvent, code: string | null): void {
+  const res = fireTurnEvent(event, code)
+  if (res.errors.length > 0) {
+    showToast(res.errors.join('；'), 'error', 5000)
+  }
+  const parts: string[] = []
+  if (res.logs.length > 0) parts.push(...res.logs)
+  else if (res.diffs.length > 0) parts.push(`${res.diffs.length} 项状态变化`)
+  if (parts.length > 0) {
+    showToast(`${EVENT_LABELS[event]}：${parts.join('；')}`, 'info', 5000)
+  }
+}
+
+function groupAlive(group: Creature[]): Creature[] {
+  return group.filter((c) => c.currentHP > 0)
+}
+
+function isRoundActive(): boolean {
+  return turnLedger.started.size > 0 || turnLedger.ended.size > 0
+}
+
+/**
+ * 进入某行动组的回合：对存活成员做回合开始结算（状态流逝/严重状态转化、冷却递减、
+ * 动作与移动力按有效上限重置、触发 onStatusExpire），再逐个触发 onTurnStart。
+ * 本轮该行动组已开始过（如「上一位（仅查看）」后再次推进）则跳过，避免重复结算与重复事件。
+ */
+function enterGroupTurn(leader: Creature): void {
+  const group = getGroup(leader)
+  const key = turnGroupKey(group.map((m) => m.code()))
+  if (!claimTurnStart(turnLedger, key)) return
+  const alive = groupAlive(group)
+  const parts: string[] = []
+  let hasError = false
+  for (const m of alive) {
+    const res = settleCreatureNewRound(m)
+    parts.push(...res.errors, ...res.logs)
+    if (res.errors.length > 0) hasError = true
+  }
+  if (parts.length > 0) {
+    showToast(`回合开始结算：${parts.join('；')}`, hasError ? 'error' : 'info', 4000)
+  }
+  for (const m of alive) {
+    runTurnTrigger('onTurnStart', m.code())
+  }
+}
+
+/** 开始新一轮：若当前轮已开始则先 onRoundEnd + 推进场地剩余回合，再从首位进入回合开始结算 */
+function startNewRound(): void {
+  const list = initiativeList.value
+  for (const c of thisCreatures.value) c.endTurnMarked = false
+  if (list.length == 0) {
+    resetTurnLedger(turnLedger)
+    return
+  }
+  setNextHistoryLabel('先攻：新一轮')
+  if (isRoundActive()) {
+    runTurnTrigger('onRoundEnd', null)
+    advanceFieldRounds(mm)
+    requestSceneDraw()
+  }
+  resetTurnLedger(turnLedger)
+  const first = list.find((c) => c.currentHP > 0) ?? list[0]
+  selectCreature(first.code())
+  runTurnTrigger('onRoundStart', null)
+  enterGroupTurn(first)
+}
+
 function nextTurn(): void {
-  const current = initiativeList.value[memory.value.currentInitiativeIdx]
+  const list = initiativeList.value
+  const current = list[memory.value.currentInitiativeIdx]
   if (!current) return
-  const currentGroup = getGroup(current)
-  const lastInGroup = currentGroup[currentGroup.length - 1]
-  const lastIdx = initiativeList.value.indexOf(lastInGroup)
-  let next = lastIdx + 1
-  if (next >= initiativeList.value.length) next = 0
-  const nextC = initiativeList.value[next]
-  if (nextC) selectCreature(nextC.code())
+  setNextHistoryLabel('先攻：下一位')
+  // 本轮尚未开始（如刚载入存档/手动点选角色）：先把当前行动组作为第 1 轮首个回合开始，不推进
+  if (!isRoundActive()) {
+    resetTurnLedger(turnLedger)
+    selectCreature(current.code())
+    runTurnTrigger('onRoundStart', null)
+    enterGroupTurn(current)
+    return
+  }
+  const groups = initiativeGroups.value
+  const curGroupIdx = Math.max(0, currentGroupNumber.value - 1)
+  const currentGroup = groups[curGroupIdx] ?? getGroup(current)
+  const currentKey = turnGroupKey(currentGroup.map((m) => m.code()))
+  // 当前回合结束（同组存活成员各触发一次）；来回切换查看时不重复触发
+  if (claimTurnEnd(turnLedger, currentKey)) {
+    for (const member of groupAlive(currentGroup)) runTurnTrigger('onTurnEnd', member.code())
+  }
+  // 推进后清除当前行动组的「结束回合」标记
+  for (const member of currentGroup) member.endTurnMarked = false
+  // 找下一个还有存活成员的行动组（跳过全灭行动组）；跨过末尾即视为跨轮
+  const next = nextAliveGroupIndex(
+    groups.map((g) => ({
+      key: turnGroupKey(g.map((m) => m.code())),
+      alive: g.some((m) => m.currentHP > 0)
+    })),
+    curGroupIdx
+  )
+  if (!next) return
+  const wrapped = next.wrapped
+  const nextC = groups[next.index][0] ?? current
+  if (wrapped) {
+    runTurnTrigger('onRoundEnd', null)
+    advanceFieldRounds(mm)
+    requestSceneDraw()
+    resetTurnLedger(turnLedger)
+    runTurnTrigger('onRoundStart', null)
+  }
+  selectCreature(nextC.code())
+  enterGroupTurn(nextC)
 }
 
 function prevTurn(): void {
@@ -254,10 +389,16 @@ function prevTurn(): void {
 }
 
 function newRound(): void {
-  for (const c of thisCreatures.value) c.resetRoundResources()
-  advanceFieldRounds(mm)
-  requestSceneDraw()
-  if (initiativeList.value.length > 0) selectCreature(initiativeList.value[0].code())
+  if (initiativeList.value.length == 0) return
+  if (
+    isRoundActive() &&
+    !window.confirm(
+      '当前轮尚未结束，确定手动开始新一轮吗？\n将触发本轮结束（onRoundEnd）、推进场地剩余回合，并从首位重新开始（首个行动组会重新结算状态/冷却/资源）。'
+    )
+  ) {
+    return
+  }
+  startNewRound()
 }
 
 function initiativeResultLine(creature: Creature): string {
@@ -278,13 +419,22 @@ async function copyInitiativeResults(): Promise<void> {
 }
 
 async function makeInitiative(): Promise<void> {
+  if (thisCreatures.value.length == 0) return
+  if (
+    !window.confirm(
+      '重掷先攻会为所有角色重新掷 d10，覆盖当前先攻加值（含手动调整值），并自动开始新一轮（若当前轮已开始会先触发本轮结束并推进场地剩余回合）。确定继续？'
+    )
+  ) {
+    return
+  }
+  setNextHistoryLabel('先攻：重掷先攻')
   initiativeCopyState.value = 'idle'
   for (const creature of thisCreatures.value) {
     creature.tempInitiative = d10()
   }
-  refreshInitiativeSignature()
   initiativeRollText.value = initiativeList.value.map(initiativeResultLine).join('\n')
   await copyInitiativeResults()
+  startNewRound()
 }
 
 function hpPct(c: Creature): number {
@@ -292,14 +442,21 @@ function hpPct(c: Creature): number {
 }
 
 // 从 mapMemory 获取 token 图片
+const tokenImageByCode = computed(() => {
+  const map = new Map<string, string>()
+  for (const asset of mm.assets) {
+    if (!assetUsesToken(asset) || !asset.dataUrl) continue
+    map.set(asset.key.toLowerCase(), asset.dataUrl)
+  }
+  return map
+})
+
 function getTokenImg(code: string, name: string): string | null {
-  const lower = code.toLowerCase()
-  const entry = mm.assets.find(
-    (asset) =>
-      assetUsesToken(asset) &&
-      (asset.key == code || asset.key.toLowerCase() == lower || asset.key == name)
+  return (
+    tokenImageByCode.value.get(code.toLowerCase()) ??
+    tokenImageByCode.value.get(name.toLowerCase()) ??
+    null
   )
-  return entry?.dataUrl ?? null
 }
 </script>
 
@@ -318,6 +475,7 @@ function getTokenImg(code: string, name: string): string | null {
           class="init-card"
           :class="{ 'init-card-active': activeCodes.has(c.code()) }"
           :style="{ '--init-faction-color': factionColor[c.faction] ?? '#888' }"
+          title="点击设为当前行动组（不触发回合事件；推进回合请用「下一位」）"
           @click="selectCreature(c.code())"
         >
           <div
@@ -325,6 +483,13 @@ function getTokenImg(code: string, name: string): string | null {
             :style="{ backgroundColor: factionColor[c.faction] ?? '#888' }"
           >
             <span class="init-card-init">{{ c.name() }}</span>
+            <span
+              v-if="c.endTurnMarked"
+              class="init-endturn-badge"
+              title="已被招式标记：本回合应立即结束，点击「下一位」推进"
+            >
+              结束
+            </span>
           </div>
           <div class="init-card-art" :style="{ backgroundColor: factionBg[c.faction] ?? '#eee' }">
             <img
@@ -354,36 +519,55 @@ function getTokenImg(code: string, name: string): string | null {
           <button
             class="w3-button"
             :class="{ 'w3-black': memory.initMode === 'individual' }"
+            :aria-pressed="memory.initMode === 'individual'"
+            title="按角色：每个角色单独行动（各自一个回合）"
             @click="memory.initMode = 'individual'"
           >
-            分别
+            按角色
           </button>
           <button
             class="w3-button"
             :class="{ 'w3-black': memory.initMode === 'grouped' }"
+            :aria-pressed="memory.initMode === 'grouped'"
+            title="同阵营合并：先攻顺序中连续的同阵营角色合并为一个行动组（一起行动）"
             @click="memory.initMode = 'grouped'"
           >
-            合并
+            同阵营合并
           </button>
         </div>
         <div class="init-control-group">
           <button
             class="w3-button"
             :class="{ 'w3-black': memory.initiativeTransparent }"
+            :aria-pressed="memory.initiativeTransparent"
+            title="切换面板背景半透明，方便透出下方地图"
             @click="memory.initiativeTransparent = !memory.initiativeTransparent"
           >
-            透明
+            半透明
           </button>
-          <button class="w3-button" @click="makeInitiative">生成并复制先攻</button>
           <button
-            v-if="initiativeRollText"
+            class="w3-button"
+            title="为所有角色重掷先攻（d10）并自动复制结果；会覆盖当前先攻加值（含手动调整值）"
+            @click="makeInitiative"
+          >
+            重掷先攻
+          </button>
+          <button
             class="w3-button"
             :class="{ 'w3-green': initiativeCopyState == 'copied' }"
+            :disabled="initiativeList.length == 0"
+            title="复制当前先攻结果到剪贴板（不重掷）"
             @click="copyInitiativeResults"
           >
             {{ initiativeCopyState == 'copied' ? '结果已复制' : '复制先攻结果' }}
           </button>
-          <button class="w3-button" @click="newRound">新一轮</button>
+          <button
+            class="w3-button"
+            title="手动开始新一轮：战斗开始时只开始第 1 轮（不扣场地剩余回合）；当前轮已开始时需确认，会触发 onRoundEnd、推进场地剩余回合并从首位重新结算"
+            @click="newRound"
+          >
+            手动新一轮
+          </button>
         </div>
         <label class="init-scale-control" title="调整所有先攻角色卡的总体大小">
           <span>角色卡</span>
@@ -395,8 +579,13 @@ function getTokenImg(code: string, name: string): string | null {
             step="0.1"
           />
           <output>{{ cardScalePercent }}%</output>
-          <button type="button" :disabled="cardScalePercent == 100" @click="resetCardScale">
-            重置
+          <button
+            type="button"
+            :disabled="cardScalePercent == 100"
+            title="将角色卡缩放重置为 100%"
+            @click="resetCardScale"
+          >
+            重置缩放
           </button>
         </label>
       </div>
@@ -414,13 +603,48 @@ function getTokenImg(code: string, name: string): string | null {
           {{ controlsExpanded ? '收起菜单' : '展开菜单' }}
         </button>
         <div class="init-turn-nav">
-          <button class="init-turn-button" title="上一位" @click="prevTurn">上一位</button>
-          <span class="init-turn-info">
-            <span class="init-turn-label">当前顺序</span>
-            <span class="init-turn-current">{{ memory.currentInitiativeIdx + 1 }}</span>
-            <span class="init-turn-total">/ {{ initiativeList.length }}</span>
+          <button
+            class="init-turn-button"
+            title="上一位（仅查看）：只切换当前高亮，不撤销已发生的效果、不触发回合事件；再点「下一位」也不会重复触发已结算的回合"
+            @click="prevTurn"
+          >
+            上一位（仅查看）
+          </button>
+          <span
+            class="init-turn-info"
+            :title="
+              memory.initMode === 'grouped'
+                ? '合并模式下按行动组计数（同阵营连续角色为一个行动组）'
+                : '按角色顺序计数'
+            "
+          >
+            <span class="init-turn-label">
+              {{ memory.initMode === 'grouped' ? '当前行动组' : '当前顺序' }}
+            </span>
+            <span class="init-turn-current">{{ currentGroupNumber }}</span>
+            <span class="init-turn-total">/ {{ initiativeGroups.length }}</span>
+            <span
+              v-if="currentEndTurnMarked"
+              class="init-turn-endturn"
+              title="当前行动组已被招式标记：本回合应立即结束，点击「下一位」推进（推进后自动清除标记）"
+            >
+              已标记结束回合
+            </span>
           </span>
-          <button class="init-turn-button" title="下一位" @click="nextTurn">下一位</button>
+          <button
+            class="init-turn-button"
+            title="下一位：结束当前行动组回合（onTurnEnd），进入下一存活行动组时自动做回合开始结算（状态流逝/冷却/资源/状态到期）并触发 onTurnStart；跨轮时触发 onRoundEnd、场地剩余回合 -1、onRoundStart。全灭行动组自动跳过；点错可按 Ctrl+Z 撤销上一步（含本次自动结算与回合事件）"
+            @click="nextTurn"
+          >
+            下一位
+          </button>
+          <button
+            class="init-turn-button init-undo-button"
+            title="撤销最近一步操作（Ctrl+Z）：若刚点了「下一位」，会一并撤回本次回合推进的自动结算、场地推进与触发的回合事件；可再点一次继续撤销上一步（如刚才用错的招式），之后用 Ctrl+Shift+Z / Ctrl+Y 重做"
+            @click="requestHistoryUndo()"
+          >
+            撤销上一步
+          </button>
         </div>
       </div>
     </div>
@@ -579,6 +803,10 @@ function getTokenImg(code: string, name: string): string | null {
 .init-turn-button:hover {
   border-color: #90caf9;
   background: #e8f0fe;
+}
+.init-undo-button {
+  border-color: rgba(198, 40, 40, 0.25);
+  color: #b71c1c;
 }
 .init-turn-info {
   display: flex;
@@ -853,5 +1081,28 @@ function getTokenImg(code: string, name: string): string | null {
   .init-turn-label {
     display: none;
   }
+}
+
+.init-endturn-badge {
+  margin-left: 3px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: #ffebee;
+  color: #b71c1c;
+  font-size: 9px;
+  line-height: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.init-turn-endturn {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: #ffebee;
+  color: #b71c1c;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
 }
 </style>

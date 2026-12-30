@@ -1,3 +1,5 @@
+import type { MoveProgram } from '../automation/ir'
+
 export class Profile {
   name: string
   code: string
@@ -414,12 +416,19 @@ export class Move {
   chargeAt: string
 
   cooldown: string
+  /** 结构化冷却：冷却回合数（0 = 无冷却） */
+  cooldownTurns: number = 0
+  /** 结构化冷却：剩余冷却回合数（使用后设为 cooldownTurns，角色新回合递减） */
+  cooldownLeft: number = 0
 
   V: string
   S: string
   M: string
 
   description: string
+
+  /** 「自动招式」程序（纯 JSON，内嵌保存，读档不依赖招式库） */
+  auto?: MoveProgram | null
 
   constructor(
     inMemory: string = '',
@@ -567,12 +576,25 @@ export class Move {
     this.chargeAt = String(this.chargeAt || '')
 
     this.cooldown = String(this.cooldown || '')
+    this.cooldownTurns = Math.max(0, Math.floor(Number(this.cooldownTurns) || 0))
+    this.cooldownLeft = Math.max(
+      0,
+      Math.min(this.cooldownTurns, Math.floor(Number(this.cooldownLeft) || 0))
+    )
 
     this.V = String(this.V || '')
     this.S = String(this.S || '')
     this.M = String(this.M || '')
 
     this.description = String(this.description || '')
+
+    if (this.auto !== undefined && this.auto !== null) {
+      if (typeof this.auto != 'object' || Array.isArray(this.auto)) {
+        this.auto = null
+      } else if (!this.auto.schema) {
+        this.auto.schema = 1
+      }
+    }
   }
 }
 
@@ -711,6 +733,8 @@ export class Status {
   removeAt: number // 1: 初等复原术；2: 高等复原术
   cannotMove: boolean = false
   autoCrit: boolean = false
+  /** 防御锁定：生效期间物防与特防无法被降低 */
+  lockDefense: boolean = false
 
   constructor(
     type: boolean,
@@ -742,7 +766,8 @@ export class Status {
     damageOnTurn: MovePower[],
     removeAt: number,
     cannotMove: boolean = false,
-    autoCrit: boolean = false
+    autoCrit: boolean = false,
+    lockDefense: boolean = false
   ) {
     this.type = type
     this.name = name
@@ -776,6 +801,7 @@ export class Status {
     this.removeAt = removeAt
     this.cannotMove = cannotMove
     this.autoCrit = autoCrit
+    this.lockDefense = Boolean(lockDefense)
     this.validate()
   }
   validate(): void {
@@ -797,6 +823,7 @@ export class Status {
     this.reactionMdf = Math.floor(this.reactionMdf) || 0
     this.movMdf = Math.floor(this.movMdf) || 0
     this.removeAt = Math.floor(this.removeAt) || 0
+    this.lockDefense = Boolean(this.lockDefense)
     this.damageOnTurn.forEach((v) => {
       v.validate()
     })
@@ -833,7 +860,8 @@ export class Status {
       this.damageOnTurn,
       this.removeAt,
       this.cannotMove,
-      this.autoCrit
+      this.autoCrit,
+      this.lockDefense
     )
   }
 }

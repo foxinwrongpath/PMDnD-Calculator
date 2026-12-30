@@ -36,7 +36,8 @@ import {
   applyStatusResult,
   applyHealStatusResult,
   applyHealShieldStatusResult,
-  toggleSurviveMemory
+  toggleSurviveMemory,
+  autoMemory
 } from '@renderer/model/GlobalMemory'
 import Creatures, { Creature } from '@renderer/model/Creature'
 import {
@@ -46,7 +47,18 @@ import {
   modifierList,
   MovePower
 } from '@renderer/model/DataType'
-import type { EnvModifierContribution } from '@renderer/model/GlobalMemory'
+import type { EnvModifierContribution, PendingEffectRecord } from '@renderer/model/GlobalMemory'
+import { factionColor } from '@renderer/gameScene/constants'
+import AutoCastPanel from '@renderer/components/AutoCastPanel.vue'
+import {
+  cancelPendingEffect,
+  notifyHpLifecycle,
+  settleCreatureNewRound,
+  triggerPendingEffectNow
+} from '@renderer/automation/triggers'
+import { showToast } from '@renderer/toast'
+
+const castMode = ref<'manual' | 'auto'>('manual')
 
 interface TargetEntry {
   code: string
@@ -85,12 +97,186 @@ const statusMode = ref<'damage' | 'heal' | 'shield'>('damage')
 const resolutionSelectionKey = ref('')
 const showMoveDescription = ref(false)
 const casterExpanded = ref(true)
+
+function handleNewRound(c: Creature): void {
+  const res = settleCreatureNewRound(c)
+  const parts = [...res.errors, ...res.logs]
+  if (parts.length == 0 && res.diffs.length > 0) parts.push(`${res.diffs.length} 项变化`)
+  if (parts.length > 0) showToast(parts.join('；'), res.errors.length > 0 ? 'error' : 'info', 4000)
+}
+
+interface LifeSink {
+  logs: string[]
+  errors: string[]
+}
+
+/** 手动结算造成 HP 跨过 0 时触发 onDeath / onRevive 被动（与状态面板/自动招式一致） */
+function collectLifecycle(
+  target: Creature,
+  beforeHP: number,
+  sourceCode: string | null | undefined,
+  sink: LifeSink
+): void {
+  const life = notifyHpLifecycle(target, beforeHP, sourceCode)
+  sink.logs.push(...life.logs)
+  sink.errors.push(...life.errors)
+}
+
+function flushLifeSink(sink: LifeSink): void {
+  const parts = [...sink.errors, ...sink.logs]
+  if (parts.length > 0) showToast(parts.join('；'), sink.errors.length > 0 ? 'error' : 'info', 4000)
+}
+
+// ── 待生效的延迟效果（全局队列，不限于当前施法者/招式） ──
+const pendingEffects = computed<PendingEffectRecord[]>(() => autoMemory.value.pendingEffects ?? [])
+const pendingCollapsed = ref(false)
+
+function pendingCreatureName(code: string): string {
+  const c = Creatures.value.find((x) => x.code() == code)
+  return c ? `${c.name()}（${code}）` : code
+}
+
+function pendingProgramName(rec: PendingEffectRecord): string {
+  const p = rec.program as { name?: string } | null
+  return p?.name || rec.moveName || rec.label || '延迟效果'
+}
+
+function pendingTargetNames(rec: PendingEffectRecord): string {
+  const codes = rec.targetCodes ?? []
+  if (codes.length == 0) return '无目标'
+  return codes.map((code) => pendingCreatureName(code)).join('、')
+}
+
+function handleCancelPending(rec: PendingEffectRecord): void {
+  const res = cancelPendingEffect(rec.id)
+  if (!res.ok) {
+    showToast(res.error ?? '撤回失败', 'error', 4000)
+    return
+  }
+  showToast(`已撤回延迟效果「${res.label ?? rec.label}」，可用撤销恢复`, 'info', 4000)
+}
+
+function handleTriggerPending(rec: PendingEffectRecord): void {
+  const res = triggerPendingEffectNow(rec.id)
+  const parts = [...res.errors, ...res.logs]
+  if (parts.length == 0 && res.diffs.length > 0) parts.push(`${res.diffs.length} 项变化`)
+  if (parts.length > 0) {
+    showToast(
+      `立即触发延迟效果：${parts.join('；')}`,
+      res.errors.length > 0 ? 'error' : 'info',
+      5000
+    )
+  }
+}
+
+// ── 结算防重复：本次结算输入签名 + 本次施法消耗是否已结算 ──
+const costSettled = ref(false)
+const appliedSettlementKey = ref('')
+
+function currentCostPP(): number {
+  if (atkType.value == 3) return memoryStatus.value.costPP
+  if (atkType.value == 2) return memoryHeal.value.costPP
+  if (atkType.value == 0) return movem.value.nullCostPP
+  return memory.value.costPP
+}
+
+const costApplied = computed(() => costSettled.value && currentCostPP() <= 0)
+
+/** 当前招式的使用次数已用尽（maxCharge > 0 且 charge <= 0） */
+const chargeExhausted = computed(() => {
+  const mv = currentMove()
+  return mv.maxCharge > 0 && mv.charge <= 0
+})
+
+/** 本次结算会真正消耗使用次数且次数已用尽：阻止施放（已结算后的「再次应用」不重复扣次数，不拦截） */
+const chargeBlocked = computed(
+  () => chargeExhausted.value && !(currentCostPP() <= 0 && costSettled.value)
+)
+
+function notifyChargeExhausted(): void {
+  const mv = currentMove()
+  showToast(`招式「${mv.name}」使用次数已用尽（0 / ${mv.maxCharge}）`, 'error', 3500)
+}
+
+function scalarConfigKey(obj: object, exclude: string[]): string {
+  const rec = obj as Record<string, unknown>
+  return Object.keys(rec)
+    .filter((k) => !exclude.includes(k) && ['number', 'string', 'boolean'].includes(typeof rec[k]))
+    .sort()
+    .map((k) => `${k}=${String(rec[k])}`)
+    .join('&')
+}
+
+const settlementKey = computed(() => {
+  const targetKey = targets.value
+    .map((t) =>
+      [
+        t.code,
+        t.damageMdfD,
+        t.diceroll,
+        t.dicerollD,
+        t.advantageDelta,
+        t.ctLimit,
+        t.enableAccuracyAdvance
+      ].join(':')
+    )
+    .join(',')
+  return [
+    atkType.value,
+    memory.value.attacker?.code() ?? '',
+    currentMove().name,
+    movem.value.selectedPowerIdx,
+    healMode.value,
+    statusMode.value,
+    scalarConfigKey(memory.value, ['costPP']),
+    scalarConfigKey(memoryHeal.value, ['costPP']),
+    scalarConfigKey(memoryStatus.value, ['costPP']),
+    scalarConfigKey(movem.value, ['nullCostPP', 'selectedMove', 'selectedPowerIdx', 'targetCodes']),
+    targetKey
+  ].join('||')
+})
+
+const settlementApplied = computed(
+  () => appliedSettlementKey.value !== '' && appliedSettlementKey.value === settlementKey.value
+)
+
+function markSettlementApplied(): void {
+  appliedSettlementKey.value = settlementKey.value
+}
+
+function toggleMoveDescription(): void {
+  if (!showMoveDescription.value) casterExpanded.value = true
+  showMoveDescription.value = !showMoveDescription.value
+}
+
+function toggleCasterExpanded(): void {
+  casterExpanded.value = !casterExpanded.value
+  if (!casterExpanded.value) showMoveDescription.value = false
+}
 const damageDefList = ['物理', '特殊']
 const openPanel = inject<OpenPanelFn>('openPanel')
 const factionOrder: Record<string, number> = { 玩家: 0, 友方: 1, 中立: 2, 敌方: 3 }
 
 const atkType = computed(() => memory.value.attackType)
 const casterMoveList = computed(() => memory.value.attacker?.getMoveInMemoryList() ?? [])
+const moveSearch = ref('')
+const moveDropdownOpen = ref(false)
+const moveActiveIndex = ref(-1)
+const moveActiveByKey = ref(false)
+const moveListRef = ref<HTMLUListElement | null>(null)
+const filteredMoveList = computed(() => {
+  const query = moveSearch.value.trim().toLowerCase()
+  const selected = movem.value.selectedMove.trim().toLowerCase()
+  // 已选中招式时输入框内就是完整招式名，此时应展示全部已预备招式，
+  // 否则浏览器/筛选逻辑只会剩下当前这一项，无法直接切换。
+  if (!query || query === selected) return casterMoveList.value
+  return casterMoveList.value.filter((name) => name.toLowerCase().includes(query))
+})
+const activeMoveOptionId = computed(() =>
+  moveDropdownOpen.value && moveActiveIndex.value >= 0
+    ? moveOptionId(moveActiveIndex.value)
+    : undefined
+)
 const sortedCasters = computed<Creature[]>(() =>
   [...Creatures.value].sort((a, b) => {
     const diff = b.initiative() + b.tempInitiative - (a.initiative() + a.tempInitiative)
@@ -301,6 +487,9 @@ function setCurrentMove(): void {
   const caster = memory.value.attacker
   const mov = currentMove()
   const moveNameKey = `${caster?.code() ?? ''}:${mov.name}`
+  // 重新选择招式/施法者/威力视为新的一次施法：重置消耗与已应用状态
+  costSettled.value = false
+  appliedSettlementKey.value = ''
 
   movem.value.dcDelta = 0
   movem.value.selectedPowerIdx = Math.min(
@@ -487,6 +676,107 @@ function setCurrentMove(): void {
   ensureTargetData()
 }
 
+function moveOptionId(index: number): string {
+  return `spell-move-option-${index}`
+}
+
+function openMoveDropdown(): void {
+  if (moveDropdownOpen.value) return
+  moveDropdownOpen.value = true
+  moveActiveByKey.value = false
+  const selectedIdx = filteredMoveList.value.indexOf(movem.value.selectedMove)
+  moveActiveIndex.value =
+    selectedIdx >= 0 ? selectedIdx : filteredMoveList.value.length > 0 ? 0 : -1
+}
+
+function closeMoveDropdown(restoreOnly = false): void {
+  moveDropdownOpen.value = false
+  moveActiveIndex.value = -1
+  if (!restoreOnly) {
+    const typed = moveSearch.value.trim().toLowerCase()
+    if (typed && typed != movem.value.selectedMove.trim().toLowerCase()) {
+      const exact = casterMoveList.value.find((name) => name.toLowerCase() == typed)
+      if (exact) {
+        selectMove(exact)
+        return
+      }
+    }
+  }
+  moveSearch.value = movem.value.selectedMove
+}
+
+function selectMove(name: string): void {
+  if (!casterMoveList.value.includes(name)) return
+  const changed = movem.value.selectedMove != name
+  movem.value.selectedMove = name
+  moveSearch.value = name
+  moveDropdownOpen.value = false
+  moveActiveIndex.value = -1
+  if (changed) setCurrentMove()
+}
+
+function onMoveInput(event: Event): void {
+  moveSearch.value = (event.target as HTMLInputElement).value
+  moveDropdownOpen.value = true
+  moveActiveByKey.value = false
+  moveActiveIndex.value = filteredMoveList.value.length > 0 ? 0 : -1
+}
+
+function moveActive(delta: number): void {
+  if (!moveDropdownOpen.value) openMoveDropdown()
+  const list = filteredMoveList.value
+  if (list.length == 0) {
+    moveActiveIndex.value = -1
+    return
+  }
+  moveActiveByKey.value = true
+  const current = moveActiveIndex.value
+  if (current < 0) {
+    moveActiveIndex.value = delta > 0 ? 0 : list.length - 1
+  } else {
+    moveActiveIndex.value = (current + delta + list.length) % list.length
+  }
+  nextTick(() => {
+    const el = moveListRef.value?.children[moveActiveIndex.value] as HTMLElement | undefined
+    el?.scrollIntoView({ block: 'nearest' })
+  })
+}
+
+function commitMoveInput(): void {
+  const list = filteredMoveList.value
+  const active = moveActiveIndex.value
+  const hasActive = moveDropdownOpen.value && active >= 0 && active < list.length
+  const typed = moveSearch.value.trim().toLowerCase()
+  const exact = casterMoveList.value.find((name) => name.toLowerCase() == typed)
+  if (moveActiveByKey.value && hasActive) {
+    selectMove(list[active])
+    return
+  }
+  if (exact) {
+    selectMove(exact)
+    return
+  }
+  if (hasActive) {
+    selectMove(list[active])
+    return
+  }
+  closeMoveDropdown(true)
+}
+
+function handleMoveFocusOut(event: FocusEvent): void {
+  const next = event.relatedTarget as Node | null
+  if (next && (event.currentTarget as HTMLElement).contains(next)) return
+  closeMoveDropdown()
+}
+
+watch(
+  () => movem.value.selectedMove,
+  (name) => {
+    moveSearch.value = name
+  },
+  { immediate: true }
+)
+
 function moveWheel(event: { preventDefault(): unknown; deltaY: number }): void {
   const moveList = casterMoveList.value
   if (moveList.length > 0) {
@@ -582,6 +872,14 @@ function setSaveForTargets(skill: string): void {
   surviveMemory.value.difficulty = currentDC()
   surviveMemory.value.chooseMode = 0
   openPanel?.('SurvivePanel', 'panel-survive', '检定与豁免', {})
+}
+
+function targetDisplayName(name: string): string {
+  const trimmed = name.trim()
+  if (!trimmed) return '未命名'
+  // 目标卡片空间有限，只展示第一个名字，避免中英文全名撑破卡片被操作按钮遮挡。
+  const first = trimmed.split(/[\s(（]/)[0].trim()
+  return first || trimmed
 }
 
 function targetFieldEffectContributions(entry: TargetEntry): EnvModifierContribution[] {
@@ -1242,14 +1540,9 @@ const logText = computed<string>(() => {
 function applyCasterCost(): void {
   const atk = memory.value.attacker
   if (!atk) return
-  const cost =
-    atkType.value == 3
-      ? memoryStatus.value.costPP
-      : atkType.value == 2
-        ? memoryHeal.value.costPP
-        : atkType.value == 0
-          ? movem.value.nullCostPP
-          : memory.value.costPP
+  const cost = currentCostPP()
+  // 本次施法已结算过消耗且本次消耗为 0（免费招式/已清零）：不再重复扣次数与冷却
+  if (cost <= 0 && costSettled.value) return
   if (cost > 0) atk.currentPP = Math.max(0, atk.currentPP - cost)
   // 本次施法只扣一次 PP，后续多打结算沿用零消耗。
   if (atkType.value == 3) {
@@ -1261,35 +1554,56 @@ function applyCasterCost(): void {
   } else {
     memory.value.costPP = 0
   }
+  costSettled.value = true
   moveUseCharge()
 }
 
 function applyAllAttack(): void {
+  if (chargeBlocked.value) {
+    notifyChargeExhausted()
+    return
+  }
   const log = logText.value
+  const sink: LifeSink = { logs: [], errors: [] }
   if (atkType.value == 0) {
     applyCasterCost()
   } else if (targets.value.length > 0) {
     const lifeSteal = lifeStealCalc(
       results.value.reduce((total, result) => total + result.damage, 0)
     )
+    const attacker = memory.value.attacker
+    const sourceCode = attacker?.code() ?? null
     for (let i = 0; i < targets.value.length; i++) {
       const defender = getCreature(targets.value[i].code)
       const result = results.value[i]
       if (!defender || !result) continue
+      const beforeHP = defender.currentHP
       defender.takeHP(
         [-result.damage, 0],
         normalizedShieldDamageRatio(memory.value)
       )
+      collectLifecycle(defender, beforeHP, sourceCode, sink)
     }
-    memory.value.attacker?.takeHP([lifeSteal, 0])
+    if (attacker) {
+      const beforeHP = attacker.currentHP
+      attacker.takeHP([lifeSteal, 0])
+      collectLifecycle(attacker, beforeHP, attacker.code(), sink)
+    }
     applyCasterCost()
   } else {
     applyCasterCost()
   }
+  markSettlementApplied()
+  flushLifeSink(sink)
   navigator.clipboard.writeText(log)
 }
 
-function applyHealShield(entry: TargetEntry, action: 'heal' | 'shield'): void {
+function applyHealShield(
+  entry: TargetEntry,
+  action: 'heal' | 'shield',
+  sink: LifeSink,
+  skipCharge: boolean
+): void {
   const mem = memory.value
   const defender = getCreature(entry.code)
   if (!mem.attacker || !defender) return
@@ -1304,12 +1618,15 @@ function applyHealShield(entry: TargetEntry, action: 'heal' | 'shield'): void {
   mh.damageMdfD = entry.damageMdfD
   mh.diceroll = entry.diceroll
   mh.dicerollD = entry.dicerollD
+  const beforeHP = defender.currentHP
+  const sourceCode = mem.attacker.code()
 
   if (action == 'heal') {
-    applyHealResult()
+    applyHealResult(skipCharge)
   } else {
-    applyHealShieldResult()
+    applyHealShieldResult(skipCharge)
   }
+  collectLifecycle(defender, beforeHP, sourceCode, sink)
 
   mem.defender = origDefender
   mh.damageMdfD = origMdfD
@@ -1318,16 +1635,30 @@ function applyHealShield(entry: TargetEntry, action: 'heal' | 'shield'): void {
 }
 
 function applyAllHeal(action: 'heal' | 'shield'): void {
+  if (chargeBlocked.value) {
+    notifyChargeExhausted()
+    return
+  }
   const log = logText.value
+  const sink: LifeSink = { logs: [], errors: [] }
   if (targets.value.length > 0) {
-    for (const entry of targets.value) applyHealShield(entry, action)
+    // 本次施法消耗/次数/冷却只结算一次，多目标治疗/护盾共用
+    applyCasterCost()
+    for (const entry of targets.value) applyHealShield(entry, action, sink, true)
   } else {
     applyCasterCost()
   }
+  markSettlementApplied()
+  flushLifeSink(sink)
   navigator.clipboard.writeText(log)
 }
 
-function applyStatus(entry: TargetEntry, action: 'damage' | 'heal' | 'shield'): void {
+function applyStatus(
+  entry: TargetEntry,
+  action: 'damage' | 'heal' | 'shield',
+  sink: LifeSink,
+  skipCharge: boolean
+): void {
   const defender = getCreature(entry.code)
   if (!defender) return
 
@@ -1344,14 +1675,17 @@ function applyStatus(entry: TargetEntry, action: 'damage' | 'heal' | 'shield'): 
   ms.diceroll = entry.diceroll
   ms.dicerollD = entry.dicerollD
   if (action != 'damage') ms.customDamage = 0
+  const beforeHP = defender.currentHP
+  const sourceCode = mem.attacker?.code() ?? null
 
   if (action == 'heal') {
-    applyHealStatusResult()
+    applyHealStatusResult(skipCharge)
   } else if (action == 'shield') {
-    applyHealShieldStatusResult()
+    applyHealShieldStatusResult(skipCharge)
   } else {
-    applyStatusResult()
+    applyStatusResult(skipCharge)
   }
+  collectLifecycle(defender, beforeHP, sourceCode, sink)
 
   mem.defender = origDefender
   ms.damageMdfD = origMdfD
@@ -1361,12 +1695,21 @@ function applyStatus(entry: TargetEntry, action: 'damage' | 'heal' | 'shield'): 
 }
 
 function applyAllStatus(action: 'damage' | 'heal' | 'shield'): void {
+  if (chargeBlocked.value) {
+    notifyChargeExhausted()
+    return
+  }
   const log = logText.value
+  const sink: LifeSink = { logs: [], errors: [] }
   if (targets.value.length > 0) {
-    for (const entry of targets.value) applyStatus(entry, action)
+    // 本次施法消耗/次数/冷却只结算一次，多目标状态结算共用
+    applyCasterCost()
+    for (const entry of targets.value) applyStatus(entry, action, sink, true)
   } else {
     applyCasterCost()
   }
+  markSettlementApplied()
+  flushLifeSink(sink)
   navigator.clipboard.writeText(log)
 }
 
@@ -1383,6 +1726,81 @@ onUpdated(() => {
 
 <template>
   <div class="multi-target-panel panel-page">
+    <div class="cast-mode-bar">
+      <span class="cast-mode-title">结算方式</span>
+      <div class="cast-mode-switch" role="tablist" aria-label="结算方式">
+        <button
+          type="button"
+          role="tab"
+          class="cast-mode-btn"
+          :class="{ active: castMode === 'manual' }"
+          :aria-selected="castMode === 'manual'"
+          @click="castMode = 'manual'"
+        >
+          手动结算
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="cast-mode-btn"
+          :class="{ active: castMode === 'auto' }"
+          :aria-selected="castMode === 'auto'"
+          @click="castMode = 'auto'"
+        >
+          自动结算
+        </button>
+      </div>
+      <span class="cast-mode-tip">
+        {{
+          castMode === 'auto'
+            ? '按招式程序自动推演并结算，可选是否控制地图'
+            : '沿用原有逐项配置与批量结算'
+        }}
+      </span>
+    </div>
+
+    <div v-if="pendingEffects.length > 0" class="pending-effects">
+      <div class="pending-head">
+        <button type="button" class="pending-toggle" @click="pendingCollapsed = !pendingCollapsed">
+          {{ pendingCollapsed ? '▸' : '▾' }} 待生效延迟效果（{{ pendingEffects.length }}）
+        </button>
+        <span class="pending-tip">
+          到期由先攻面板「下一位 / 新一轮」推进；可立即触发或撤回（撤回后可用撤销恢复）
+        </span>
+      </div>
+      <div v-if="!pendingCollapsed" class="pending-list">
+        <div v-for="rec in pendingEffects" :key="rec.id" class="pending-item">
+          <div class="pending-main">
+            <span class="pending-name">{{ pendingProgramName(rec) }}</span>
+            <span class="pending-meta">
+              {{ pendingCreatureName(rec.casterCode) }} → {{ pendingTargetNames(rec) }}
+            </span>
+            <span class="pending-remain">
+              剩余 {{ rec.remaining }} {{ rec.unit == 'turn' ? '个自身回合' : '轮' }}
+            </span>
+          </div>
+          <div class="pending-actions">
+            <button
+              type="button"
+              class="pending-btn"
+              title="立即执行该延迟效果（不扣 PP/次数、不触发 onEnemyCast，可撤销）"
+              @click="handleTriggerPending(rec)"
+            >
+              立即触发
+            </button>
+            <button
+              type="button"
+              class="pending-btn pending-btn-danger"
+              title="从延迟队列移除（不执行）；该操作会进入历史，可用撤销恢复"
+              @click="handleCancelPending(rec)"
+            >
+              撤回
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div class="spell-selector-panel">
       <div class="spell-selector-header">
         <div v-if="casterExpanded" class="spell-selector-main">
@@ -1401,31 +1819,60 @@ onUpdated(() => {
           </label>
 
           <template v-if="memory.attacker != null">
-            <label class="spell-field spell-field-move">
-              <span class="spell-field-label">招式</span>
-              <input
-                v-model="movem.selectedMove"
-                class="w3-input spell-control"
-                list="spell-suggestions"
-                @change="setCurrentMove()"
-              />
-            </label>
-            <datalist id="spell-suggestions">
-              <option v-for="name in casterMoveList" :key="name" :value="name"></option>
-            </datalist>
-            <label class="spell-field spell-field-prepared">
-              <span class="spell-field-label">预备</span>
-              <select
-                v-model="movem.selectedMove"
-                class="w3-select w3-border spell-control"
-                @change="setCurrentMove()"
-                @wheel="moveWheel"
-              >
-                <option v-for="name in casterMoveList" :key="name" :value="name">
-                  {{ name }}
-                </option>
-              </select>
-            </label>
+            <div class="spell-field spell-field-move">
+              <label class="spell-field-label" for="spell-move-input">招式（输入或选择）</label>
+              <div class="move-combobox" @focusout="handleMoveFocusOut">
+                <input
+                  id="spell-move-input"
+                  v-model="moveSearch"
+                  class="w3-input spell-control"
+                  type="text"
+                  autocomplete="off"
+                  role="combobox"
+                  aria-autocomplete="list"
+                  :aria-expanded="moveDropdownOpen"
+                  aria-controls="spell-move-listbox"
+                  :aria-activedescendant="activeMoveOptionId"
+                  placeholder="输入或选择已预备招式"
+                  title="滚轮可快速切换已预备招式"
+                  @focus="openMoveDropdown"
+                  @click="openMoveDropdown"
+                  @input="onMoveInput"
+                  @keydown.down.prevent="moveActive(1)"
+                  @keydown.up.prevent="moveActive(-1)"
+                  @keydown.enter.prevent="commitMoveInput"
+                  @keydown.esc="closeMoveDropdown(true)"
+                  @wheel="moveWheel"
+                />
+                <ul
+                  v-if="moveDropdownOpen"
+                  id="spell-move-listbox"
+                  ref="moveListRef"
+                  class="move-combobox-list"
+                  role="listbox"
+                >
+                  <li
+                    v-for="(name, idx) in filteredMoveList"
+                    :id="moveOptionId(idx)"
+                    :key="name"
+                    role="option"
+                    class="move-combobox-option"
+                    :class="{
+                      'move-combobox-option--active': idx === moveActiveIndex,
+                      'move-combobox-option--selected': name === movem.selectedMove
+                    }"
+                    :aria-selected="name === movem.selectedMove"
+                    @mousedown.prevent="selectMove(name)"
+                    @mouseenter="moveActiveIndex = idx"
+                  >
+                    {{ name }}
+                  </li>
+                  <li v-if="filteredMoveList.length === 0" class="move-combobox-empty">
+                    无匹配的已预备招式
+                  </li>
+                </ul>
+              </div>
+            </div>
           </template>
         </div>
 
@@ -1443,58 +1890,77 @@ onUpdated(() => {
           <span>{{ collapsedCasterSummary() }}</span>
         </p>
 
-        <button class="w3-button spell-collapse-button" @click="casterExpanded = !casterExpanded">
-          {{ casterExpanded ? '收起' : '展开' }}
-        </button>
+        <div class="spell-header-actions">
+          <button
+            class="w3-button spell-description-toggle"
+            :class="{ active: showMoveDescription }"
+            :disabled="memory.attacker == null"
+            @click="toggleMoveDescription"
+          >
+            {{ showMoveDescription ? '收起描述' : '招式描述' }}
+          </button>
+          <button class="w3-button spell-collapse-button" @click="toggleCasterExpanded">
+            {{ casterExpanded ? '收起' : '展开' }}
+          </button>
+        </div>
       </div>
 
       <div v-if="casterExpanded && currentMove().name.length > 0" class="spell-selector-body">
-        <div class="spell-status-row">
+        <div
+          v-if="
+            currentMove().inMemory.length <= 0 ||
+            currentMove().maxCharge > 0 ||
+            currentMove().cooldownTurns > 0 ||
+            currentMove().cooldown.length > 0
+          "
+          class="spell-status-row"
+        >
           <span v-if="currentMove().inMemory.length <= 0" class="spell-warning">未预备</span>
           <span v-if="currentMove().maxCharge > 0" class="spell-status-pill">
             次数 {{ currentMove().chargeAt }} {{ currentMove().charge }} /
             {{ currentMove().maxCharge }}
           </span>
-          <span v-if="currentMove().cooldown.length > 0" class="spell-status-pill">
+          <span v-if="chargeExhausted" class="spell-warning">次数已用尽</span>
+          <span v-if="currentMove().cooldownTurns > 0" class="spell-status-pill">
+            冷却 {{ currentMove().cooldownLeft }}/{{ currentMove().cooldownTurns }}
+          </span>
+          <span v-else-if="currentMove().cooldown.length > 0" class="spell-status-pill">
             冷却 {{ currentMove().cooldown }}
           </span>
         </div>
 
-        <div class="spell-meta-grid">
-          <div class="spell-meta-row spell-meta-row-main">
-            <div class="spell-meta-item">
-              <span>类型/环位</span>
-              <strong>{{ currentMoveTypeText() }}</strong>
-            </div>
-            <div class="spell-meta-item">
-              <span>属性一致加成</span>
-              <strong>{{ currentSpellTypeStabText() }}</strong>
-            </div>
-            <div class="spell-meta-item">
-              <span>施法关键属性</span>
-              <strong>{{ currentSpellModName() }}</strong>
-            </div>
-            <div class="spell-meta-item">
-              <span>施法距离</span>
-              <strong>{{ currentMoveRangeText() }}</strong>
-            </div>
-            <div class="spell-meta-item">
-              <span>持续时间</span>
-              <strong>{{ currentMoveDurationText() }}</strong>
-            </div>
+        <div class="spell-meta-strip">
+          <div class="spell-meta-item">
+            <span>类型/环位</span>
+            <strong>{{ currentMoveTypeText() }}</strong>
           </div>
-          <div class="spell-meta-row spell-meta-row-support">
-            <div class="spell-meta-item">
-              <span>资源</span>
-              <strong>{{ currentMove().costs() }}</strong>
-            </div>
-            <div class="spell-meta-item">
-              <span>施法成分</span>
-              <strong>{{ currentMove().components() }}</strong>
-            </div>
-            <label class="spell-meta-item spell-cost-item">
-              <span>本次消耗</span>
-              <span class="spell-cost-control">
+          <div class="spell-meta-item">
+            <span>属性一致加成</span>
+            <strong>{{ currentSpellTypeStabText() }}</strong>
+          </div>
+          <div class="spell-meta-item">
+            <span>施法关键属性</span>
+            <strong>{{ currentSpellModName() }}</strong>
+          </div>
+          <div class="spell-meta-item">
+            <span>施法距离</span>
+            <strong>{{ currentMoveRangeText() }}</strong>
+          </div>
+          <div class="spell-meta-item">
+            <span>持续时间</span>
+            <strong>{{ currentMoveDurationText() }}</strong>
+          </div>
+          <div class="spell-meta-item">
+            <span>资源</span>
+            <strong>{{ currentMove().costs() }}</strong>
+          </div>
+          <div class="spell-meta-item spell-meta-item--wrap">
+            <span>施法成分</span>
+            <strong>{{ currentMove().components() }}</strong>
+          </div>
+          <label class="spell-meta-item spell-cost-item">
+            <span>本次消耗</span>
+            <span class="spell-cost-control">
                 <vue-number-input
                   v-if="atkType == 0"
                   v-model="movem.nullCostPP"
@@ -1538,7 +2004,6 @@ onUpdated(() => {
                 <strong>PP</strong>
               </span>
             </label>
-          </div>
         </div>
 
         <div
@@ -1559,11 +2024,10 @@ onUpdated(() => {
           </span>
         </div>
 
-        <div class="spell-config-grid">
-          <section class="spell-config-section spell-config-section-main">
-            <div class="spell-config-title">威力来源与数值</div>
-            <div class="spell-power-row">
-              <div class="power-mode-switch" aria-label="威力模式">
+        <div class="spell-config-panel">
+          <div class="spell-config-row">
+            <span class="spell-config-label">威力</span>
+            <div class="power-mode-switch" aria-label="威力模式">
                 <button
                   class="w3-button power-mode-button"
                   :class="{ active: currentPowerInputMode() == 'move' }"
@@ -1740,8 +2204,9 @@ onUpdated(() => {
                 <label
                   v-if="atkType == 1 || atkType == 3"
                   class="spell-inline-field spell-number-field"
+                  title="对护盾伤害倍率"
                 >
-                  <span>对护盾伤害倍率</span>
+                  <span>护盾倍率</span>
                   <vue-number-input
                     v-if="atkType == 1"
                     v-model="memory.shieldDamageRatio"
@@ -1764,12 +2229,10 @@ onUpdated(() => {
                   />
                 </label>
               </div>
-            </div>
-          </section>
+          </div>
 
-          <section class="spell-config-section spell-save-section">
-            <div class="save-inline-row">
-              <span class="spell-config-title save-inline-title">豁免</span>
+          <div class="spell-config-row">
+              <span class="spell-config-label">豁免</span>
               <span class="spell-stat-pill">当前 DC {{ currentDC() }}</span>
               <label class="spell-inline-field spell-dc-field">
                 <span>基础 {{ currentDC() - movem.dcDelta }} +</span>
@@ -1792,19 +2255,11 @@ onUpdated(() => {
                   {{ skill }}
                 </button>
               </div>
-            </div>
-          </section>
+          </div>
         </div>
 
-        <div class="spell-description-block">
-          <button
-            class="w3-button w3-light-gray spell-description-toggle"
-            @click="showMoveDescription = !showMoveDescription"
-          >
-            {{ showMoveDescription ? '收起招式描述' : '展开招式描述' }}
-          </button>
+        <div v-if="showMoveDescription" class="spell-description-block">
           <textarea
-            v-if="showMoveDescription"
             v-model="currentMove().description"
             data-autosize
             spellcheck="false"
@@ -1814,21 +2269,40 @@ onUpdated(() => {
       </div>
     </div>
 
+    <template v-if="castMode === 'manual'">
     <div v-if="memory.attacker != null && currentMove().name.length > 0">
       <!-- 目标选择 -->
-      <div v-if="hasPowerSelection()" style="margin-bottom: 0.75em">
-        <p class="battlepage-item" style="font-weight: bold; margin-bottom: 0.3em">选择目标</p>
+      <div v-if="hasPowerSelection()" class="target-picker">
+        <div class="target-picker-head">
+          <p class="target-picker-title">选择目标</p>
+          <span class="target-picker-count">
+            已选 {{ selectedTargetCodes.size }} / {{ Creatures.length }}
+          </span>
+        </div>
         <div class="target-choice-list">
-          <div v-for="c in Creatures" :key="c.code()" class="target-choice">
+          <div
+            v-for="c in Creatures"
+            :key="c.code()"
+            class="target-choice"
+            :class="{ 'target-choice--selected': selectedTargetCodes.has(c.code()) }"
+          >
             <button
-              class="w3-button w3-tiny target-select-button"
-              :class="{
-                'w3-black': selectedTargetCodes.has(c.code()),
-                'w3-light-gray': !selectedTargetCodes.has(c.code())
-              }"
+              type="button"
+              class="target-select-button"
+              :aria-pressed="selectedTargetCodes.has(c.code())"
+              :title="`${selectedTargetCodes.has(c.code()) ? '取消选择' : '选择'} ${c.name()}（${c.code()}）`"
               @click="toggleChosen(c.code())"
             >
-              {{ c.name() }}
+              <span
+                class="target-faction-dot"
+                :style="{ backgroundColor: factionColor[c.faction] ?? '#888' }"
+                aria-hidden="true"
+              ></span>
+              <span class="target-name">{{ targetDisplayName(c.name()) }}</span>
+              <span class="target-vitals">{{ showHP([c.currentHP, c.tempHP]) }}/{{ c.maxHP() }}</span>
+              <span class="target-check" aria-hidden="true">
+                {{ selectedTargetCodes.has(c.code()) ? '✓' : '' }}
+              </span>
             </button>
             <div class="target-choice-actions">
               <label
@@ -1840,12 +2314,12 @@ onUpdated(() => {
                 <span>专注</span>
               </label>
               <button
-                class="w3-button w3-tiny target-new-round"
+                class="target-new-round"
                 type="button"
-                title="恢复该角色的回合资源并触发回合开始状态"
-                @click="c.newRound()"
+                title="结算该角色的状态流逝/严重状态转化、递减冷却并按有效上限重置动作与移动资源，触发状态到期被动；不触发先攻回合事件（推进回合请用先攻面板「下一位 / 新一轮」）"
+                @click="handleNewRound(c)"
               >
-                新回合
+                本回合结算（状态/冷却/资源）
               </button>
             </div>
           </div>
@@ -1854,34 +2328,34 @@ onUpdated(() => {
 
       <!-- 批量操作 -->
       <div v-if="targets.length > 0" class="batch-panel">
-        <div class="batch-header">
-          <span class="batch-title">批量操作</span>
-          <div class="batch-header-actions">
-            <button
-              class="w3-button spell-toggle"
-              :class="{ active: movem.dmControlRoll }"
-              @click="toggleDmControlRoll"
-            >
-              {{ movem.dmControlRoll ? '禁用DM控骰' : '启用DM控骰' }}
-            </button>
-            <button class="w3-button w3-blue batch-roll-button" @click="batchRoll">
-              {{ movem.dmControlRoll ? '应用控骰结果' : '一键掷骰' }}
-            </button>
-          </div>
+        <span class="batch-title">批量操作</span>
+        <div class="batch-header-actions">
+          <button
+            class="w3-button spell-toggle"
+            :class="{ active: movem.dmControlRoll }"
+            @click="toggleDmControlRoll"
+          >
+            {{ movem.dmControlRoll ? '禁用DM控骰' : '启用DM控骰' }}
+          </button>
+          <button class="w3-button w3-blue batch-roll-button" @click="batchRoll">
+            {{ movem.dmControlRoll ? '应用控骰结果' : '一键掷骰' }}
+          </button>
         </div>
         <div class="batch-grid">
           <div
             v-if="atkType == 1 || atkType == 2 || atkType == 3"
-            class="batch-group batch-group-wide batch-judgement-group"
+            class="batch-group batch-judgement-group"
           >
             <span class="batch-label">判定</span>
             <template v-if="atkType == 1">
               <button
                 class="w3-button spell-toggle"
                 :class="{ active: memory.enableCT }"
+                :aria-pressed="Boolean(memory.enableCT)"
+                title="点击切换暴击是否启用（开启时达到暴击阈值即暴击）"
                 @click="memory.enableCT = memory.enableCT ? 0 : 1"
               >
-                {{ memory.enableCT ? '启用暴击' : '禁用暴击' }}
+                {{ '暴击：' + (memory.enableCT ? '开' : '关') }}
               </button>
               <label class="spell-inline-field spell-number-field">
                 <span>暴击阈值</span>
@@ -1900,25 +2374,31 @@ onUpdated(() => {
               <button
                 class="w3-button spell-toggle"
                 :class="{ active: memory.enableMiss }"
+                :aria-pressed="Boolean(memory.enableMiss)"
+                title="点击切换大失败是否启用（自然 1 触发大失败）"
                 @click="memory.enableMiss = memory.enableMiss ? 0 : 1"
               >
-                {{ memory.enableMiss ? '启用大失败' : '禁用大失败' }}
+                {{ '大失败：' + (memory.enableMiss ? '开' : '关') }}
               </button>
               <button
                 class="w3-button spell-toggle"
                 :class="{ active: memory.enableAccuracyAdvance }"
+                :aria-pressed="Boolean(memory.enableAccuracyAdvance)"
+                title="点击切换命中减值是否生效（对所有目标同步）"
                 @click="toggleBatchAccuracyAdvance"
               >
-                {{ memory.enableAccuracyAdvance ? '命中减值有效' : '命中减值无效' }}
+                {{ '命中减值：' + (memory.enableAccuracyAdvance ? '有效' : '无效') }}
               </button>
             </template>
             <template v-if="atkType == 2">
               <button
                 class="w3-button spell-toggle"
                 :class="{ active: memoryHeal.enableCT }"
+                :aria-pressed="Boolean(memoryHeal.enableCT)"
+                title="点击切换暴击是否启用（开启时达到暴击阈值即暴击）"
                 @click="memoryHeal.enableCT = memoryHeal.enableCT ? 0 : 1"
               >
-                {{ memoryHeal.enableCT ? '启用暴击' : '禁用暴击' }}
+                {{ '暴击：' + (memoryHeal.enableCT ? '开' : '关') }}
               </button>
               <label class="spell-inline-field spell-number-field">
                 <span>暴击阈值</span>
@@ -1937,9 +2417,11 @@ onUpdated(() => {
               <button
                 class="w3-button spell-toggle"
                 :class="{ active: memoryHeal.enableMiss }"
+                :aria-pressed="Boolean(memoryHeal.enableMiss)"
+                title="点击切换大失败是否启用（自然 1 触发大失败）"
                 @click="memoryHeal.enableMiss = memoryHeal.enableMiss ? 0 : 1"
               >
-                {{ memoryHeal.enableMiss ? '启用大失败' : '禁用大失败' }}
+                {{ '大失败：' + (memoryHeal.enableMiss ? '开' : '关') }}
               </button>
             </template>
             <template v-if="atkType == 3">
@@ -1947,9 +2429,11 @@ onUpdated(() => {
               <button
                 class="w3-button spell-toggle"
                 :class="{ active: memoryStatus.enableCT }"
+                :aria-pressed="Boolean(memoryStatus.enableCT)"
+                title="点击切换暴击是否启用（开启时达到暴击阈值即暴击）"
                 @click="memoryStatus.enableCT = memoryStatus.enableCT ? 0 : 1"
               >
-                {{ memoryStatus.enableCT ? '启用暴击' : '禁用暴击' }}
+                {{ '暴击：' + (memoryStatus.enableCT ? '开' : '关') }}
               </button>
               <label class="spell-inline-field spell-number-field">
                 <span>暴击阈值</span>
@@ -1968,20 +2452,30 @@ onUpdated(() => {
               <button
                 class="w3-button spell-toggle"
                 :class="{ active: memoryStatus.enableMiss }"
+                :aria-pressed="Boolean(memoryStatus.enableMiss)"
+                title="点击切换大失败是否启用（自然 1 触发大失败）"
                 @click="memoryStatus.enableMiss = memoryStatus.enableMiss ? 0 : 1"
               >
-                {{ memoryStatus.enableMiss ? '启用大失败' : '禁用大失败' }}
+                {{ '大失败：' + (memoryStatus.enableMiss ? '开' : '关') }}
               </button>
             </template>
           </div>
           <div class="batch-group batch-damage-group">
             <span class="batch-label">伤害修正</span>
             <vue-number-input v-model="batchDamageMdfD" size="small" inline center :step="0.1" />
-            <button class="w3-button w3-tiny w3-border" @click="batchSetDamageMdf(-1)">
-              攻击动作
+            <button
+              class="w3-button w3-tiny w3-border"
+              title="把批量伤害修正设为 -1（攻击动作）"
+              @click="batchSetDamageMdf(-1)"
+            >
+              攻击动作(-1)
             </button>
-            <button class="w3-button w3-tiny w3-border" @click="batchSetDamageMdf(-2)">
-              附赠动作
+            <button
+              class="w3-button w3-tiny w3-border"
+              title="把批量伤害修正设为 -2（附赠动作）"
+              @click="batchSetDamageMdf(-2)"
+            >
+              附赠动作(-2)
             </button>
           </div>
           <div class="batch-group">
@@ -2025,6 +2519,7 @@ onUpdated(() => {
 
       <!-- ── 模式 1：攻击 ── -->
       <div v-if="atkType == 1 && targets.length > 0">
+        <div class="resolution-table-scroll">
         <table class="w3-table w3-bordered attack-resolution-table">
           <thead>
             <tr class="w3-light-gray">
@@ -2089,13 +2584,16 @@ onUpdated(() => {
                     v-if="!movem.dmControlRoll && getCreature(entry.code)?.grandStatus().autoCrit"
                     class="w3-button w3-tiny w3-red"
                     style="color: white"
+                    title="该目标处于自动暴击状态：点击把攻击掷骰直接设为 20（自然 20，触发暴击）"
                     @click="setAutoCrit(entry)"
                   >
-                    自动暴击
+                    设为暴击(20)
                   </button>
                   <button
                     v-else-if="!movem.dmControlRoll"
                     class="w3-button w3-tiny w3-border"
+                    title="重掷该目标的攻击掷骰（d20）"
+                    aria-label="重掷该目标的攻击掷骰"
                     @click="rollSingle(entry)"
                   >
                     🎲
@@ -2117,13 +2615,21 @@ onUpdated(() => {
                 />
               </td>
               <td>
-                <button
-                  class="w3-button w3-tiny spell-toggle"
-                  :class="{ active: entry.enableAccuracyAdvance }"
-                  @click="toggleTargetAccuracyAdvance(entry)"
+                <label
+                  class="spell-check-toggle"
+                  :title="
+                    entry.enableAccuracyAdvance
+                      ? '该目标命中减值有效（点击取消）'
+                      : '该目标命中减值无效（点击启用）'
+                  "
                 >
-                  {{ entry.enableAccuracyAdvance ? '有效' : '无效' }}
-                </button>
+                  <input
+                    type="checkbox"
+                    :checked="Boolean(entry.enableAccuracyAdvance)"
+                    :aria-label="`${entry.code} 命中减值有效`"
+                    @change="toggleTargetAccuracyAdvance(entry)"
+                  />
+                </label>
               </td>
               <td>
                 <span :style="{ color: valueToColor(-results[idx]?.roll), fontWeight: 'bold' }">
@@ -2155,7 +2661,7 @@ onUpdated(() => {
                   "
                   @click="openConcentrationSave(entry, results[idx]?.damage ?? 0)"
                 >
-                  DC
+                  专注豁免 DC
                   {{
                     getCreature(entry.code)?.concentrationSaveFromDamage(
                       results[idx]?.damage ?? 0,
@@ -2167,16 +2673,32 @@ onUpdated(() => {
               <td>
                 <button
                   class="w3-button w3-tiny w3-border result-action-button"
+                  title="打开该目标的伤害详细编辑面板"
                   @click="openDamageDetails(entry)"
                 >
-                  打开
+                  伤害详情
                 </button>
               </td>
             </tr>
           </tbody>
         </table>
-        <button class="w3-button w3-red" style="margin-top: 0.5em" @click="applyAllAttack">
-          全部应用
+        </div>
+        <button
+          class="w3-button w3-red"
+          style="margin-top: 0.5em"
+          :disabled="settlementApplied || chargeBlocked"
+          @click="applyAllAttack"
+        >
+          {{ settlementApplied ? '已应用 ✓' : '全部应用' }}
+        </button>
+        <button
+          v-if="settlementApplied"
+          class="w3-button w3-light-gray"
+          style="margin-top: 0.5em; margin-left: 0.3em"
+          title="对相同目标与结果再次应用（不会重复扣 PP；若已重新填写本次消耗，则按新一次施法扣次数与冷却）"
+          @click="applyAllAttack"
+        >
+          再次应用
         </button>
         <button
           class="w3-button w3-light-gray"
@@ -2211,6 +2733,7 @@ onUpdated(() => {
           </label>
           <span class="resolution-hint">默认按招式记录选择，DM 可在此调整</span>
         </div>
+        <div class="resolution-table-scroll">
         <table class="w3-table w3-bordered">
           <thead>
             <tr class="w3-light-gray">
@@ -2301,13 +2824,28 @@ onUpdated(() => {
             </tr>
           </tbody>
         </table>
+        </div>
         <button
           class="w3-button"
           :class="healMode == 'heal' ? 'w3-green' : 'w3-blue'"
           style="margin-top: 0.5em"
+          :disabled="settlementApplied || chargeBlocked"
           @click="applyAllHeal(healMode)"
         >
-          全部{{ healMode == 'heal' ? '治疗' : '护盾' }}
+          {{
+            settlementApplied
+              ? '已应用 ✓'
+              : '全部' + (healMode == 'heal' ? '治疗' : '护盾')
+          }}
+        </button>
+        <button
+          v-if="settlementApplied"
+          class="w3-button w3-light-gray"
+          style="margin-top: 0.5em; margin-left: 0.3em"
+          title="对相同目标与结果再次应用（不会重复扣 PP；若已重新填写本次消耗，则按新一次施法扣次数与冷却）"
+          @click="applyAllHeal(healMode)"
+        >
+          再次应用
         </button>
         <button
           class="w3-button w3-light-gray"
@@ -2349,6 +2887,7 @@ onUpdated(() => {
           </label>
           <span class="resolution-hint">默认按招式记录选择，DM 可在此调整</span>
         </div>
+        <div class="resolution-table-scroll">
         <table class="w3-table w3-bordered">
           <thead>
             <tr class="w3-light-gray">
@@ -2454,13 +2993,29 @@ onUpdated(() => {
             </tr>
           </tbody>
         </table>
+        </div>
         <button
           class="w3-button"
           :class="statusMode == 'damage' ? 'w3-red' : statusMode == 'heal' ? 'w3-green' : 'w3-blue'"
           style="margin-top: 0.5em"
+          :disabled="settlementApplied || chargeBlocked"
           @click="applyAllStatus(statusMode)"
         >
-          全部{{ statusMode == 'damage' ? '状态伤害' : statusMode == 'heal' ? '治疗' : '护盾' }}
+          {{
+            settlementApplied
+              ? '已应用 ✓'
+              : '全部' +
+                (statusMode == 'damage' ? '状态伤害' : statusMode == 'heal' ? '治疗' : '护盾')
+          }}
+        </button>
+        <button
+          v-if="settlementApplied"
+          class="w3-button w3-light-gray"
+          style="margin-top: 0.5em; margin-left: 0.3em"
+          title="对相同目标与结果再次应用（不会重复扣 PP；若已重新填写本次消耗，则按新一次施法扣次数与冷却）"
+          @click="applyAllStatus(statusMode)"
+        >
+          再次应用
         </button>
         <button
           class="w3-button w3-light-gray"
@@ -2472,11 +3027,11 @@ onUpdated(() => {
       </div>
 
       <!-- 日志预览 -->
-      <div style="margin-top: 1em">
+      <div style="margin-top: 0.6em">
         <textarea
           data-autosize
           :value="logText"
-          style="width: 100%; height: 10em; resize: vertical; box-sizing: border-box"
+          style="width: 100%; height: 6em; resize: vertical; box-sizing: border-box"
           readonly
         ></textarea>
       </div>
@@ -2486,7 +3041,20 @@ onUpdated(() => {
       v-if="atkType == 0 || !hasPowerSelection() || targets.length == 0"
       style="margin-top: 0.5em"
     >
-      <button class="w3-button w3-red" @click="applyAllAttack()">消耗 PP</button>
+      <button
+        class="w3-button w3-light-gray"
+        :disabled="costApplied || chargeBlocked"
+        :title="
+          chargeBlocked
+            ? '招式使用次数已用尽，无法施放（长休/短休或手动补满次数后再试）'
+            : costApplied
+              ? '本次施法的消耗与次数/冷却已结算；重新选择招式或修改「本次消耗」后可再次消耗'
+              : '仅扣除本次 PP 消耗与使用次数并进入冷却（不结算伤害/治疗/状态）'
+        "
+        @click="applyAllAttack()"
+      >
+        {{ costApplied ? '已扣 PP / 次数 ✓' : '仅扣 PP / 次数' }}
+      </button>
       <button
         class="w3-button w3-light-gray"
         style="margin-left: 0.3em"
@@ -2495,12 +3063,171 @@ onUpdated(() => {
         复制到剪贴板
       </button>
     </div>
+    </template>
+
+    <template v-else>
+      <AutoCastPanel
+        v-if="memory.attacker != null && currentMove().name.length > 0"
+        :caster-code="memory.attacker.code()"
+        :move-name="currentMove().name"
+      />
+      <p v-else class="cast-mode-empty">请先在上方选择施法者与招式，再使用自动结算。</p>
+    </template>
   </div>
 </template>
 
 <style scoped>
 .multi-target-panel {
   container-type: inline-size;
+}
+
+.cast-mode-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5em 0.75em;
+  margin-bottom: 0.6em;
+}
+
+.cast-mode-title {
+  font-size: 12px;
+  color: var(--theme-text-muted);
+}
+
+.cast-mode-switch {
+  display: inline-flex;
+  border: 1px solid var(--theme-border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--theme-surface);
+}
+
+.cast-mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--theme-text);
+  padding: 4px 14px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.cast-mode-btn + .cast-mode-btn {
+  border-left: 1px solid var(--theme-border);
+}
+
+.cast-mode-btn:hover {
+  background: var(--theme-hover);
+}
+
+.cast-mode-btn.active {
+  background: var(--theme-accent);
+  color: #fff;
+}
+
+.cast-mode-tip {
+  font-size: 12px;
+  color: var(--theme-text-muted);
+}
+
+.pending-effects {
+  border: 1px solid var(--theme-border);
+  border-radius: 8px;
+  background: var(--theme-surface);
+  margin-bottom: 0.6em;
+  overflow: hidden;
+}
+
+.pending-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35em 0.6em;
+  padding: 4px 8px;
+  background: var(--theme-bg-soft);
+}
+
+.pending-toggle {
+  border: none;
+  background: transparent;
+  color: var(--theme-text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.pending-tip {
+  font-size: 12px;
+  color: var(--theme-text-muted);
+}
+
+.pending-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.pending-item {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35em 0.75em;
+  padding: 6px 8px;
+  border-top: 1px solid var(--theme-border);
+}
+
+.pending-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.3em 0.75em;
+  flex: 1;
+  min-width: 12em;
+}
+
+.pending-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--theme-text);
+}
+
+.pending-meta {
+  font-size: 12px;
+  color: var(--theme-text-muted);
+}
+
+.pending-remain {
+  font-size: 12px;
+  color: var(--theme-accent);
+}
+
+.pending-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.pending-btn {
+  border: 1px solid var(--theme-border);
+  background: var(--theme-surface);
+  color: var(--theme-text);
+  border-radius: 6px;
+  padding: 3px 9px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.pending-btn:hover {
+  background: var(--theme-hover);
+}
+
+.pending-btn-danger {
+  color: var(--theme-error-text, #c62828);
+  border-color: var(--theme-error-border, rgba(198, 40, 40, 0.4));
+}
+
+.cast-mode-empty {
+  margin: 0.5em 0;
+  font-size: 13px;
+  color: var(--theme-text-muted);
 }
 
 .multi-target-panel :is(input, select, textarea) {
@@ -2538,7 +3265,7 @@ onUpdated(() => {
 
 .spell-selector-main {
   display: grid;
-  grid-template-columns: minmax(12em, 1.1fr) minmax(12em, 1fr) minmax(10em, 0.8fr);
+  grid-template-columns: minmax(12em, 1.1fr) minmax(12em, 1fr);
   gap: 0.6em;
   align-items: end;
   flex: 1;
@@ -2563,8 +3290,8 @@ onUpdated(() => {
 
 .spell-field-label,
 .spell-inline-field > span,
-.spell-config-title,
-.spell-meta-item > span {
+.spell-config-label,
+.spell-meta-item > span:first-child {
   color: #57606a;
   font-size: 12px;
   font-weight: 700;
@@ -2576,10 +3303,90 @@ onUpdated(() => {
   min-width: 0;
 }
 
+.move-combobox {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.move-combobox-list {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 2px);
+  left: 0;
+  right: 0;
+  max-height: 240px;
+  margin: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid #d0d7de;
+  border-radius: 4px;
+  background: #fff;
+  box-shadow: 0 6px 18px rgba(31, 35, 40, 0.16);
+}
+
+.move-combobox-option {
+  padding: 5px 10px;
+  overflow: hidden;
+  color: #24292f;
+  font-size: 13px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.move-combobox-option--active {
+  background: #eaeef2;
+}
+
+.move-combobox-option--selected {
+  color: #0969da;
+  font-weight: 600;
+}
+
+.move-combobox-option--selected.move-combobox-option--active {
+  background: #ddf4ff;
+}
+
+.move-combobox-empty {
+  padding: 6px 10px;
+  color: #8c959f;
+  font-size: 12px;
+}
+
+.spell-header-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.4em;
+}
+
+.spell-description-toggle {
+  padding: 6px 10px;
+  border: 1px solid #d0d7de;
+  background: #fff;
+  color: #24292f;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.spell-description-toggle.active {
+  border-color: #24292f;
+  background: #24292f;
+  color: #fff;
+}
+
+.spell-description-toggle:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
 .spell-collapse-button {
   flex: 0 0 auto;
   min-width: 4.5em;
-  padding: 7px 10px;
+  padding: 6px 10px;
   border: 1px solid #d0d7de;
   background: #fff;
 }
@@ -2609,7 +3416,10 @@ onUpdated(() => {
 }
 
 .spell-selector-body {
-  margin-top: 0.75em;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5em;
+  margin-top: 0.6em;
 }
 
 .spell-status-row {
@@ -2617,7 +3427,6 @@ onUpdated(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.4em;
-  margin-bottom: 0.55em;
 }
 
 .spell-warning,
@@ -2639,47 +3448,55 @@ onUpdated(() => {
   font-weight: 700;
 }
 
-.spell-meta-grid {
+.spell-meta-strip {
   display: flex;
-  flex-direction: column;
-  gap: 0.45em;
-}
-
-.spell-meta-row {
-  display: grid;
-  gap: 0.45em;
-  align-items: stretch;
-}
-
-.spell-meta-row-main {
-  grid-template-columns:
-    minmax(5.5em, 0.72fr) minmax(8.5em, 1fr) minmax(8.5em, 1fr)
-    minmax(9em, 1.1fr) minmax(9em, 1.1fr);
-}
-
-.spell-meta-row-support {
-  grid-template-columns: minmax(9em, 1fr) minmax(9em, 1fr) minmax(12em, 1fr);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 0;
+  padding: 4px 8px;
+  border: 1px solid #e3e6ea;
+  border-radius: 4px;
+  background: #fff;
 }
 
 .spell-meta-item {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
   min-width: 0;
-  min-height: 45px;
-  padding: 5px 8px;
-  border: 1px solid #e3e6ea;
-  background: #fff;
+  padding: 2px 9px;
+  border-left: 1px solid #e8ebef;
+}
+
+.spell-meta-item:first-child {
+  padding-left: 2px;
+  border-left: 0;
+}
+
+.spell-meta-item > span:first-child {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.spell-meta-item--wrap {
+  flex: 1 1 14em;
 }
 
 .spell-meta-item strong {
   min-width: 0;
-  overflow: visible;
   color: #1f2328;
+  font-size: 13px;
   font-weight: 700;
+  line-height: 1.4;
   overflow-wrap: anywhere;
-  text-overflow: clip;
+}
+
+.spell-meta-item--wrap strong {
   white-space: normal;
+}
+
+.spell-cost-item {
+  align-items: center;
 }
 
 .spell-cost-control {
@@ -2694,45 +3511,37 @@ onUpdated(() => {
   flex: 0 0 auto;
 }
 
-.spell-config-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(18em, 1fr));
-  gap: 0.6em;
-  margin-top: 0.7em;
-}
-
-.spell-config-section {
-  min-width: 0;
-  padding: 8px;
+.spell-config-panel {
   border: 1px solid #e3e6ea;
+  border-radius: 4px;
   background: #fff;
 }
 
-.spell-config-section-main {
-  grid-column: 1 / -1;
-}
-
-.spell-config-title {
-  margin-bottom: 0.45em;
-  color: #24292f;
-}
-
-.spell-control-row {
+.spell-config-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.45em;
+  gap: 6px 8px;
+  padding: 5px 8px;
 }
 
-.spell-power-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 0.55em;
-  align-items: center;
+.spell-config-row + .spell-config-row {
+  border-top: 1px solid #eef0f3;
+}
+
+.spell-config-label {
+  flex: 0 0 auto;
+  min-width: 2.6em;
+  color: #24292f;
+}
+
+.spell-config-row .spell-stat-pill {
+  padding: 1px 7px;
 }
 
 .power-mode-switch {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: stretch;
   overflow: hidden;
   border: 1px solid #d0d7de;
@@ -2740,12 +3549,13 @@ onUpdated(() => {
 }
 
 .power-mode-button {
-  min-width: 6.8em;
-  padding: 6px 10px;
+  min-width: 5.4em;
+  padding: 5px 8px;
   border: 0;
   border-right: 1px solid #d0d7de;
   background: transparent;
   color: #57606a;
+  font-size: 12px;
   line-height: 1.35;
 }
 
@@ -2766,9 +3576,10 @@ onUpdated(() => {
 
 .power-mode-fields {
   display: flex;
+  flex: 1 1 22em;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.45em;
+  gap: 0.4em;
   min-width: 0;
 }
 
@@ -2811,7 +3622,7 @@ onUpdated(() => {
 }
 
 .spell-inline-field-power {
-  flex: 1 1 24em;
+  flex: 1 1 18em;
 }
 
 .spell-dc-field,
@@ -2821,10 +3632,11 @@ onUpdated(() => {
 
 .spell-toggle {
   flex: 0 0 auto;
-  padding: 5px 10px;
+  padding: 4px 8px;
   border: 1px solid #d0d7de;
   background: #f6f8fa;
   color: #24292f;
+  font-size: 12px;
   line-height: 1.35;
 }
 
@@ -2834,50 +3646,43 @@ onUpdated(() => {
   color: #fff;
 }
 
-.spell-save-section {
-  grid-column: 1 / -1;
-}
-
-.save-inline-row {
-  display: flex;
-  flex-wrap: wrap;
+.spell-check-toggle {
+  display: inline-flex;
   align-items: center;
-  gap: 0.45em;
+  justify-content: center;
+  cursor: pointer;
 }
 
-.save-inline-title {
-  margin-bottom: 0;
-  flex: 0 0 auto;
+.spell-check-toggle input {
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
 }
 
 .save-button-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35em;
+  gap: 0.3em;
   min-width: 0;
 }
 
 .save-button {
   flex: 0 0 auto;
-  min-width: 3.75em;
-  padding: 5px 8px;
+  min-width: 3.2em;
+  padding: 4px 7px;
   border: 1px solid #d0d7de;
   background: #f6f8fa;
+  font-size: 13px;
   line-height: 1.3;
 }
 
 .spell-description-block {
-  margin-top: 0.7em;
-}
-
-.spell-description-toggle {
-  border: 1px solid #d0d7de;
+  margin-top: 0;
 }
 
 .spell-description-textarea {
   width: 100%;
-  min-height: 10em;
-  margin-top: 0.5em;
+  min-height: 6em;
   box-sizing: border-box;
   resize: vertical;
 }
@@ -2887,48 +3692,156 @@ onUpdated(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.4em;
-  margin-top: 0.5em;
+}
+
+.target-picker {
+  margin-bottom: 0.75em;
+}
+
+.target-picker-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 0.45em;
+}
+
+.target-picker-title {
+  margin: 0;
+  font-weight: 700;
+}
+
+.target-picker-count {
+  color: #57606a;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .target-choice-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4em;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 0.5em;
 }
 
 .target-choice {
-  display: inline-flex;
-  min-width: 9.5em;
+  display: flex;
+  min-width: 0;
   flex-direction: column;
   align-items: stretch;
   overflow: hidden;
   border: 1px solid #d5d9e0;
-  border-radius: 4px;
+  border-radius: 6px;
   background: #fff;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+
+.target-choice:hover {
+  border-color: #a9b2c3;
+}
+
+.target-choice--selected {
+  border-color: #6655ad;
+  background: #f4f2fb;
+  box-shadow: inset 3px 0 #6655ad;
 }
 
 .target-select-button {
+  display: flex;
+  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 36px;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px 6px 10px;
+  overflow: hidden;
+  border: 0;
   border-radius: 0;
+  background: transparent;
+  color: #24292f;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.target-select-button:hover {
+  background: rgba(102, 85, 173, 0.07);
+}
+
+.target-select-button:focus-visible {
+  outline: 2px solid #6655ad;
+  outline-offset: -2px;
+}
+
+.target-faction-dot {
+  width: 9px;
+  height: 9px;
+  flex: 0 0 9px;
+  border-radius: 50%;
+}
+
+.target-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.target-vitals {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: #4f5968;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.target-check {
+  display: grid;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  place-items: center;
+  border: 1px solid #c5ccd8;
+  border-radius: 4px;
+  background: #fff;
+  color: #493c88;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.target-choice--selected .target-check {
+  border-color: #6655ad;
+  background: #6655ad;
+  color: #fff;
 }
 
 .target-choice-actions {
   display: flex;
-  min-height: 28px;
+  flex: 0 0 auto;
   align-items: stretch;
-  border-top: 1px solid #d5d9e0;
+  justify-content: flex-end;
+  border-top: 1px solid #e2e5ea;
+  background: rgba(31, 35, 40, 0.02);
 }
 
 .target-concentration {
   display: inline-flex;
-  flex: 1 1 50%;
   align-items: center;
   justify-content: center;
   gap: 3px;
-  padding: 0 6px;
+  padding: 3px 8px;
   color: #737b89;
   font-size: 11px;
   cursor: pointer;
   user-select: none;
+  white-space: nowrap;
 }
 
 .target-concentration.active {
@@ -2942,18 +3855,21 @@ onUpdated(() => {
 }
 
 .target-new-round {
-  flex: 1 1 50%;
-  padding: 3px 6px;
-  border-left: 1px solid #d5d9e0;
+  padding: 3px 8px;
+  border: 0;
+  border-left: 1px solid #e2e5ea;
   border-radius: 0;
+  background: transparent;
   color: #4f5968;
+  font: inherit;
   font-size: 11px;
   white-space: nowrap;
+  cursor: pointer;
 }
 
 .target-new-round:hover {
-  background: #e8f0fe !important;
-  color: #1f4f8a !important;
+  background: #e8f0fe;
+  color: #1f4f8a;
 }
 
 .target-field-effect-hint {
@@ -2979,6 +3895,11 @@ onUpdated(() => {
 .result-action-button {
   min-width: 4.8em;
   white-space: nowrap;
+}
+
+.resolution-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 .attack-resolution-table {
@@ -3067,80 +3988,69 @@ onUpdated(() => {
 }
 
 .batch-panel {
-  margin-bottom: 1em;
-  padding: 8px 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-bottom: 0.6em;
+  padding: 6px 8px;
   border: 1px solid #d9dde3;
+  border-radius: 4px;
   background: #f7f8fa;
 }
 
-.batch-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75em;
-  margin-bottom: 0.5em;
+.batch-title {
+  flex: 0 0 auto;
+  color: #1f2328;
+  font-size: 13px;
+  font-weight: 700;
 }
 
-.batch-title {
-  font-weight: 700;
-  color: #1f2328;
+.batch-grid {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
 }
 
 .batch-header-actions {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 0.4em;
 }
 
 .batch-roll-button {
-  min-width: 7em;
-}
-
-.batch-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(10.5em, 1fr));
-  gap: 0.45em;
-  align-items: stretch;
+  min-width: 6em;
 }
 
 .batch-group {
-  display: flex;
+  display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.35em;
+  gap: 0.3em;
   min-width: 0;
-  padding: 4px 6px;
-  border: 1px solid #e3e6ea;
-  background: #fff;
-}
-
-.batch-group-wide {
-  grid-column: 1 / -1;
-}
-
-.batch-damage-group {
-  grid-column: span 2;
-  flex-wrap: wrap;
-}
-
-.batch-judgement-group {
-  flex-wrap: wrap;
+  padding: 2px 0;
 }
 
 .batch-judgement-group .spell-toggle {
-  min-width: 7.5em;
+  min-width: 0;
 }
 
 .batch-label {
   flex: 0 0 auto;
-  min-width: 4.4em;
   color: #555;
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .batch-group .w3-button {
   flex: 0 0 auto;
-  padding: 4px 8px;
+  padding: 3px 7px;
+  font-size: 12px;
   line-height: 1.35;
 }
 
@@ -3180,38 +4090,40 @@ onUpdated(() => {
     grid-template-columns: 1fr 1fr;
   }
 
-  .spell-field-caster {
+  .spell-field-caster,
+  .spell-field-move {
     grid-column: 1 / -1;
   }
 
-  .spell-meta-row-main {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .spell-meta-row-support {
-    grid-template-columns: minmax(0, 1fr);
+  .batch-grid {
+    flex-basis: 100%;
   }
 }
 
-@container (max-width: 760px) {
+@container (max-width: 620px) {
   .spell-selector-header {
     align-items: stretch;
     flex-direction: column;
   }
 
-  .spell-selector-main,
-  .spell-config-grid,
-  .spell-meta-row-main,
-  .spell-meta-row-support {
+  .spell-selector-main {
     grid-template-columns: 1fr;
   }
 
-  .spell-collapse-button {
+  .spell-header-actions {
     width: 100%;
   }
 
-  .spell-power-row {
-    grid-template-columns: 1fr;
+  .spell-header-actions > button {
+    flex: 1 1 0;
+  }
+
+  .spell-config-row {
+    align-items: stretch;
+  }
+
+  .spell-config-label {
+    flex: 1 1 100%;
   }
 
   .power-mode-switch {
@@ -3237,27 +4149,23 @@ onUpdated(() => {
     flex: 1 1 4.8em;
   }
 
-  .batch-header {
+  .batch-panel {
     align-items: stretch;
     flex-direction: column;
   }
 
-  .batch-roll-button {
-    width: 100%;
-  }
-
+  .batch-grid,
   .batch-header-actions {
-    align-items: stretch;
-    flex-direction: column;
     width: 100%;
+    margin-left: 0;
+  }
+
+  .batch-header-actions > button {
+    flex: 1 1 0;
   }
 
   .batch-group {
     flex-wrap: wrap;
-  }
-
-  .batch-damage-group {
-    grid-column: 1 / -1;
   }
 }
 </style>

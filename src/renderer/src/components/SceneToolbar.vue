@@ -37,65 +37,96 @@ function emitHPDisplayLevel(faction: string, event: Event): void {
 </script>
 
 <template>
-  <div class="toolbar">
-    <div class="tool-section">
-      <div class="tool-label">绘制</div>
-      <input
-        type="color"
-        :value="drawColor"
-        class="toolbar-color"
-        title="颜色"
-        @input="emitColor"
-      />
-      <button
-        v-for="(m, index) in drawModes"
-        :key="m"
-        :class="{ active: drawMode == m }"
-        :title="`${drawModeTitles[m]}（快捷键 ${index + 1}）`"
-        @click="emit('enter-draw-mode', m)"
-      >
-        {{ drawModeLabels[m] }}
-      </button>
+  <div class="toolbar" role="toolbar" aria-label="地图工具栏">
+    <div class="tool-section tool-section--status">
+      <span class="tool-current" :class="{ active: drawMode != 'none' }">
+        {{ drawMode == 'none' ? '未选择工具' : drawModeTitles[drawMode] }}
+      </span>
     </div>
+
+    <div class="tool-divider" aria-hidden="true"></div>
+
     <div class="tool-section">
-      <div class="tool-label">地图</div>
-      <button
-        :class="{ active: mm.fogVisible }"
-        title="切换迷雾可见性（快捷键 0）"
-        @click="emit('toggle-fog-visible')"
-      >
-        迷雾
-      </button>
+      <span class="tool-label">绘制</span>
+      <div class="tool-buttons">
+        <input
+          type="color"
+          :value="drawColor"
+          class="toolbar-color"
+          title="绘制颜色"
+          aria-label="绘制颜色"
+          @input="emitColor"
+        />
+        <button
+          v-for="(m, index) in drawModes"
+          :key="m"
+          type="button"
+          :class="{ active: drawMode == m }"
+          :aria-pressed="drawMode == m"
+          :title="`${drawModeTitles[m]}（快捷键 ${index + 1}）`"
+          @click="emit('enter-draw-mode', m)"
+        >
+          {{ drawModeLabels[m] }}
+        </button>
+      </div>
     </div>
+
+    <div class="tool-divider" aria-hidden="true"></div>
+
     <div class="tool-section">
-      <div class="tool-label">对齐</div>
-      <button
-        :class="{ active: snapEnabled }"
-        title="对齐到半格（Ctrl/Command 临时反转；Ctrl/Command + 左键拖动 Token 消耗移动力）"
-        @click="emit('snap-enabled-change', !snapEnabled)"
-      >
-        {{ snapEnabled ? '📏' : '📐' }}
-      </button>
-      <button
-        :class="{ active: moveCostMode }"
-        title="触摸端移动力消耗模式；桌面端仍可用 Ctrl/Command + 左键拖动 Token"
-        @click="emit('move-cost-mode-change', !moveCostMode)"
-      >
-        耗移
-      </button>
+      <span class="tool-label">地图</span>
+      <div class="tool-buttons">
+        <button
+          type="button"
+          :class="{ active: mm.fogVisible }"
+          :aria-pressed="mm.fogVisible"
+          title="切换迷雾可见性（快捷键 0）"
+          @click="emit('toggle-fog-visible')"
+        >
+          迷雾
+        </button>
+        <button
+          type="button"
+          :class="{ active: snapEnabled }"
+          :aria-pressed="snapEnabled"
+          title="对齐到半格（Ctrl/Command 临时反转；Ctrl/Command + 左键拖动 Token 消耗移动力）"
+          @click="emit('snap-enabled-change', !snapEnabled)"
+        >
+          对齐{{ snapEnabled ? '：开' : '：关' }}
+        </button>
+        <button
+          type="button"
+          :class="{ active: moveCostMode }"
+          :aria-pressed="moveCostMode"
+          title="触摸端移动力消耗模式；桌面端仍可用 Ctrl/Command + 左键拖动 Token"
+          @click="emit('move-cost-mode-change', !moveCostMode)"
+        >
+          耗移{{ moveCostMode ? '：开' : '：关' }}
+        </button>
+      </div>
     </div>
+
+    <div class="tool-divider" aria-hidden="true"></div>
+
     <div class="tool-section">
-      <div class="tool-label">显示</div>
-      <div v-for="f in factions" :key="f" class="hp-display-row">
-        <span :style="{ color: factionColor[f], fontWeight: 'bold' }">
-          {{ factionShortLabel[f] }}
-        </span>
-        <select :value="mm.hpDisplayLevels[f] ?? 2" @change="emitHPDisplayLevel(f, $event)">
-          <option :value="0">-</option>
-          <option :value="1">血条</option>
-          <option :value="2">HP值</option>
-          <option :value="3">PP值</option>
-        </select>
+      <span class="tool-label">显示</span>
+      <div class="tool-buttons">
+        <details class="tool-popover">
+          <summary class="tool-popover-trigger" title="设置各阵营 Token 上显示的数值">阵营数值 ▾</summary>
+          <div class="tool-popover-panel">
+            <div v-for="f in factions" :key="f" class="hp-display-row">
+              <span class="hp-display-faction" :style="{ color: factionColor[f] }">
+                {{ factionShortLabel[f] }}
+              </span>
+              <select :value="mm.hpDisplayLevels[f] ?? 2" @change="emitHPDisplayLevel(f, $event)">
+                <option :value="0">不显示</option>
+                <option :value="1">血条</option>
+                <option :value="2">HP 值</option>
+                <option :value="3">PP 值</option>
+              </select>
+            </div>
+          </div>
+        </details>
       </div>
     </div>
   </div>
@@ -104,123 +135,172 @@ function emitHPDisplayLevel(faction: string, event: Event): void {
 <style scoped>
 .toolbar {
   position: absolute;
-  top: calc(50% + 14px);
-  right: 8px;
-  transform: translateY(-50%);
+  top: 8px;
+  left: 50%;
   z-index: 30;
-  background: rgba(255, 255, 255, 0.94);
-  border-radius: 8px;
-  padding: 6px;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  max-width: calc(100% - 16px);
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 6px 10px;
   border: 1px solid rgba(0, 0, 0, 0.1);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
-  max-width: 60px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+  transform: translateX(-50%);
 }
 
 .tool-section {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 6px;
+}
+
+.tool-current {
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: #f1f3f7;
+  color: #667085;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.tool-current.active {
+  background: #e8f0fe;
+  color: #1a5fb4;
+  font-weight: 600;
 }
 
 .tool-label {
-  font-size: 9px;
-  color: #999;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  margin-bottom: 2px;
+  color: #8a91a0;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.tool-buttons {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.tool-divider {
+  width: 1px;
+  height: 22px;
+  background: rgba(0, 0, 0, 0.1);
 }
 
 .toolbar-color {
-  width: 36px;
-  height: 22px;
-  border: none;
-  border-radius: 4px;
-  cursor: pointer;
+  width: 34px;
+  height: 28px;
   padding: 0;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
 }
 
-.toolbar button {
-  width: 38px;
-  height: 32px;
-  font-size: 14px;
-  padding: 0;
+.toolbar button,
+.tool-popover-trigger {
+  display: inline-flex;
+  min-height: 30px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 9px;
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
-  color: #555;
+  color: #4f5968;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
   cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
-.toolbar button:hover {
+.toolbar button:hover,
+.tool-popover-trigger:hover {
   background: rgba(0, 0, 0, 0.06);
   color: #222;
 }
 
 .toolbar button.active {
-  background: #e8f0fe;
   border-color: #a8c7fa;
-  color: #1a73e8;
+  background: #e8f0fe;
+  color: #1a5fb4;
+}
+
+.tool-popover {
+  position: relative;
+}
+
+.tool-popover-trigger {
+  list-style: none;
+}
+
+.tool-popover-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.tool-popover[open] .tool-popover-trigger {
+  border-color: #a8c7fa;
+  background: #e8f0fe;
+  color: #1a5fb4;
+}
+
+.tool-popover-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  display: grid;
+  min-width: 200px;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
 }
 
 .hp-display-row {
   display: flex;
   align-items: center;
-  gap: 2px;
-  font-size: 11px;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
 }
 
-.toolbar select {
-  width: 44px;
-  font-size: 11px;
-  padding: 2px;
-  background: #fff;
+.hp-display-faction {
+  font-weight: 700;
+}
+
+.tool-popover-panel select {
+  min-width: 110px;
+  padding: 3px 6px;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  border-radius: 5px;
+  background: #ffffff;
   color: #444;
-  border: 1px solid rgba(0, 0, 0, 0.12);
-  border-radius: 4px;
-  text-align: center;
+  font-size: 12px;
 }
 
 @media (pointer: coarse) and (orientation: landscape) {
   .toolbar {
-    top: auto;
-    right: auto;
-    bottom: max(8px, env(safe-area-inset-bottom));
-    left: max(8px, env(safe-area-inset-left));
-    right: max(8px, env(safe-area-inset-right));
-    transform: none;
-    flex-direction: row;
-    align-items: flex-end;
-    max-width: none;
-    overflow-x: auto;
-    overflow-y: hidden;
+    top: max(8px, env(safe-area-inset-top));
+    max-width: calc(100% - 16px);
+    padding: 6px 8px;
   }
 
-  .tool-section {
-    flex-direction: row;
-    align-items: center;
-    flex: 0 0 auto;
-  }
-
-  .tool-label {
-    margin: 0 2px 0 0;
+  .toolbar button,
+  .tool-popover-trigger {
+    min-height: 38px;
+    padding: 0 11px;
+    font-size: 13px;
   }
 
   .toolbar-color {
     width: 44px;
     height: 36px;
-  }
-
-  .toolbar button {
-    width: 46px;
-    height: 40px;
-    font-size: 14px;
   }
 }
 </style>

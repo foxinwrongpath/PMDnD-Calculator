@@ -1,0 +1,152 @@
+/**
+ * 推演与提交：
+ * - previewPlan：在克隆世界上执行招式程序，不改动真实状态，产出差异/日志/溯源/掷骰记录；
+ * - commitPlan：用同一 seed 在真实世界上重跑，落地修改（由 GameScene 的历史监听自动形成一步撤销）。
+ */
+import Creatures from '../model/Creature'
+import { EnvMemory, autoMemory, envMemory, mapMemory } from '../model/GlobalMemory'
+import { cloneCreatures } from './clone'
+import { registerProgramStatuses } from './customStatus'
+import { setNextHistoryLabel } from './historyLabel'
+import {
+  defaultParams,
+  runProgram,
+  type DiffEntry,
+  type MapShape,
+  type PowerOverride,
+  type RollRecord,
+  type RuntimeWorld
+} from './runtime'
+import type { MoveProgram } from './ir'
+
+export interface PlanRequest {
+  program: MoveProgram
+  casterCode: string
+  targetCodes: string[]
+  params?: Record<string, number | boolean | string>
+  moveName: string
+  powerIdx: number
+  powerOverride?: PowerOverride
+  mapControl: boolean
+  /** 本次施放环位（省略 = 招式基础环位）；大于基础环位即临时升环 */
+  ring?: number
+  /** 基础环位覆盖（试算台等无载体招式场景） */
+  baseRing?: number
+}
+
+export interface Plan {
+  ok: boolean
+  error?: string
+  seed: number
+  diffs: DiffEntry[]
+  logs: string[]
+  trace: string[]
+  rolls: RollRecord[]
+  warnings: string[]
+}
+
+export function makeMoveKey(casterCode: string, moveName: string): string {
+  return `${casterCode}::${moveName}`
+}
+
+/** 克隆环境层数快照（推演用，不污染真实 envMemory） */
+function cloneEnv(): EnvMemory {
+  const env = new EnvMemory()
+  env.climateBase = { ...envMemory.value.climateBase }
+  env.weatherLayers = { ...envMemory.value.weatherLayers }
+  env.fieldLayers = { ...envMemory.value.fieldLayers }
+  env.surfaceLayers = { ...envMemory.value.surfaceLayers }
+  return env
+}
+
+export function buildDryWorld(): RuntimeWorld {
+  return {
+    creatures: cloneCreatures(Creatures.value),
+    battleVars: { ...autoMemory.value.battleVars },
+    moveVars: JSON.parse(JSON.stringify(autoMemory.value.moveVars ?? {})),
+    tokens: mapMemory.value.tokens.map((t) => ({
+      code: t.code,
+      x: t.x,
+      y: t.y,
+      elevation: t.elevation ?? 0
+    })),
+    drawings: JSON.parse(JSON.stringify(mapMemory.value.drawings ?? [])) as MapShape[],
+    env: cloneEnv(),
+    pendingEffects: JSON.parse(JSON.stringify(autoMemory.value.pendingEffects ?? []))
+  }
+}
+
+export function buildLiveWorld(): RuntimeWorld {
+  return {
+    creatures: Creatures.value,
+    battleVars: autoMemory.value.battleVars,
+    moveVars: autoMemory.value.moveVars,
+    tokens: mapMemory.value.tokens,
+    drawings: mapMemory.value.drawings as MapShape[],
+    env: envMemory.value,
+    pendingEffects: (autoMemory.value.pendingEffects ??= [])
+  }
+}
+
+function executeOn(world: RuntimeWorld, req: PlanRequest, seed: number, mode: 'dry' | 'live'): Plan {
+  registerProgramStatuses(req.program)
+  const result = runProgram({
+    program: req.program,
+    world,
+    casterCode: req.casterCode,
+    targetCodes: req.targetCodes,
+    params: { ...defaultParams(req.program), ...(req.params ?? {}) },
+    moveName: req.moveName,
+    powerIdx: req.powerIdx,
+    powerOverride: req.powerOverride,
+    moveKey: makeMoveKey(req.casterCode, req.moveName),
+    seed,
+    mapControl: req.mapControl,
+    ring: req.ring,
+    baseRing: req.baseRing,
+    mode
+  })
+  return result
+}
+
+export function newSeed(): number {
+  return Math.floor(Math.random() * 0xffffffff) >>> 0
+}
+
+/** 推演：不改动真实状态 */
+export function previewPlan(req: PlanRequest, seed: number = newSeed()): Plan {
+  try {
+    return executeOn(buildDryWorld(), req, seed, 'dry')
+  } catch (e) {
+    return {
+      ok: false,
+      error: e instanceof Error ? e.message : String(e),
+      seed,
+      diffs: [],
+      logs: [],
+      trace: [],
+      rolls: [],
+      warnings: []
+    }
+  }
+}
+
+/** 提交：在真实世界上以同一 seed 重跑 */
+export function commitPlan(req: PlanRequest, seed: number): Plan {
+  try {
+    const result = executeOn(buildLiveWorld(), req, seed, 'live')
+    if (result.ok) setNextHistoryLabel(`自动招式：${req.program.name}`)
+    return result
+  } catch (e) {
+    return {
+      ok: false,
+      error: e instanceof Error ? e.message : String(e),
+      seed,
+      diffs: [],
+      logs: [],
+      trace: [],
+      rolls: [],
+      warnings: []
+    }
+  }
+}

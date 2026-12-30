@@ -159,6 +159,7 @@ export class StatusManager {
       [],
       0,
       false,
+      false,
       false
     )
 
@@ -199,6 +200,7 @@ export class StatusManager {
 
       res.cannotMove = res.cannotMove || s.cannotMove
       res.autoCrit = res.autoCrit || s.autoCrit
+      res.lockDefense = res.lockDefense || Boolean(s.lockDefense)
     }
 
     res.abilityMoveMdf.trim()
