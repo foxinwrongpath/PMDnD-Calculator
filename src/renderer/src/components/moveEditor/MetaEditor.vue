@@ -120,3 +120,5 @@ function setMetaNumber(
     </div>
   </section>
 </template>
+
+<style scoped src="./declEditor.css"></style>

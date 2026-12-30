@@ -12,9 +12,16 @@ import {
   userPrograms
 } from '@renderer/automation/library'
 import { resolveAutoTargets } from '@renderer/automation/runtime'
-import { commitPlan, previewPlan, type Plan, type PlanRequest } from '@renderer/automation/plan'
+import {
+  commitPlan,
+  formatPlanReport,
+  previewPlan,
+  type Plan,
+  type PlanRequest
+} from '@renderer/automation/plan'
 import { IR_SCHEMA, type MoveProgram } from '@renderer/automation/ir'
 import PlanView from '@renderer/components/automation/PlanView.vue'
+import { showToast } from '@renderer/toast'
 
 const props = defineProps<{ casterCode: string; moveName: string }>()
 
@@ -31,6 +38,8 @@ const EMBEDDED_ID = '__embedded__'
 const selectedProgramId = ref(EMBEDDED_ID)
 const paramValues = ref<Record<string, number | boolean | string>>({})
 const plan = ref<Plan | null>(null)
+const executedPlan = ref<Plan | null>(null)
+const executedReport = ref('')
 const planStale = ref(true)
 const notice = ref('')
 const hint = ref('')
@@ -153,10 +162,46 @@ function buildRequest(): PlanRequest | null {
   }
 }
 
+const displayPlan = computed<Plan | null>(() => plan.value ?? executedPlan.value)
+const isShowingExecuted = computed(() => !plan.value && executedPlan.value !== null)
+const reportText = computed<string>(() => {
+  if (plan.value) {
+    const casterName = caster.value?.name() ?? props.casterCode
+    const targetNames = moveMemory.value.targetCodes.map(
+      (code) => Creatures.value.find((c) => c.code() == code)?.name() ?? code
+    )
+    return formatPlanReport(plan.value, {
+      casterName,
+      targetNames,
+      moveName: props.moveName,
+      upcast: upcast.value
+    })
+  }
+  return executedReport.value
+})
+
+function copyReport(): void {
+  if (!reportText.value) return
+  if (typeof navigator != 'undefined' && navigator.clipboard?.writeText) {
+    navigator.clipboard
+      .writeText(reportText.value)
+      .then(() => showToast('已复制战斗日志到剪贴板', 'success'))
+      .catch(() => showToast('复制失败，请手动选中复制', 'error'))
+  }
+}
+
+function clearExecuted(): void {
+  executedPlan.value = null
+  executedReport.value = ''
+  notice.value = ''
+}
+
 function runPreview(): void {
   const req = buildRequest()
   if (!req) return
   notice.value = ''
+  executedPlan.value = null
+  executedReport.value = ''
   lastPlanRequest = req
   plan.value = previewPlan(req)
   planStale.value = false
@@ -176,17 +221,28 @@ function execute(): void {
     planStale.value = false
     return
   }
-  const logText = result.logs.join('\n')
-  if (logText && typeof navigator != 'undefined' && navigator.clipboard?.writeText) {
-    navigator.clipboard.writeText(logText).catch(() => {})
+  const casterName = caster.value?.name() ?? lastPlanRequest.casterCode
+  const targetNames = lastPlanRequest.targetCodes.map(
+    (code) => Creatures.value.find((c) => c.code() == code)?.name() ?? code
+  )
+  const report = formatPlanReport(result, {
+    casterName,
+    targetNames,
+    moveName: lastPlanRequest.moveName,
+    upcast: upcast.value
+  })
+  if (report && typeof navigator != 'undefined' && navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(report).catch(() => {})
   }
+  executedPlan.value = result
+  executedReport.value = report
   plan.value = null
   planStale.value = true
   lastPlanRequest = null
   const endTurnNote = caster.value?.endTurnMarked
     ? '；已标记本回合立即结束，请点击先攻面板「下一位」推进'
     : ''
-  notice.value = `已执行（${result.diffs.length} 项变化），可用撤销回退${endTurnNote}`
+  notice.value = `已执行（${result.diffs.length} 项变化），日志已复制，可用撤销回退${endTurnNote}`
 }
 
 function editProgram(): void {
@@ -255,6 +311,8 @@ watch(
     if (id !== EMBEDDED_ID) autoMemory.value.lastProgramId = id
     hint.value = ''
     plan.value = null
+    executedPlan.value = null
+    executedReport.value = ''
     lastPlanRequest = null
     castRing.value = baseRing.value
     resetParams()
@@ -435,7 +493,39 @@ watch(
       <span v-else-if="planStale && plan" class="auto-stale">配置已变更，请重新推演</span>
     </div>
 
-    <PlanView :plan="plan" />
+    <div v-if="displayPlan" class="auto-result-box" :class="{ 'auto-result-box--done': isShowingExecuted }">
+      <div class="auto-result-head">
+        <span class="auto-result-badge" :class="{ 'auto-result-badge--done': isShowingExecuted }">
+          {{ isShowingExecuted ? '✓ 已执行结果' : '推演预览（未结算）' }}
+        </span>
+        <button
+          v-if="reportText"
+          type="button"
+          class="auto-btn auto-btn-ghost"
+          @click="copyReport"
+        >
+          复制战斗日志
+        </button>
+        <button
+          v-if="isShowingExecuted"
+          type="button"
+          class="auto-btn auto-btn-ghost"
+          @click="clearExecuted"
+        >
+          收起结果
+        </button>
+      </div>
+      <PlanView :plan="displayPlan" />
+      <div v-if="reportText" class="auto-report">
+        <span class="auto-section-title">战斗日志（可发给 PL）</span>
+        <textarea
+          class="auto-report-text"
+          readonly
+          rows="4"
+          :value="reportText"
+        ></textarea>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -672,5 +762,60 @@ watch(
 .auto-stale {
   font-size: 12px;
   color: var(--theme-text-muted);
+}
+
+.auto-result-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55em;
+  padding: 8px 10px;
+  border: 1px solid var(--theme-border);
+  border-radius: 8px;
+  background: var(--theme-bg-soft);
+}
+
+.auto-result-box--done {
+  border-color: var(--theme-success-text, #2f855a);
+}
+
+.auto-result-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.auto-result-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--theme-accent-soft);
+  color: var(--theme-accent);
+  margin-right: auto;
+}
+
+.auto-result-badge--done {
+  background: var(--theme-success-bg, #e7f6ea);
+  color: var(--theme-success-text, #1c6b2e);
+}
+
+.auto-report {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.auto-report-text {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  border: 1px solid var(--theme-border);
+  border-radius: 6px;
+  background: var(--theme-surface);
+  color: var(--theme-text);
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 6px 8px;
 }
 </style>

@@ -318,3 +318,5 @@ function setStatusAbilityMap(s: StatusDef, field: 'abilitySaveMdf' | 'abilityChe
     <button type="button" class="de-add" @click="addStatus">+ 添加自定义状态</button>
   </section>
 </template>
+
+<style scoped src="./declEditor.css"></style>

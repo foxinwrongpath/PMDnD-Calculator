@@ -150,3 +150,36 @@ export function commitPlan(req: PlanRequest, seed: number): Plan {
     }
   }
 }
+
+export interface PlanReportMeta {
+  casterName: string
+  targetNames: string[]
+  moveName: string
+  upcast?: number
+}
+
+/** 将推演/执行结果格式化为适合 DM 发给 PL 的可读战斗日志 */
+export function formatPlanReport(plan: Plan, meta: PlanReportMeta): string {
+  if (!plan.ok) return `招式「${meta.moveName}」执行失败：${plan.error ?? '未知错误'}`
+  const lines: string[] = []
+  const upcastTag = meta.upcast && meta.upcast > 0 ? `（升环 +${meta.upcast}）` : ''
+  if (meta.targetNames.length > 0) {
+    lines.push(`${meta.casterName}对${meta.targetNames.join('、')}使用了${meta.moveName}${upcastTag}。`)
+  } else {
+    lines.push(`${meta.casterName}使用了${meta.moveName}${upcastTag}。`)
+  }
+  for (const r of plan.rolls) {
+    lines.push(`【骰子】${r.label}：${r.detail}`)
+  }
+  for (const d of plan.diffs) {
+    const suffix = d.reason ? `（${d.reason}）` : ''
+    lines.push(`${d.owner} ${d.label}：${d.before} -> ${d.after}${suffix}`)
+  }
+  for (const log of plan.logs) {
+    if (log && !lines.includes(log)) lines.push(log)
+  }
+  for (const w of plan.warnings) {
+    if (w) lines.push(w)
+  }
+  return lines.join('\n')
+}

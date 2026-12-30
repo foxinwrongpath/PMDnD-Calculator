@@ -36,12 +36,8 @@ import {
   turnGroupKey
 } from '../src/renderer/src/automation/turnLedger'
 import { defaultStatusDef, isBuiltinStatusName, registerProgramStatuses } from '../src/renderer/src/automation/customStatus'
-import {
-  addManualPendingNote,
-  cancelPendingEffect,
-  extendPendingEffect,
-  updatePendingEffect
-} from '../src/renderer/src/automation/triggers'
+import { addManualPendingNote, cancelPendingEffect, extendPendingEffect, updatePendingEffect } from '../src/renderer/src/automation/triggers'
+import { formatPlanReport } from '../src/renderer/src/automation/plan'
 import { autoMemory } from '../src/renderer/src/model/GlobalMemory'
 import { Creature } from '../src/renderer/src/model/Creature'
 import {
@@ -1131,4 +1127,27 @@ test('pendingEffects: delay(confirm/description)、remind() 与手动卡片管�
   assert.equal(added.kind, 'once')
   assert.equal(cancelPendingEffect(added.id).ok, true)
   assert.equal(autoMemory.value.pendingEffects.length, 0)
+})
+
+test('plan: formatPlanReport 生成适合 DM 发给 PL 的可读战斗日志', () => {
+  const text = formatPlanReport(
+    {
+      ok: true,
+      seed: 123,
+      rolls: [{ label: '喷射火焰 攻击', detail: 'D20=15 -> 22（命中）' }],
+      diffs: [
+        { owner: '喷火龙', label: 'PP', before: '10', after: '8', reason: '消耗' },
+        { owner: '妙蛙花', label: 'HP', before: '120', after: '78', reason: '火伤害' }
+      ],
+      logs: ['目标陷入灼伤'],
+      warnings: [],
+      trace: []
+    },
+    { casterName: '喷火龙', targetNames: ['妙蛙花'], moveName: '喷射火焰', upcast: 1 }
+  )
+  assert.match(text, /喷火龙对妙蛙花使用了喷射火焰（升环 \+1）。/)
+  assert.match(text, /【骰子】喷射火焰 攻击：D20=15 -> 22（命中）/)
+  assert.match(text, /喷火龙 PP：10 -> 8（消耗）/)
+  assert.match(text, /妙蛙花 HP：120 -> 78（火伤害）/)
+  assert.match(text, /目标陷入灼伤/)
 })
