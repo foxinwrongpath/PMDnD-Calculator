@@ -95,7 +95,7 @@
 | `onTurnEnd` | 回合结束 | 角色自己的回合结束时。 |
 | `onRoundStart` | 轮开始 | 新一轮开始时（每个角色各触发一次）。 |
 | `onRoundEnd` | 轮结束 | 一轮结束时（每个角色各触发一次）。 |
-| `onBeforeAttack` | 即将发起攻击 | 自身即将发起攻击（掷骰前，攻击方视角）：target 为被攻击者、attacker 为自身。可 attackAdv(n) / attackDis(n) / modifyDamage(d) / preventDamage。 |
+| `onBeforeAttack` | 即将发起攻击 | 自身即将发起攻击（掷骰前，攻击方视角）：target 为被攻击者、attacker 为自身。可 attackAdv(n) / attackDis(n) / ignoreDis() / modifyDamage(d) / preventDamage。 |
 | `onDealtCrit` | 造成暴击时 | 自身造成暴击时（攻击方视角，任意非附伤攻击暴击后触发）：target 为被暴击者、attacker 为自身、amount 为伤害量。 |
 | `onAttacked` | 即将被攻击 | 即将被攻击（掷骰前）：target 为被攻击者、attacker 为攻击者。可 preventDamage / attackDis(n) / modifyDamage(d) / redirectDamage(c) / hpFloor(n) / hpFirst。 |
 | `onDamageIncoming` | 即将受到伤害 | 即将受到伤害（掷骰后扣血前）：target、attacker、amount 为最终伤害。可 preventDamage / modifyDamage(d) / redirectDamage(c) / hpFloor(n) / hpFirst。 |
@@ -168,6 +168,7 @@
 | `preventDamage()` | 取消本次攻击/伤害 |
 | `attackAdv(layers?)` | 本次攻击掷骰追加优势层数（onBeforeAttack / onAttacked） |
 | `attackDis(layers?)` | 本次攻击掷骰追加劣势层数（onBeforeAttack / onAttacked） |
+| `ignoreDis()` | 本次攻击免疫所有劣势，且保留已有优势（onBeforeAttack / onAttacked） |
 | `modifyDamage(delta)` | 增减本次伤害量 |
 | `redirectDamage(target)` | 把本次伤害转移给另一个生物 |
 | `hpFloor(value)` | 本次伤害不会使 HP 低于该值 |

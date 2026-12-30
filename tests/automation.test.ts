@@ -23,7 +23,10 @@ import {
 import {
   attachProgramToCreature,
   bindLibraryProgramsToCreature,
-  findProgramForMove
+  exportMovePackJson,
+  findProgramForMove,
+  importMovePackJson,
+  userPrograms
 } from '../src/renderer/src/automation/library'
 import { CATALOG_PROGRAMS } from '../src/renderer/src/automation/catalog/commonMoves'
 import { makeAttackMove } from '../src/renderer/src/automation/catalog/factory'
@@ -1235,4 +1238,110 @@ test('runtimeEnv: 环境状态校验与层数读写', () => {
   writeEnvState(env, sun, '暴晒', 3)
   assert.equal(getEnvLayers(env, '暴晒'), 3)
   assert.throws(() => resolveEnvState('不存在的天气XYZ'), /未知环境状态/)
+})
+
+test('library: .pmove-pack.json 整包导出、信任确认与按 id 新增/更新', () => {
+  const prev = [...userPrograms.value]
+  try {
+    userPrograms.value = []
+    const mv1: MoveProgram = {
+      schema: IR_SCHEMA,
+      id: 'pack.test.1',
+      name: '测试包招式一',
+      params: [],
+      vars: [],
+      target: { mode: 'manual' },
+      handlers: [{ on: 'cast', code: 'log("v1")' }]
+    }
+    const mv2: MoveProgram = {
+      schema: IR_SCHEMA,
+      id: 'pack.test.2',
+      name: '测试包招式二',
+      params: [],
+      vars: [],
+      target: { mode: 'self' },
+      handlers: [{ on: 'cast', code: 'hint("ok")' }]
+    }
+    const json = exportMovePackJson([mv1, mv2], { packName: '测试包', packVersion: '1.2.0' })
+
+    // 未确认脚本信任时必须拦截
+    const blocked = importMovePackJson(json)
+    assert.equal(blocked.ok, false)
+    assert.equal(blocked.needsScriptConfirm, true)
+
+    // 确认后首次导入新增 2 个
+    const res1 = importMovePackJson(json, { allowScript: true })
+    assert.equal(res1.ok, true)
+    assert.equal(res1.packName, '测试包')
+    assert.equal(res1.packVersion, '1.2.0')
+    assert.equal(res1.added, 2)
+    assert.equal(res1.updated, 0)
+
+    // 再次导入按 id 更新
+    const updatedJson = exportMovePackJson([{ ...mv1, name: '测试包招式一·改' }], {
+      packName: '测试包',
+      packVersion: '1.2.1'
+    })
+    const res2 = importMovePackJson(updatedJson, { allowScript: true })
+    assert.equal(res2.ok, true)
+    assert.equal(res2.added, 0)
+    assert.equal(res2.updated, 1)
+    assert.equal(userPrograms.value.find((p) => p.id == 'pack.test.1')?.name, '测试包招式一·改')
+  } finally {
+    userPrograms.value = prev
+  }
+})
+
+test('onBeforeAttack: ignoreDis() 免疫传入与受击方附加的劣势并保留优势', () => {
+  const caster = makeTestCreature('A', '秘传剑士', '玩家')
+  const enemy = makeTestCreature('B', '守护者', '敌方')
+  caster.battleLv = () => 50
+
+  const passive: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.ignore-dis-passive',
+    name: '秘传心眼',
+    params: [],
+    vars: [],
+    target: { mode: 'self' },
+    handlers: [{ on: 'onBeforeAttack', code: 'ignoreDis()' }]
+  }
+  const enemyDis: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.enemy-dis-passive',
+    name: '扰乱',
+    params: [],
+    vars: [],
+    target: { mode: 'self' },
+    handlers: [{ on: 'onAttacked', code: 'attackDis(2)' }]
+  }
+  const strike: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.ignore-dis-strike',
+    name: '试剑',
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    handlers: [{ on: 'cast', code: 'damage(targets[0], 50, { adv: 1, dis: 3 })' }]
+  }
+  assert.equal(attachProgramToCreature(passive, caster).ok, true)
+  assert.equal(attachProgramToCreature(enemyDis, enemy).ok, true)
+
+  const res = runProgram({
+    program: strike,
+    world: { creatures: [caster, enemy], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: ['B'],
+    params: {},
+    moveName: '试剑',
+    powerIdx: 0,
+    moveKey: 'A::试剑',
+    seed: 7,
+    mapControl: false
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.ok(res.trace.some((t) => t.includes('免疫所有劣势')))
+  // 原先 adv 1 - dis 3 - 受击方 dis 2 = -4，免疫后应保留 adv 1（即优势 1 层，共掷 2d20 取高）
+  assert.equal(res.rolls.length, 1)
+  assert.match(res.rolls[0].detail, /优势|2d20|取高|D20/)
 })

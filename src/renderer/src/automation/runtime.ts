@@ -902,6 +902,14 @@ class Runner {
         ctx.attackDis = Math.min(20, (ctx.attackDis ?? 0) + layers)
         this.trace.push(`[反应] ${owner}：本次攻击掷骰获得劣势 ${layers} 层`)
       }
+    } else if (op == 'ignoreDis') {
+      if (ctx.event != 'onBeforeAttack' && ctx.event != 'onAttacked') {
+        throw new ScriptError('免疫本次攻击劣势（ignoreDis）只能在「即将发起攻击 / 即将被攻击」事件中使用（掷骰前）')
+      }
+      if (!ctx.ignoreDis) {
+        ctx.ignoreDis = true
+        this.trace.push(`[反应] ${owner}：本次攻击免疫所有劣势`)
+      }
     } else if (op == 'modify') {
       const delta = toNumber(args[0])
       const before = ctx.amount ?? 0
@@ -1493,6 +1501,7 @@ class Runner {
         this.applyReact('attackAdv', [layers === undefined ? 1 : toNumber(layers)]),
       attackDis: (layers?: unknown) =>
         this.applyReact('attackDis', [layers === undefined ? 1 : toNumber(layers)]),
+      ignoreDis: () => this.applyReact('ignoreDis', []),
       dice: (expr: unknown) => this.rollDice(String(expr ?? '1d6')),
       d20: () => 1 + Math.floor(this.rng() * 20),
       randInt: (min: unknown, max: unknown) => {

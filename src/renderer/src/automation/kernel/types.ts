@@ -78,6 +78,8 @@ export interface ReactionContext {
   attackAdv?: number
   /** onBeforeAttack / onAttacked 阶段追加的本次攻击掷骰劣势层数（attackDis） */
   attackDis?: number
+  /** onBeforeAttack / onAttacked 阶段标记免疫本次攻击的所有劣势（ignoreDis） */
+  ignoreDis?: boolean
 }
 
 export interface PowerMeta {

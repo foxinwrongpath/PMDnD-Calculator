@@ -70,6 +70,7 @@ export function kernelDamage(
   let attackCanceled = false
   let reactionAdv = 0
   let reactionDis = 0
+  let reactionIgnoreDis = false
 
   // ── 反应：即将发起攻击（攻击方视角，掷骰前，可给予优势/劣势/改威力/取消）──
   if (!linked && env.hooks.reaction) {
@@ -110,6 +111,7 @@ export function kernelDamage(
     }
     reactionAdv += Math.max(0, Math.min(20, Math.round(Number(atkCtx.attackAdv) || 0)))
     reactionDis += Math.max(0, Math.min(20, Math.round(Number(atkCtx.attackDis) || 0)))
+    if (atkCtx.ignoreDis) reactionIgnoreDis = true
   }
 
   // ── 反应：即将被攻击（掷骰前，可取消 / 改威力 / 转移目标 / 设 HP 下限 / 本次攻击劣势）──
@@ -157,6 +159,7 @@ export function kernelDamage(
     hpFirst = ctx.hpFirst
     reactionAdv += Math.max(0, Math.min(20, Math.round(Number(ctx.attackAdv) || 0)))
     reactionDis += Math.max(0, Math.min(20, Math.round(Number(ctx.attackDis) || 0)))
+    if (ctx.ignoreDis) reactionIgnoreDis = true
   }
 
   const defValue = Math.max(1, Math.floor(victim.getAttributeByName(def)))
@@ -202,11 +205,11 @@ export function kernelDamage(
     d = modValue + statusAdv
     rollPct = Math.max(0, (10 + d) * 5)
   } else {
-    netAdv =
-      Math.round(Number(opts.adv) || 0) -
-      Math.round(Number(opts.dis) || 0) +
-      reactionAdv -
-      reactionDis
+    const rawAdv = Math.round(Number(opts.adv) || 0)
+    const rawDis = Math.round(Number(opts.dis) || 0)
+    netAdv = reactionIgnoreDis
+      ? Math.max(0, rawAdv) + reactionAdv
+      : rawAdv - rawDis + reactionAdv - reactionDis
     netAdv = Math.max(-20, Math.min(20, netAdv))
     const diceCount = Math.abs(netAdv) + 1
     for (let i = 0; i < diceCount; i++) {

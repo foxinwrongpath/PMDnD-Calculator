@@ -6,7 +6,9 @@ import aiMovePromptText from '../../../../docs/ai-move-prompt.md?raw'
 import {
   cloneProgram,
   deleteProgram,
+  exportMovePackJson,
   exportProgramJson,
+  importMovePackJson,
   importProgramJson,
   makeBlankProgram,
   makeProgramCopy,
@@ -38,6 +40,7 @@ const activeTab = ref<'moves' | 'functions'>('moves')
 const message = ref('')
 const messageKind = ref<'ok' | 'error'>('ok')
 const importInput = ref<HTMLInputElement | null>(null)
+const packImportInput = ref<HTMLInputElement | null>(null)
 const fnImportInput = ref<HTMLInputElement | null>(null)
 const showTemplates = ref(false)
 const editingFn = ref<SharedFnDef | null>(null)
@@ -219,6 +222,56 @@ function exportOne(program: MoveProgram): void {
   setMessage(`已导出「${program.name}」`, 'ok')
 }
 
+function exportUserPack(): void {
+  if (userPrograms.value.length == 0) {
+    setMessage('当前没有自定义招式可导出', 'error')
+    return
+  }
+  const text = exportMovePackJson(userPrograms.value, {
+    packName: '我的自定义招式包',
+    packVersion: '1.0.0'
+  })
+  const blob = new Blob([text], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = 'custom-moves.pmove-pack.json'
+  a.click()
+  URL.revokeObjectURL(url)
+  setMessage(`已导出招式包（${userPrograms.value.length} 个自定义招式）`, 'ok')
+}
+
+function triggerPackImport(): void {
+  packImportInput.value?.click()
+}
+
+function onPackImportFile(e: Event): void {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  const reader = new FileReader()
+  reader.onload = () => {
+    const text = String(reader.result ?? '')
+    let res = importMovePackJson(text)
+    if (res.needsScriptConfirm) {
+      if (!window.confirm(`${res.error}\n\n确定继续导入吗？`)) return
+      res = importMovePackJson(text, { allowScript: true })
+    }
+    if (res.ok) {
+      const failNote = res.failed.length > 0 ? `，校验失败 ${res.failed.length} 个（${res.failed.slice(0, 3).join('、')}）` : ''
+      const verNote = res.packVersion ? ` v${res.packVersion}` : ''
+      setMessage(
+        `招式包「${res.packName ?? '招式包'}${verNote}」导入完成：新增 ${res.added}，更新 ${res.updated}，跳过 ${res.skipped}${failNote}`,
+        'ok'
+      )
+    } else {
+      setMessage(res.error ?? '招式包导入失败', 'error')
+    }
+  }
+  reader.readAsText(file)
+}
+
 function triggerImport(): void {
   importInput.value?.click()
 }
@@ -272,6 +325,23 @@ function onImportFile(e: Event): void {
           <button
             type="button"
             class="ml-btn"
+            title="导入 .pmove-pack.json 整包招式（按 id 自动新增/更新）"
+            @click="triggerPackImport"
+          >
+            导入招式包
+          </button>
+          <button
+            type="button"
+            class="ml-btn"
+            :disabled="userPrograms.length == 0"
+            title="将当前所有自定义招式导出为 .pmove-pack.json 整包"
+            @click="exportUserPack"
+          >
+            导出招式包
+          </button>
+          <button
+            type="button"
+            class="ml-btn"
             title="复制 docs/ai-move-prompt.md，直接粘贴给 AI 生成自创招式"
             @click="copyAiPrompt"
           >
@@ -283,6 +353,13 @@ function onImportFile(e: Event): void {
             accept=".json,application/json"
             class="ml-file"
             @change="onImportFile"
+          />
+          <input
+            ref="packImportInput"
+            type="file"
+            accept=".json,application/json"
+            class="ml-file"
+            @change="onPackImportFile"
           />
         </template>
         <template v-else>

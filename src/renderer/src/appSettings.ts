@@ -29,13 +29,15 @@ export interface AppSettings {
   renderScale: number
   workspaceMode: WorkspaceMode
   themeMode: ThemeMode
+  autoBindMovesOnImport: boolean
 }
 
 export const appSettings = reactive<AppSettings>({
   uiScale: DEFAULT_UI_SCALE,
   renderScale: DEFAULT_RENDER_SCALE,
   workspaceMode: DEFAULT_WORKSPACE_MODE,
-  themeMode: DEFAULT_THEME_MODE
+  themeMode: DEFAULT_THEME_MODE,
+  autoBindMovesOnImport: true
 })
 
 export const appSettingsError = ref('')
@@ -87,7 +89,8 @@ function persistAppSettings(): void {
         uiScale: appSettings.uiScale,
         renderScale: appSettings.renderScale,
         workspaceMode: appSettings.workspaceMode,
-        themeMode: appSettings.themeMode
+        themeMode: appSettings.themeMode,
+        autoBindMovesOnImport: appSettings.autoBindMovesOnImport
       })
     )
     appSettingsError.value = ''
@@ -112,6 +115,8 @@ export function initializeAppSettings(): void {
           : normalizeRenderScale(parsed.renderScale)
       appSettings.workspaceMode = normalizeWorkspaceMode(parsed.workspaceMode)
       appSettings.themeMode = normalizeThemeMode(parsed.themeMode)
+      appSettings.autoBindMovesOnImport =
+        typeof parsed.autoBindMovesOnImport == 'boolean' ? parsed.autoBindMovesOnImport : true
       if (parsed.version !== APP_SETTINGS_VERSION) persistAppSettings()
     }
   } catch {
@@ -144,5 +149,10 @@ export function setWorkspaceMode(value: unknown): void {
 export function setThemeMode(value: unknown): void {
   appSettings.themeMode = normalizeThemeMode(value)
   applyThemeMode()
+  persistAppSettings()
+}
+
+export function setAutoBindMovesOnImport(value: boolean): void {
+  appSettings.autoBindMovesOnImport = Boolean(value)
   persistAppSettings()
 }

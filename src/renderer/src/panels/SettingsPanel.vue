@@ -5,6 +5,7 @@ import {
   appSettingsError,
   renderScaleOptions,
   resetUiScale,
+  setAutoBindMovesOnImport,
   setRenderScale,
   setThemeMode,
   setUiScale,
@@ -98,6 +99,29 @@ function updateRenderScale(event: Event): void {
       <div v-if="appSettingsError" class="settings-error">{{ appSettingsError }}</div>
     </section>
 
+    <section class="settings-section">
+      <header>
+        <h3>自动招式</h3>
+      </header>
+      <div class="setting-row">
+        <label for="auto-bind-on-import">导入角色时自动匹配招式库</label>
+        <div class="setting-control setting-control--single">
+          <label class="setting-check">
+            <input
+              id="auto-bind-on-import"
+              type="checkbox"
+              :checked="appSettings.autoBindMovesOnImport"
+              @change="setAutoBindMovesOnImport(($event.target as HTMLInputElement).checked)"
+            />
+            <span>{{ appSettings.autoBindMovesOnImport ? '已开启（按招式名或原名自动绑定）' : '已关闭（仅导入原始招式）' }}</span>
+          </label>
+        </div>
+      </div>
+      <p class="setting-hint">
+        开启后，导入 Excel 角色卡（.xlsx）会自动匹配用户招式库与内置官方招式包（支持改名招式的「招式原名」回退），并弹出绑定数量提示。
+      </p>
+    </section>
+
     <section class="settings-section about-section">
       <header>
         <h3>关于</h3>
@@ -186,6 +210,14 @@ function updateRenderScale(event: Event): void {
 
 .setting-control--single {
   grid-template-columns: minmax(96px, 1fr);
+}
+
+.setting-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 13px;
 }
 
 .setting-control select,

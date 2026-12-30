@@ -1221,7 +1221,9 @@ function onXlsxChange(event: Event): void {
       const wb = xlsx.read(buffer, { type: 'array' })
       try {
         const creature = readCardFromXlsx(wb)
-        const autoBound = bindLibraryProgramsToCreature(creature)
+        const autoBound = appSettings.autoBindMovesOnImport
+          ? bindLibraryProgramsToCreature(creature)
+          : { bound: 0, viaOrigin: 0 }
         const importedImages = await importCharacterSheetImages(creature, buffer)
         const idx = Creatures.value.findIndex((c) => c.code() == creature.code())
         if (idx >= 0) Creatures.value[idx] = creature
@@ -1233,6 +1235,8 @@ function onXlsxChange(event: Event): void {
         if (autoBound.bound > 0) {
           const originNote = autoBound.viaOrigin > 0 ? `（含 ${autoBound.viaOrigin} 个改名原名匹配）` : ''
           showToast(`已导入「${creature.name()}」，自动绑定 ${autoBound.bound} 个招式${originNote}`, 'success')
+        } else {
+          showToast(`已导入「${creature.name()}」`, 'success')
         }
       } catch (err) {
         showToast(err instanceof Error ? err.message : '导入失败', 'error')

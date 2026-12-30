@@ -183,6 +183,140 @@ export function exportProgramJson(program: MoveProgram): string {
   return JSON.stringify({ format: 'pmdnd-move', version: 2, program }, null, 2)
 }
 
+export interface MovePackFile {
+  format: 'pmdnd-move-pack'
+  version: 1
+  packName: string
+  packVersion?: string
+  description?: string
+  programs: MoveProgram[]
+}
+
+export interface MovePackImportResult {
+  ok: boolean
+  error?: string
+  needsScriptConfirm?: boolean
+  packName?: string
+  packVersion?: string
+  added: number
+  updated: number
+  skipped: number
+  failed: string[]
+}
+
+/** 导出整包 `.pmove-pack.json`（供多招式分享、备份或独立招式包仓库发布） */
+export function exportMovePackJson(
+  programs: MoveProgram[],
+  meta: { packName?: string; packVersion?: string; description?: string } = {}
+): string {
+  const pack: MovePackFile = {
+    format: 'pmdnd-move-pack',
+    version: 1,
+    packName: meta.packName?.trim() || '自定义招式包',
+    packVersion: meta.packVersion?.trim() || '1.0.0',
+    description: meta.description?.trim() || undefined,
+    programs: programs.map((p) => deepClone(p))
+  }
+  return JSON.stringify(pack, null, 2)
+}
+
+/** 导入整包 `.pmove-pack.json`（也兼容直接传入 MoveProgram[] 数组） */
+export function importMovePackJson(
+  text: string,
+  options: { allowScript?: boolean; overwrite?: boolean } = {}
+): MovePackImportResult {
+  const empty: MovePackImportResult = {
+    ok: false,
+    added: 0,
+    updated: 0,
+    skipped: 0,
+    failed: []
+  }
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return { ...empty, error: '不是有效的 JSON 文件' }
+  }
+  let packName = '招式包'
+  let packVersion: string | undefined
+  let items: unknown[]
+  if (Array.isArray(raw)) {
+    items = raw
+  } else if (raw && typeof raw == 'object' && Array.isArray((raw as { programs?: unknown }).programs)) {
+    const obj = raw as Record<string, unknown>
+    if (typeof obj.packName == 'string' && obj.packName.trim()) packName = obj.packName.trim()
+    if (typeof obj.packVersion == 'string' && obj.packVersion.trim()) {
+      packVersion = obj.packVersion.trim()
+    }
+    items = obj.programs as unknown[]
+  } else {
+    return { ...empty, error: '招式包格式不正确：缺少 programs 数组' }
+  }
+  if (items.length == 0) {
+    return { ...empty, error: '招式包中没有招式' }
+  }
+  if (!options.allowScript) {
+    return {
+      ...empty,
+      packName,
+      packVersion,
+      needsScriptConfirm: true,
+      error: `招式包「${packName}」包含 ${items.length} 个招式脚本：导入后会在本机进程中执行（沙箱仅限制宿主全局与死循环，不是安全隔离），请确认来源可信后再导入`
+    }
+  }
+
+  const overwrite = options.overwrite !== false
+  let added = 0
+  let updated = 0
+  let skipped = 0
+  const failed: string[] = []
+  let changed = false
+
+  for (let i = 0; i < items.length; i++) {
+    const clean = sanitize(items[i])
+    if (!clean) {
+      const maybeName =
+        items[i] && typeof items[i] == 'object'
+          ? String((items[i] as { name?: unknown }).name ?? `#${i + 1}`)
+          : `#${i + 1}`
+      failed.push(maybeName)
+      continue
+    }
+    registerProgramStatuses(clean)
+    const userIdx = userPrograms.value.findIndex((p) => p.id == clean.id)
+    if (userIdx >= 0) {
+      if (!overwrite) {
+        skipped += 1
+        continue
+      }
+      userPrograms.value.splice(userIdx, 1, clean)
+      updated += 1
+      changed = true
+      continue
+    }
+    // 避免与内置招式 id 冲突：重新分配用户 id
+    if (isBuiltinProgram(clean.id)) {
+      clean.id = genId()
+    }
+    userPrograms.value.push(clean)
+    added += 1
+    changed = true
+  }
+
+  if (changed) persist()
+  return {
+    ok: added + updated + skipped > 0,
+    error: added + updated + skipped == 0 ? '招式包中没有可通过校验的招式' : undefined,
+    packName,
+    packVersion,
+    added,
+    updated,
+    skipped,
+    failed
+  }
+}
+
 export function importProgramJson(
   text: string,
   options: { allowScript?: boolean } = {}
