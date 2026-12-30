@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, inject, ref } from 'vue'
 import { BUILTIN_PROGRAMS } from '@renderer/automation/presets'
+import { CATALOG_PROGRAMS } from '@renderer/automation/catalog/commonMoves'
+import aiMovePromptText from '../../../../docs/ai-move-prompt.md?raw'
 import {
   cloneProgram,
   deleteProgram,
@@ -128,13 +130,24 @@ function onFnImportFile(e: Event): void {
 
 interface Row {
   program: MoveProgram
+  kind: 'user' | 'builtin' | 'catalog'
   builtin: boolean
 }
 
 const rows = computed<Row[]>(() => [
-  ...userPrograms.value.map((program) => ({ program, builtin: false })),
-  ...BUILTIN_PROGRAMS.map((program) => ({ program, builtin: true }))
+  ...userPrograms.value.map((program) => ({ program, kind: 'user' as const, builtin: false })),
+  ...BUILTIN_PROGRAMS.map((program) => ({ program, kind: 'builtin' as const, builtin: true })),
+  ...CATALOG_PROGRAMS.map((program) => ({ program, kind: 'catalog' as const, builtin: true }))
 ])
+
+async function copyAiPrompt(): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(aiMovePromptText)
+    setMessage('已复制 AI 编写手册！直接粘贴给任意 AI 并附上你的招式描述即可生成 .pmove.json', 'ok')
+  } catch {
+    setMessage('剪贴板不可用，请手动打开 docs/ai-move-prompt.md 复制', 'error')
+  }
+}
 
 function setMessage(text: string, kind: 'ok' | 'error' = 'ok'): void {
   message.value = text
@@ -256,6 +269,14 @@ function onImportFile(e: Event): void {
             {{ showTemplates ? '收起模板' : '+ 新建招式' }}
           </button>
           <button type="button" class="ml-btn" @click="triggerImport">导入 .pmove.json</button>
+          <button
+            type="button"
+            class="ml-btn"
+            title="复制 docs/ai-move-prompt.md，直接粘贴给 AI 生成自创招式"
+            @click="copyAiPrompt"
+          >
+            复制 AI 提示词
+          </button>
           <input
             ref="importInput"
             type="file"
@@ -341,7 +362,7 @@ function onImportFile(e: Event): void {
           <div class="ml-item-title">
             <strong>{{ row.program.name }}</strong>
             <span class="ml-badge" :class="{ 'ml-badge--builtin': row.builtin }">
-              {{ row.builtin ? '内置' : '自定义' }}
+              {{ row.kind == 'catalog' ? '官方包' : row.builtin ? '示例' : '自定义' }}
             </span>
             <span class="ml-id">{{ row.program.id }}</span>
           </div>

@@ -4,6 +4,7 @@
  */
 import { computed, ref } from 'vue'
 import { BUILTIN_PROGRAMS } from './presets'
+import { CATALOG_PROGRAMS } from './catalog/commonMoves'
 import { validateProgram } from './validate'
 import { registerProgramStatuses } from './customStatus'
 import { migrateProgram } from './migrate'
@@ -69,10 +70,14 @@ function persist(): void {
   }
 }
 
-export const allPrograms = computed<MoveProgram[]>(() => [...userPrograms.value, ...BUILTIN_PROGRAMS])
+export const allPrograms = computed<MoveProgram[]>(() => [
+  ...userPrograms.value,
+  ...BUILTIN_PROGRAMS,
+  ...CATALOG_PROGRAMS
+])
 
 export function isBuiltinProgram(id: string): boolean {
-  return BUILTIN_PROGRAMS.some((p) => p.id == id)
+  return BUILTIN_PROGRAMS.some((p) => p.id == id) || CATALOG_PROGRAMS.some((p) => p.id == id)
 }
 
 export function isUserProgram(id: string): boolean {
@@ -80,7 +85,11 @@ export function isUserProgram(id: string): boolean {
 }
 
 export function findProgramById(id: string): MoveProgram | undefined {
-  return userPrograms.value.find((p) => p.id == id) ?? BUILTIN_PROGRAMS.find((p) => p.id == id)
+  return (
+    userPrograms.value.find((p) => p.id == id) ??
+    BUILTIN_PROGRAMS.find((p) => p.id == id) ??
+    CATALOG_PROGRAMS.find((p) => p.id == id)
+  )
 }
 
 /** 按招式匹配招式库中的程序：优先匹配招式名，未命中时回退匹配招式原名（支持自定义法表改名招式） */
@@ -91,6 +100,29 @@ export function findProgramForMove(move: { name: string; originName?: string }):
     return allPrograms.value.find((p) => p.name == move.originName)
   }
   return undefined
+}
+
+/**
+ * 导入角色卡后自动把招式库（用户/示例/官方招式包）中匹配的程序绑定到 Move.auto。
+ * 已有 auto 的招式不会被覆盖。
+ */
+export function bindLibraryProgramsToCreature(creature: Creature): {
+  bound: number
+  viaOrigin: number
+} {
+  let bound = 0
+  let viaOrigin = 0
+  for (const mv of creature.moves ?? []) {
+    if (mv.auto) continue
+    const byName = allPrograms.value.find((p) => p.name == mv.name)
+    const matched = byName ?? (mv.originName ? allPrograms.value.find((p) => p.name == mv.originName) : undefined)
+    if (!matched) continue
+    registerProgramStatuses(matched)
+    mv.auto = deepClone(matched)
+    bound += 1
+    if (!byName && mv.originName) viaOrigin += 1
+  }
+  return { bound, viaOrigin }
 }
 
 export function cloneProgram<T extends MoveProgram>(program: T): T {

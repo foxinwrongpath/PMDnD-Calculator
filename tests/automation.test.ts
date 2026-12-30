@@ -20,7 +20,22 @@ import {
   sharedFunctions,
   upsertSharedFromCustomFn
 } from '../src/renderer/src/automation/functionLibrary'
-import { attachProgramToCreature, findProgramForMove } from '../src/renderer/src/automation/library'
+import {
+  attachProgramToCreature,
+  bindLibraryProgramsToCreature,
+  findProgramForMove
+} from '../src/renderer/src/automation/library'
+import { CATALOG_PROGRAMS } from '../src/renderer/src/automation/catalog/commonMoves'
+import { makeAttackMove } from '../src/renderer/src/automation/catalog/factory'
+import {
+  claimTurnEnd,
+  claimTurnStart,
+  createTurnLedger,
+  nextAliveGroupIndex,
+  resetTurnLedger,
+  turnGroupKey
+} from '../src/renderer/src/automation/turnLedger'
+import { defaultStatusDef, isBuiltinStatusName, registerProgramStatuses } from '../src/renderer/src/automation/customStatus'
 import { Creature } from '../src/renderer/src/model/Creature'
 import {
   Ability,
@@ -899,4 +914,137 @@ test('library: findProgramForMove 支持通过 originName 匹配改名招式', (
   assert.ok(found, '应能通过招式原名匹配到内置招式')
   assert.equal(found.name, '标准伤害')
   assert.equal(findProgramForMove({ name: '完全不存在的招式' }), undefined)
+})
+
+test('catalog: 官方招式包全部通过校验且可 headless 执行，导入角色自动绑定（含原名回退）', () => {
+  assert.ok(CATALOG_PROGRAMS.length >= 25)
+  for (const p of CATALOG_PROGRAMS) {
+    const errors = validateProgram(p)
+    assert.deepEqual(errors, [], `官方招式 ${p.id} (${p.name}) 校验失败: ${errors.join('; ')}`)
+
+    const caster = makeTestCreature('A', '快龙', '玩家')
+    const enemy = makeTestCreature('B', '木守宫', '敌方')
+    caster.battleLv = () => 50
+    const res = runProgram({
+      program: p,
+      world: {
+        creatures: [caster, enemy],
+        battleVars: {},
+        moveVars: {},
+        tokens: [
+          { code: 'A', x: 0, y: 0, elevation: 0 },
+          { code: 'B', x: 2, y: 0, elevation: 0 }
+        ],
+        env: new EnvMemory(),
+        pendingEffects: []
+      },
+      casterCode: 'A',
+      targetCodes: p.target.mode == 'self' ? ['A'] : ['B'],
+      params: {},
+      moveName: p.name,
+      powerIdx: 0,
+      moveKey: `A::${p.name}`,
+      seed: 42,
+      mapControl: true,
+      ring: p.meta?.ring ?? 1,
+      baseRing: p.meta?.ring ?? 1
+    })
+    assert.equal(res.ok, true, `官方招式 ${p.id} (${p.name}) 执行失败: ${res.error}`)
+  }
+
+  // 导入角色卡后自动绑定（按名 + 按 originName）
+  const c = makeTestCreature('C', '喷火龙', '玩家')
+  c.moves.push(
+    { name: '龙之舞', inMemory: '是' } as unknown as (typeof c.moves)[number],
+    { name: '焚天烈焰', originName: '喷射火焰', inMemory: '是' } as unknown as (typeof c.moves)[number]
+  )
+  const bound = bindLibraryProgramsToCreature(c)
+  assert.equal(bound.bound, 2)
+  assert.equal(bound.viaOrigin, 1)
+  assert.equal(c.moves[0].auto?.name, '龙之舞')
+  assert.equal(c.moves[1].auto?.name, '喷射火焰')
+})
+
+test('factory: 多环位差异效果（hitsByRing / stacksByRing / ringEffects / upcastBonus）', () => {
+  const mv = makeAttackMove({
+    id: 'test.multi-ring',
+    name: '多环连击',
+    description: '1 环 1 段，3 环 2 段，4 环追加高环提示与额外状态',
+    meta: { ring: 1, power: 40, elemType: '火', psType: '物理' },
+    powerByRing: { 3: 60, 5: 80 },
+    hits: 1,
+    hitsByRing: { 3: 2 },
+    upcastBonus: false,
+    onHitStatus: { name: '灼伤', stacks: 1, stacksByRing: { 4: 3 } },
+    ringEffects: [{ minRing: 4, code: 'log("tier4")' }]
+  })
+  assert.deepEqual(validateProgram(mv), [])
+  assert.ok(mv.handlers[0].code.includes('upcastBonus: false'))
+
+  const runAtRing = (ring: number) => {
+    const caster = makeTestCreature('A', '快龙', '玩家')
+    const enemy = makeTestCreature('B', '木守宫', '敌方')
+    caster.battleLv = () => 50
+    const res = runProgram({
+      program: mv,
+      world: { creatures: [caster, enemy], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+      casterCode: 'A',
+      targetCodes: ['B'],
+      params: {},
+      moveName: '多环连击',
+      powerIdx: 0,
+      moveKey: 'A::多环连击',
+      seed: 1,
+      mapControl: false,
+      baseRing: 1,
+      ring
+    })
+    assert.equal(res.ok, true, res.error)
+    return res
+  }
+
+  const r1 = runAtRing(1)
+  assert.equal(r1.logs.includes('tier4'), false)
+  assert.equal(r1.rolls.length, 1)
+
+  const r4 = runAtRing(4)
+  assert.equal(r4.rolls.length, 2) // 3 环起 2 段
+  assert.equal(r4.logs.filter((l) => l == 'tier4').length, 2) // 每段触发一次 ringEffects
+})
+
+test('turnLedger: 回合组去重、跨轮重置与跳过全灭组', () => {
+  const ledger = createTurnLedger()
+  const key = turnGroupKey(['A', 'B'])
+  assert.equal(claimTurnStart(ledger, key), true)
+  assert.equal(claimTurnStart(ledger, key), false)
+  assert.equal(claimTurnEnd(ledger, key), true)
+  assert.equal(claimTurnEnd(ledger, key), false)
+  resetTurnLedger(ledger)
+  assert.equal(claimTurnStart(ledger, key), true)
+
+  const next = nextAliveGroupIndex(
+    [
+      { key: 'A', alive: true },
+      { key: 'B', alive: false },
+      { key: 'C', alive: true }
+    ],
+    0
+  )
+  assert.deepEqual(next, { index: 2, wrapped: false })
+})
+
+test('customStatus: 禁止覆盖内置状态，自定义状态可正常注册', () => {
+  assert.equal(isBuiltinStatusName('灼伤'), true)
+  assert.equal(isBuiltinStatusName('测试自定义状态_唯一'), false)
+  const prog: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.custom-status',
+    name: '自定义状态测试',
+    params: [],
+    vars: [],
+    target: { mode: 'self' },
+    statuses: [defaultStatusDef('灼伤'), defaultStatusDef('测试自定义状态_唯一')],
+    handlers: []
+  }
+  assert.doesNotThrow(() => registerProgramStatuses(prog))
 })
