@@ -277,6 +277,9 @@ onUpdated(() => {
   <div class="battle-panel">
     <BattleCharacterSidebar collapsible :on-change="onChangeSelectedCreature" />
     <div class="battle-panel-main">
+      <p class="battle-legacy-note">
+        旧版单目标详算视图：用于精细拆解单个目标的伤害与抗性。日常施法、多目标与自动结算请使用「施法」面板（<code>Ctrl/⌘+1</code>）。
+      </p>
       <div style="background-color: white; position: sticky; top: 0; z-index: 10">
         <div class="w3-bar">
           <button
@@ -1370,8 +1373,8 @@ onUpdated(() => {
   height: 100%;
   min-height: 0;
   display: flex;
-  background: #fff;
-  color: #222;
+  background: var(--theme-surface, #fff);
+  color: var(--theme-text, #222);
 }
 
 .battle-panel-main {
@@ -1379,7 +1382,18 @@ onUpdated(() => {
   overflow-y: auto;
   min-height: 0;
   min-width: 0;
-  background: #fff;
+  background: var(--theme-surface, #fff);
+}
+
+.battle-legacy-note {
+  margin: 0 0 0.5em;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border-left: 3px solid var(--theme-accent, #6652be);
+  background: var(--theme-bg-soft, #f5f6f8);
+  color: var(--theme-text-muted, #687184);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .battle-panel .w3-bar {

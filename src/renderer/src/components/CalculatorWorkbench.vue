@@ -100,7 +100,7 @@ const primaryActions: WorkbenchAction[] = [
 
 const ruleActions: WorkbenchAction[] = [
   { label: '状态管理', description: '查看并修改角色状态', action: 'panel-status' , accent: '#7b5b8c' },
-  { label: '伤害编辑', description: '旧版单目标伤害详算', action: 'panel-battle', accent: '#c85450' },
+  { label: '单目标详算（旧版）', description: '精细拆解单个目标的伤害与抗性', action: 'panel-battle', accent: '#c85450' },
   { label: '招式库', description: '浏览、绑定与导入自动招式', action: 'panel-move-library', accent: '#6d5bd0' },
   { label: '场景设置', description: '天气、场地、背景与资产', action: 'panel-scene-settings', accent: '#298267' },
   { label: '小工具', description: '休息、日历、擒抱、坠落、打造、种族值', action: 'panel-toolbox', accent: '#557a95' },

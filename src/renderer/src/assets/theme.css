@@ -1083,3 +1083,77 @@ textarea {
 :root[data-theme='dark'] .field-bind-toggle {
   color: var(--theme-text) !important;
 }
+
+/* ===== Phase 4: Newly audited gaps (MultiTargetPanel / popups / combobox) ===== */
+
+:root[data-theme='dark'] .spell-meta-strip,
+:root[data-theme='dark'] .move-combobox-list,
+:root[data-theme='dark'] .resolution-toolbar,
+:root[data-theme='dark'] .target-picker,
+:root[data-theme='dark'] .spell-description-textarea,
+:root[data-theme='dark'] .env-contrib-row {
+  background: var(--theme-surface) !important;
+  border-color: var(--theme-border) !important;
+  color: var(--theme-text) !important;
+}
+
+:root[data-theme='dark'] .move-combobox-option:hover,
+:root[data-theme='dark'] .move-combobox-option--active {
+  background: var(--theme-hover) !important;
+  color: var(--theme-text) !important;
+}
+
+:root[data-theme='dark'] .move-combobox-option--selected {
+  background: var(--theme-accent-soft) !important;
+  color: var(--theme-accent) !important;
+}
+
+:root[data-theme='dark'] .spell-description-toggle,
+:root[data-theme='dark'] .cast-mode-switch,
+:root[data-theme='dark'] .cast-mode-btn {
+  background: var(--theme-bg-muted) !important;
+  border-color: var(--theme-border) !important;
+  color: var(--theme-text) !important;
+}
+
+:root[data-theme='dark'] .cast-mode-btn.active,
+:root[data-theme='dark'] .spell-description-toggle.active {
+  background: var(--theme-accent) !important;
+  border-color: var(--theme-accent) !important;
+  color: #fff !important;
+}
+
+:root[data-theme='dark'] .spell-cost-control,
+:root[data-theme='dark'] .sticky-action-bar {
+  background: var(--theme-surface) !important;
+  border-color: var(--theme-border) !important;
+}
+
+:root[data-theme='dark'] .pending-jump-btn:not(.pending-jump-btn--ready) {
+  background: var(--theme-bg-muted) !important;
+  border-color: var(--theme-border) !important;
+  color: var(--theme-text) !important;
+}
+
+:root[data-theme='dark'] .manual-log-aside {
+  background: var(--theme-bg-soft) !important;
+  border-color: var(--theme-border) !important;
+}
+
+:root[data-theme='dark'] .manual-log-textarea {
+  background: var(--theme-surface) !important;
+  border-color: var(--theme-border) !important;
+  color: var(--theme-text) !important;
+}
+
+:root[data-theme='dark'] .move-desc-float {
+  background: var(--theme-surface) !important;
+  border-color: var(--theme-border) !important;
+  color: var(--theme-text) !important;
+}
+
+:root[data-theme='dark'] .move-desc-textarea {
+  background: var(--theme-bg-soft) !important;
+  border-color: var(--theme-border) !important;
+  color: var(--theme-text) !important;
+}

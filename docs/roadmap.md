@@ -7,14 +7,17 @@
 
 ## 一、已完成里程碑回顾
 
-- **自动招式引擎 v2**：纯 JS IR schema 2、Acorn AST 沙箱与全形态循环守卫、报错行列号定位、推演/提交同种子隔离、撤销标签、**26 项** headless 单元测试（`npm test`）及 GitHub Actions CI。
+- **自动招式引擎 v2**：纯 JS IR schema 2、Acorn AST 沙箱与全形态循环守卫、报错行列号定位、推演/提交同种子隔离、撤销标签、**29 项** headless 单元测试（`npm test`）及 GitHub Actions CI。
 - **编辑器体验**：CodeMirror 6（高亮/自动补全/lint）、参数化试算台（克隆隔离）、全局共享函数库（`.pfn.json`）、AI 编写手册自动生成（`npm run generate:move-prompt`），以及 `MoveLibraryPanel.vue` 一键复制 AI 编写提示词入口。
 - **规则扩展（三批全部落地）**：`attrMod` 完整战斗属性、`MoveMeta` 短休/长休次数、`bonusAction/bonus` 兼容与命名规范、`damage` 返回 `effectiveness/shieldAbsorbed`、冷却/次数/属性/抗性临时修改、攻击方反应钩子（`onBeforeAttack/onDealtCrit/attackAdv`）、生物只读扩展、`allCreatures/allies/enemies/getCreature`、`env.list()`、`randInt/pick/clamp/hint`。
 - **官方招式包与多环位工厂**：`catalog/factory.ts` 支持 `stacksByRing / pushByRing / hitsByRing / ringEffects / upcastBonus` 等多环位差异选项，`catalog/commonMoves.ts` 内置高频官方招式包；导入角色时自动按招式名或 `originName` 原名绑定。
 - **后续效果 / 计时板面板**：新增独立 Dockview 面板 `PendingEffectsPanel.vue`，支持 `delay(confirm/description)` 与 `remind()` 记录及手动新建提醒；采用弹性多列紧凑卡片，点击可展开编辑（标题/类型/状态/说明/来源/目标/剩余时间/确认模式），支持立即应用、延长与取消。
 - **自动施法结果保留与战斗日志**：`AutoCastPanel.vue` 执行后保留结果视图，并新增 `formatPlanReport()` 生成适合 DM 发给 PL 的可读战斗日志与一键复制按钮；提取 `declEditor.css` 修复 `MetaEditor.vue` 与 `StatusDefEditor.vue` 样式丢失。
 - **界面优化（P0–P2 & 面板整合）**：精简侧栏状态管理、统一面板标题、常驻保存状态与撤销/重做栏、地图工具栏单行防遮挡、暗色主题变量收口、空状态引导、清理 `main.ts` 重复注册；将「场景」子页整合为 `SceneSettingsPanel.vue`（4 页签），将轻量小工具整合为 `ToolboxPanel.vue`（6 页签），清理遗留 `ToolsPanel.vue`；侧栏「存档」弹窗化（`SaveManagerModal.vue`），将「关于」并入 `SettingsPanel.vue`（接入主题变量）。
-- **施法界面布局优化（`MultiTargetPanel.vue`）**：内联待生效延迟效果收敛为头部跳转徽标、「手动 | 自动」切换条并入头部、手动模式宽屏双栏（右侧吸顶战斗日志）、底部结算操作栏 `sticky` 吸底、`spell-meta-strip` 单行紧凑化。
+- **施法界面布局优化（`MultiTargetPanel.vue` & `PlanView.vue`）**：内联待生效延迟效果收敛为头部跳转徽标、「手动 | 自动」切换条并入头部、手动模式宽屏双栏（右侧吸顶战斗日志）、底部结算操作栏 `sticky` 吸底、`spell-meta-strip` 单行紧凑化、招式描述改为右上角非阻塞浮窗、自动模式「计算溯源」改为可复制弹窗。
+- **工作台首页与布局预设（`CalculatorWorkbench.vue` & `GameScene.vue`）**：修复 `.eyebrow` 虚线框 Bug、全面接入 `--theme-*` 暗色主题变量、补齐 `后续效果 / 战术地图 / 招式库 / 场景设置` 入口；升级 `战斗 / 备团 / 地图` 三个预设并新增 `招式编写` 预设，切布局前检测未关闭的 `招式编辑器` 给出确认提示。
+- **定位收敛与暗色主题巡检**：`BattlePanel.vue` 统一更名为「单目标详算（旧版）」并增加引导条；`theme.css` 补齐 `Phase 4` 暗色规则（覆盖新版施法头部、下拉框、吸底栏、浮窗、战斗日志与徽标等）。
+- **架构拆分与测试扩充**：`DeclEditor.vue` 已完整拆分为 `MetaEditor`、`ParamsVarsEditor`、`StatusDefEditor`、`CustomFnEditor`（共享 `declEditor.css`）；抽离 `automation/runtimeEnv.ts` 与 `CardReader.parseCustomMoveOrigins()`；新增 `parseCustomMoveOrigins`、`useMapCasting` 状态机与 `runtimeEnv` 单元测试。
 - **战术地图阶段一 & 二**：右键二级「施放招式 ▸」快捷菜单、地图瞄准/范围预览、悬浮 `MapCastPreview` 一键结算与撤销。
 - **自动卡兼容**：`CardReader.ts` 读取 `自定义法表` 的 `招式原名`（`Move.originName`）及 `findProgramForMove()` 回退匹配。
 
@@ -42,12 +45,11 @@
    - `CharacterFullPanel.vue`（4,240 行）：按页签拆分为基础信息 / 能力技能 / 招式 / 装备 / 状态子组件。
    - `MultiTargetPanel.vue`（4,100+ 行）：拆出目标列表、修正表单、结算结果预览组件。
 2. **完成剩余 Tier 1/Tier 2 拆分**
-   - `automation/runtime.ts`：继续拆出 `creatureProxy.ts`、`runtimeDisplace.ts`、`runtimeChecks.ts`。
-   - `components/moveEditor/DeclEditor.vue`：继续拆出 `CustomFnEditor.vue`、`ParamsVarsEditor.vue`（已完成 `MetaEditor.vue` 与 `StatusDefEditor.vue`，并共享 `declEditor.css`）。
+   - `automation/runtime.ts`：继续拆出 `creatureProxy.ts`、`runtimeDisplace.ts`、`runtimeChecks.ts`（已抽出 `runtimeEnv.ts`）。
    - `panels/InitiativePanel.vue`：抽出 `composables/useInitiativeTurn.ts`。
-   - `model/CardReader.ts`：按工作表区块拆成独立解析函数（并为 `自定义法表` 的 `招式原名` 补 fixture 单测）。
+   - `model/CardReader.ts`：继续按工作表区块拆成独立解析函数（已抽出 `parseCustomMoveOrigins` 并补单测）。
 3. **自动化测试覆盖扩展**
-   - 为 `useMapCasting.ts` 状态机与 `CardReader.ts` 解析逻辑补齐单元测试（`turnLedger.ts`、`customStatus.ts`、`pendingEffects`、`formatPlanReport` 与 CI 工作流已完成）。
+   - 继续扩展 `CardReader.ts` 其余工作表的解析测试及后续新功能测试（`turnLedger.ts`、`customStatus.ts`、`pendingEffects`、`formatPlanReport`、`useMapCasting`、`runtimeEnv` 与 `parseCustomMoveOrigins` 已完成）。
 
 ### D. 安全与沙箱（仅在大量分享第三方招式包时启用）
 1. **Web Worker 执行 + 硬超时终止**：防止极端情况下同步大内存分配或正则回溯卡死界面。
@@ -56,5 +58,3 @@
 
 ### E. 界面与体验细节打磨
 1. **与 `upstream/main` 定期同步**：及时处理 `feat/automation` 分支与上游 `windaoist/PMDnD-Calculator` 的差异与冲突。
-2. **暗色主题全量巡检**：继续清理剩余业务面板里的硬编码浅色背景与文字颜色。
-3. **「伤害编辑」定位收敛**：后续可将 `BattlePanel.vue`（旧版单目标详算）进一步明确文案或合并为施法面板高级模式。
