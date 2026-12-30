@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { Move, MovePower, Status } from './DataType'
+import { Move, MovePower } from './DataType'
 import { d20 } from '../utils'
 import { damageCalcRaw, handleHP, showHP } from './Damage'
 import Creatures, { Creature } from './Creature'
@@ -10,232 +10,24 @@ import {
   WeatherStates,
   getEnvState
 } from './WeatherField'
-import { S_Null } from './Status'
 import { fieldLayersForCreature, fieldRemainingText, fieldStatusesForCreature } from './MapFields'
+import { mainMemory, statusMemory, toolsMemory, MainMemory, StatusMemory, ToolsMemory } from './memory/appMemory'
+import { envMemory, EnvMemory } from './memory/envMemory'
+import { autoMemory, AutoMemory, type PendingEffectRecord } from './memory/autoMemory'
 
-export class MainMemory {
-  pageNumber: number
-  pendingLoadData: string = ''
-  constructor() {
-    this.pageNumber = 10
-  }
+export {
+  MainMemory,
+  mainMemory,
+  StatusMemory,
+  statusMemory,
+  ToolsMemory,
+  toolsMemory,
+  EnvMemory,
+  envMemory,
+  AutoMemory,
+  autoMemory,
+  type PendingEffectRecord
 }
-
-export const mainMemory = ref<MainMemory>(new MainMemory())
-
-export class StatusMemory {
-  cur: Creature | null
-  pageNumber: number
-  selectedPowerIdx: number
-  initMode: 'individual' | 'grouped'
-  currentInitiativeIdx: number
-  initiativeTransparent: boolean
-  initiativeControlsExpanded: boolean
-  initiativeCardScale: number
-
-  newStatus: Status
-
-  constructor() {
-    this.cur = null
-    this.pageNumber = 1
-    this.selectedPowerIdx = 0
-    this.initMode = 'individual'
-    this.currentInitiativeIdx = 0
-    this.initiativeTransparent = false
-    this.initiativeControlsExpanded = true
-    this.initiativeCardScale = 1
-    this.newStatus = S_Null.duplicate()
-  }
-}
-
-export const statusMemory = ref<StatusMemory>(new StatusMemory())
-
-export class ToolsMemory {
-  pageName: string
-  dropMeters: number
-  dropWeight: number
-  dropPower: number
-  gravity: number
-  improvisedAttackerCode: string
-  improvisedWeaponCode: string
-  improvisedTargetCode: string
-
-  craftLevel: number
-  craftWeaponPower: number
-  craftArmorCoef: number
-
-  selectedDate: string
-
-  raceStats: number[]
-  raceStatAdjustments: number[]
-  raceStatAttackSwap: boolean
-  raceStatDefenseSwap: boolean
-  raceStatUpperException: number
-  raceStatLowerException: number
-
-  constructor() {
-    this.pageName = ''
-    this.dropMeters = 5
-    this.dropWeight = 0
-    this.dropPower = 0
-    this.gravity = 9.8
-    this.improvisedAttackerCode = ''
-    this.improvisedWeaponCode = ''
-    this.improvisedTargetCode = ''
-
-    this.craftLevel = 20
-    this.craftWeaponPower = 50
-    this.craftArmorCoef = 2
-
-    this.selectedDate = new Date().toISOString().split('T')[0]
-    this.raceStats = [0, 0, 0, 0, 0, 0]
-    this.raceStatAdjustments = [0, 0, 0, 0, 0, 0]
-    this.raceStatAttackSwap = false
-    this.raceStatDefenseSwap = false
-    this.raceStatUpperException = -1
-    this.raceStatLowerException = -1
-  }
-}
-
-export const toolsMemory = ref<ToolsMemory>(new ToolsMemory())
-
-export class EnvMemory {
-  climateBase: Record<string, number> = {}
-  weatherLayers: Record<string, number> = {}
-  fieldLayers: Record<string, number> = {}
-  surfaceLayers: Record<string, number> = {}
-
-  constructor() {
-    this.climateBase = {}
-    this.weatherLayers = {}
-    this.fieldLayers = {}
-    this.surfaceLayers = {}
-  }
-
-  // ── 天气层数 ──
-
-  setWeather(name: string, layers: number): void {
-    if (layers <= 0) {
-      delete this.weatherLayers[name]
-    } else {
-      this.weatherLayers[name] = layers
-    }
-  }
-
-  getWeather(name: string): number {
-    return this.weatherLayers[name] ?? 0
-  }
-
-  // ── 气候本底层数 ──
-
-  setClimateBase(name: string, layers: number): void {
-    const state = getEnvState(name)
-    if (!state || state.category !== '基本气候') return
-
-    // 处理相反状态
-    if (state.opposite.length > 0 && layers > 0) {
-      const opp = this.climateBase[state.opposite] ?? 0
-      if (opp > 0) {
-        const net = opp - layers
-        if (net > 0) {
-          this.climateBase[state.opposite] = net
-        } else {
-          delete this.climateBase[state.opposite]
-          if (net < 0) {
-            this.climateBase[name] = -net
-          }
-        }
-        return
-      }
-    }
-
-    if (layers <= 0) {
-      delete this.climateBase[name]
-    } else {
-      this.climateBase[name] = layers
-    }
-  }
-
-  getClimateBase(name: string): number {
-    return this.climateBase[name] ?? 0
-  }
-
-  // 内部：某气候的原始有效层数（本底 + 天气导出，未抵消相反状态）
-  getClimateRaw(name: string): number {
-    let total = this.climateBase[name] ?? 0
-    for (const [wname, wlayers] of Object.entries(this.weatherLayers)) {
-      const ws = getEnvState(wname)
-      if (ws && ws.exports.includes(name)) {
-        total += wlayers
-      }
-    }
-    return total
-  }
-
-  // 气候有效层数 = max(0, 本侧原始 − 对侧原始)
-  getClimateEffective(name: string): number {
-    const self = this.getClimateRaw(name)
-    const state = getEnvState(name)
-    if (state && state.opposite.length > 0) {
-      const opp = this.getClimateRaw(state.opposite)
-      return Math.max(0, self - opp)
-    }
-    return self
-  }
-
-  // 天气对某气候的导出层数（净值）
-  getWeatherExport(name: string): number {
-    let self = 0
-    for (const [wname, wlayers] of Object.entries(this.weatherLayers)) {
-      const ws = getEnvState(wname)
-      if (ws && ws.exports.includes(name)) {
-        self += wlayers
-      }
-    }
-    const state = getEnvState(name)
-    if (state && state.opposite.length > 0) {
-      let opp = 0
-      for (const [wname, wlayers] of Object.entries(this.weatherLayers)) {
-        const ws = getEnvState(wname)
-        if (ws && ws.exports.includes(state.opposite)) {
-          opp += wlayers
-        }
-      }
-      self = Math.max(0, self - opp)
-    }
-    return self
-  }
-
-  // ── 场地层数 ──
-
-  setField(name: string, layers: number): void {
-    if (layers <= 0) {
-      delete this.fieldLayers[name]
-    } else {
-      this.fieldLayers[name] = layers
-    }
-  }
-
-  getField(name: string): number {
-    return this.fieldLayers[name] ?? 0
-  }
-
-  // ── 地表层数 ──
-
-  setSurface(name: string, layers: number): void {
-    if (layers <= 0) {
-      delete this.surfaceLayers[name]
-    } else {
-      this.surfaceLayers[name] = layers
-    }
-  }
-
-  getSurface(name: string): number {
-    return this.surfaceLayers[name] ?? 0
-  }
-}
-
-export const envMemory = ref<EnvMemory>(new EnvMemory())
 
 export interface MapToken {
   code: string
@@ -1952,41 +1744,3 @@ export function moveUseCharge(): void {
   if (mv.maxCharge > 0) mv.charge = Math.max(0, mv.charge - 1)
   if (mv.cooldownTurns > 0) mv.cooldownLeft = mv.cooldownTurns
 }
-
-/** 自动招式的延迟效果队列记录（纯 JSON，随 AutoMemory 存档与推演克隆） */
-export interface PendingEffectRecord {
-  id: string
-  label: string
-  casterCode: string
-  targetCodes: string[]
-  /** 剩余轮数/回合数（到期时触发并从队列移除） */
-  remaining: number
-  /** round = 按轮（onRoundStart 递减）；turn = 按施法者自身回合（onTurnStart 递减） */
-  unit: 'round' | 'turn'
-  /** 排入队列时的招式程序快照（automation/ir 的 MoveProgram） */
-  program: unknown
-  /** 到期要执行的回调源码（delay() 传入函数的 toString） */
-  code: string
-  /** 到期要执行的本招式自定义函数名（推荐替代 code 闭包序列化） */
-  fnName?: string
-  /** 传给 fnName 的参数列表 */
-  fnArgs?: unknown[]
-  moveName: string
-  powerIdx: number
-  powerOverride?: unknown
-  ring?: number
-  baseRing?: number
-  params?: Record<string, number | boolean | string>
-  moveKey?: string
-}
-
-/** 「自动招式」模块的跨生物/跨招式状态（随存档与历史快照一起保存） */
-export class AutoMemory {
-  battleVars: Record<string, number | boolean | string> = {}
-  moveVars: Record<string, Record<string, number | boolean | string>> = {}
-  mapControl: boolean = false
-  lastProgramId: string = ''
-  pendingEffects: PendingEffectRecord[] = []
-}
-
-export const autoMemory = ref<AutoMemory>(new AutoMemory())

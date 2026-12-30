@@ -140,14 +140,14 @@ const dockviewComponents = {
 
 .dockview-overlay :deep(.dv-groupview),
 .dockview-overlay :deep(.dv-content-container) {
-  background: #fff;
+  background: var(--theme-surface);
 }
 
 .dockview-overlay :deep(.dv-groupview-floating) {
-  background: #fff;
-  border: 1px solid #ddd;
+  background: var(--theme-surface);
+  border: 1px solid var(--theme-border);
   border-radius: 8px;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 2px 12px var(--theme-shadow);
   font-size: 14px;
 }
 
@@ -164,8 +164,8 @@ const dockviewComponents = {
 }
 
 .dockview-overlay :deep(.dv-tabs-and-actions-container) {
-  background: #f5f5f5;
-  border-bottom: 1px solid #e8e8e8;
+  background: var(--theme-bg-soft);
+  border-bottom: 1px solid var(--theme-border);
   border-radius: 8px 8px 0 0;
 }
 
@@ -178,13 +178,13 @@ const dockviewComponents = {
 }
 
 .dockview-overlay :deep(.dv-tab) {
-  color: #555;
+  color: var(--theme-text-muted);
   background: transparent;
 }
 
 .dockview-overlay :deep(.dv-tab.dv-active-tab) {
-  color: #222;
-  background: #fff;
+  color: var(--theme-text);
+  background: var(--theme-surface);
 }
 
 .dockview-overlay :deep(.dv-content-container),
@@ -220,8 +220,8 @@ const dockviewComponents = {
 
 .dockview-overlay--calculator :deep(.dv-groupview) {
   pointer-events: auto;
-  background: #fff !important;
-  border: 1px solid #dedede;
+  background: var(--theme-surface) !important;
+  border: 1px solid var(--theme-border);
 }
 
 @media (pointer: coarse) and (orientation: landscape) {

@@ -83,7 +83,7 @@ const primaryActions: WorkbenchAction[] = [
     shortcut: 'Ctrl/⌘+4'
   },
   {
-    label: '伤害详细编辑',
+    label: '伤害编辑',
     description: '调整伤害组成、抗性与最终结果',
     action: 'panel-battle',
     accent: '#c85450',
@@ -99,7 +99,7 @@ const primaryActions: WorkbenchAction[] = [
 
 const ruleActions: WorkbenchAction[] = [
   {
-    label: '临时武器攻击及高空抛物',
+    label: '临时武器与坠落',
     description: '临时武器与坠落伤害结算',
     action: 'panel-fall-damage',
     accent: '#557a95'
@@ -153,6 +153,21 @@ const ruleActions: WorkbenchAction[] = [
         <button type="button" @click="$emit('select', 'load-dialog')">读取存档</button>
       </div>
     </div>
+
+    <section v-if="characterCount == 0" class="empty-guide" aria-label="快速开团引导">
+      <div>
+        <strong>还没有导入参战角色</strong>
+        <p>导入 Excel 角色卡（.xlsx）即可开始施法、先攻和状态结算；也可以先去招式库编写或体验自动招式。</p>
+      </div>
+      <div class="empty-guide-actions">
+        <button type="button" class="empty-guide-primary" @click="$emit('select', 'import-xlsx')">
+          导入角色 (.xlsx)
+        </button>
+        <button type="button" @click="$emit('select', 'panel-move-library')">
+          打开招式库
+        </button>
+      </div>
+    </section>
 
     <section class="workspace-strip" aria-label="布局预设与最近存档">
       <div class="strip-panel">
@@ -306,6 +321,52 @@ const ruleActions: WorkbenchAction[] = [
 }
 
 .eyebrow,
+.empty-guide {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  padding: 14px 16px;
+  border: 1px dashed var(--theme-accent);
+  border-radius: 12px;
+  background: var(--theme-accent-soft);
+}
+
+.empty-guide strong {
+  display: block;
+  font-size: 14px;
+  color: var(--theme-text);
+}
+
+.empty-guide p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--theme-text-muted);
+}
+
+.empty-guide-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.empty-guide-actions button {
+  border: 1px solid var(--theme-border);
+  border-radius: 8px;
+  padding: 7px 14px;
+  background: var(--theme-surface);
+  color: var(--theme-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.empty-guide-actions .empty-guide-primary {
+  border-color: var(--theme-accent);
+  background: var(--theme-accent);
+  color: #fff;
+}
+
 .section-kicker {
   margin: 0 0 6px;
   color: #6652be;

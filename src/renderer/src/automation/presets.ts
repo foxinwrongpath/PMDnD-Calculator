@@ -137,7 +137,7 @@ const SCRIPT_EXECUTE = preset(
       {
         name: '生命比例',
         params: ['target'],
-        code: `return target.hp / Math.max(1, target.maxHp)`
+        code: `return target.hp / Math.max(1, target.maxHP)`
       }
     ],
     handlers: [

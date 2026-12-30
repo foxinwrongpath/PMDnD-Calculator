@@ -48,6 +48,8 @@ export type EventName =
   | 'onTurnEnd'
   | 'onRoundStart'
   | 'onRoundEnd'
+  | 'onBeforeAttack'
+  | 'onDealtCrit'
   | 'onAttacked'
   | 'onDamageIncoming'
   | 'onDamaged'
@@ -68,6 +70,8 @@ export const EVENT_LABELS: Record<EventName, string> = {
   onTurnEnd: '回合结束',
   onRoundStart: '轮开始',
   onRoundEnd: '轮结束',
+  onBeforeAttack: '即将发起攻击',
+  onDealtCrit: '造成暴击时',
   onAttacked: '即将被攻击',
   onDamageIncoming: '即将受到伤害',
   onDamaged: '受到伤害后',
@@ -83,6 +87,8 @@ export const TURN_EVENTS: EventName[] = ['onTurnStart', 'onTurnEnd', 'onRoundSta
 
 /** 反应事件：以已挂载招式（Move.auto）的被动形式生效，在对应时机由运行时全局触发 */
 export type ReactionEvent =
+  | 'onBeforeAttack'
+  | 'onDealtCrit'
   | 'onAttacked'
   | 'onDamageIncoming'
   | 'onDamaged'
@@ -94,6 +100,8 @@ export type ReactionEvent =
   | 'onRevive'
 
 export const REACTION_EVENTS: ReactionEvent[] = [
+  'onBeforeAttack',
+  'onDealtCrit',
   'onAttacked',
   'onDamageIncoming',
   'onDamaged',

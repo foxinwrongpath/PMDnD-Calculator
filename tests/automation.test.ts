@@ -629,3 +629,266 @@ test('attrMod & MoveMeta: 固定战斗属性修正与短休/长休次数挂载',
   // 施放后自动扣除 1 次使用次数
   assert.equal(move.charge, 1)
 })
+
+test('naming: resource bonusAction/bonus 兼容与生物代理别名一致', () => {
+  const caster = makeTestCreature('A', '快龙', '玩家')
+  caster.currentBonusAction = 1
+  const program: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.naming',
+    name: '命名兼容测试',
+    params: [],
+    vars: [],
+    target: { mode: 'self' },
+    handlers: [
+      {
+        on: 'cast',
+        code: `
+          resource(caster, 'bonusAction', -1)
+          log('afterDrop:' + caster.currentBonusAction)
+          resource(caster, 'bonus', 1)
+          log('afterAdd:' + caster.currentBonusAction)
+          log('maxMatch:' + (caster.maxHP === caster.maxHp))
+          log('ppMatch:' + (caster.pp === caster.currentPP))
+          log('hpMatch:' + (caster.hp === caster.currentHP))
+        `
+      }
+    ]
+  }
+  const res = runProgram({
+    program,
+    world: { creatures: [caster], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: ['A'],
+    params: {},
+    moveName: '命名兼容测试',
+    powerIdx: 0,
+    moveKey: 'A::命名兼容测试',
+    seed: 1,
+    mapControl: false
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.deepEqual(res.logs, [
+    'afterDrop:0',
+    'afterAdd:1',
+    'maxMatch:true',
+    'ppMatch:true',
+    'hpMatch:true'
+  ])
+})
+
+test('batch1: 生物只读扩展、全局查询、env.list、确定性随机与 hint', () => {
+  const caster = makeTestCreature('A', '喷火龙', '玩家')
+  const ally = makeTestCreature('F', '妙蛙种子', '友方')
+  const enemy = makeTestCreature('E', '水箭龟', '敌方')
+  caster.typeRace.value[11] = 1 // 火
+  caster.concentrating = true
+  enemy.currentHP = 0
+
+  const env = new EnvMemory()
+  env.setWeather('大晴天', 3)
+
+  const program: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.batch1',
+    name: '第一批测试',
+    params: [],
+    vars: [],
+    target: { mode: 'self' },
+    handlers: [
+      {
+        on: 'cast',
+        code: `
+          log('hasFire:' + caster.hasType('火'))
+          log('types:' + caster.types.join(','))
+          log('conc:' + caster.concentrating)
+          log('deadE:' + getCreature('E').dead)
+          status(getCreature('E'), '灼伤', 2)
+          log('burnE:' + getCreature('E').statuses.map(s => s.name + s.stacks).join(','))
+          log('all:' + allCreatures().length)
+          log('allies:' + allies().map(c => c.code).join(','))
+          log('enemies:' + enemies().map(c => c.code).join(','))
+          log('envCount:' + env.list().length)
+          const r = randInt(2, 5)
+          log('randOk:' + (r >= 2 && r <= 5))
+          log('pick:' + pick(['甲']))
+          log('clamp:' + clamp(120, 0, 100))
+          hint('舞蹈表演检定具有优势')
+        `
+      }
+    ]
+  }
+  const res = runProgram({
+    program,
+    world: { creatures: [caster, ally, enemy], battleVars: {}, moveVars: {}, tokens: [], env },
+    casterCode: 'A',
+    targetCodes: ['A'],
+    params: {},
+    moveName: '第一批测试',
+    powerIdx: 0,
+    moveKey: 'A::第一批测试',
+    seed: 99,
+    mapControl: false
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.deepEqual(res.logs, [
+    'hasFire:true',
+    'types:火',
+    'conc:true',
+    'deadE:true',
+    'burnE:灼伤2',
+    'all:3',
+    'allies:A,F',
+    'enemies:E',
+    'envCount:1',
+    'randOk:true',
+    'pick:甲',
+    'clamp:100'
+  ])
+  assert.ok(res.warnings.some((w) => w.includes('[提示] 舞蹈表演检定具有优势')))
+})
+
+test('batch2: damage 返回 effectiveness/shieldAbsorbed，冷却/次数与属性/抗性修改', () => {
+  const caster = makeTestCreature('A', '快龙', '玩家')
+  const target = makeTestCreature('B', '喷火龙', '敌方')
+  caster.battleLv = () => 50
+  target.tempHP = 15
+  target.typeMdfRace.value[11] = 1 // 火易伤 +1
+
+  const otherProgram: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.batch2-other',
+    name: '副招式',
+    meta: { ring: 1, power: 20, elemType: '一般', psType: '物理', maxCharge: 3, cooldown: 2 },
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    handlers: []
+  }
+
+  const program: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.batch2',
+    name: '第二批测试',
+    meta: { ring: 1, power: 40, elemType: '火', psType: '物理' },
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    handlers: [
+      {
+        on: 'cast',
+        code: `
+          const res = damage(targets[0], 2000, { type: '火', noAttackRoll: true })
+          log('eff:' + res.effectiveness)
+          log('shieldAbs:' + (res.shieldAbsorbed > 0))
+          setCooldown(caster, '副招式', 4)
+          addCooldown(caster, '副招式', -1)
+          setCharge(caster, '副招式', 2)
+          addCharge(caster, '副招式', -1)
+          setType(targets[0], ['水', '龙'])
+          addType(targets[0], '飞行')
+          log('types:' + targets[0].types.join(','))
+          typeMdfMod(targets[0], '电', 2)
+          log('mdfElec:' + targets[0].typeMdf('电'))
+        `
+      }
+    ]
+  }
+  assert.equal(attachProgramToCreature(otherProgram, caster).ok, true)
+  const mounted = attachProgramToCreature(program, caster)
+  assert.equal(mounted.ok, true, mounted.message)
+  const otherMove = caster.getMove('副招式')!
+
+  const res = runProgram({
+    program,
+    world: { creatures: [caster, target], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: ['B'],
+    params: {},
+    moveName: '第二批测试',
+    powerIdx: 0,
+    moveKey: 'A::第二批测试',
+    seed: 7,
+    mapControl: false
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.equal(otherMove.cooldownLeft, 3)
+  assert.equal(otherMove.charge, 1)
+  assert.equal(res.logs[0], 'eff:1')
+  assert.equal(res.logs[1], 'shieldAbs:true')
+  assert.equal(res.logs[2], 'types:飞行,水,龙')
+  assert.equal(res.logs[3], 'mdfElec:2')
+})
+
+test('batch3: 攻击方反应钩子 onBeforeAttack(attackAdv) 与 onDealtCrit', () => {
+  const caster = makeTestCreature('A', '快龙', '玩家')
+  const enemy = makeTestCreature('B', '木守宫', '敌方')
+  caster.battleLv = () => 50
+
+  // 挂载被动招式「龙舞余韵」：下次攻击获得优势 1 层，第一次暴击后记录标记
+  const passive: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.dragon-dance-passive',
+    name: '龙舞余韵',
+    params: [],
+    vars: [
+      { key: '下次优势', scope: 'caster', initial: 1, lifetime: 'encounter' },
+      { key: '已暴击加速', scope: 'caster', initial: false, lifetime: 'encounter' }
+    ],
+    target: { mode: 'self' },
+    handlers: [
+      {
+        on: 'onBeforeAttack',
+        code: `
+          if (vars.下次优势 > 0) {
+            vars.下次优势 -= 1
+            attackAdv(1)
+            log('advUsed')
+          }
+        `
+      },
+      {
+        on: 'onDealtCrit',
+        code: `
+          if (!vars.已暴击加速) {
+            vars.已暴击加速 = true
+            log('critDash')
+          }
+        `
+      }
+    ]
+  }
+  assert.equal(attachProgramToCreature(passive, caster).ok, true)
+
+  const attack: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.claw-strike',
+    name: '龙爪',
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    handlers: [
+      {
+        on: 'cast',
+        code: 'damage(targets[0], 50, { critThreshold: 1 })' // 必然暴击以验证 onDealtCrit
+      }
+    ]
+  }
+
+  const res = runProgram({
+    program: attack,
+    world: { creatures: [caster, enemy], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: ['B'],
+    params: {},
+    moveName: '龙爪',
+    powerIdx: 0,
+    moveKey: 'A::龙爪',
+    seed: 42,
+    mapControl: false
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.equal(caster.vars['下次优势'], 0)
+  assert.equal(caster.vars['已暴击加速'], true)
+  assert.ok(res.trace.some((t) => t.includes('优势 1 层')))
+})

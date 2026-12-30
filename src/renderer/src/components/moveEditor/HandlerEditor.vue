@@ -15,6 +15,8 @@ const EVENT_ORDER: EventName[] = [
   'onTurnEnd',
   'onRoundStart',
   'onRoundEnd',
+  'onBeforeAttack',
+  'onDealtCrit',
   'onAttacked',
   'onDamageIncoming',
   'onDamaged',

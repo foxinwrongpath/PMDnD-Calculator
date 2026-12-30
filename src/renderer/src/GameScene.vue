@@ -865,10 +865,6 @@ function currentQuickSlots(): QuickSaveSlotInfo[] {
 }
 
 const menuGroups = computed(() => {
-  const statusPanelItems = Creatures.value.map((creature) => ({
-    label: `${creature.name()} · ${creature.code()}`,
-    action: `panel-status-code-${encodeURIComponent(creature.code())}`
-  }))
   return [
     {
       label: '常用',
@@ -877,11 +873,11 @@ const menuGroups = computed(() => {
         { label: '检定与豁免', shortcut: 'Ctrl/⌘+2', action: 'panel-survive' },
         { label: '先攻', shortcut: 'Ctrl/⌘+3', action: 'panel-initiative' },
         { label: '角色列表', shortcut: 'Ctrl/⌘+4', action: 'panel-characters' },
-        { label: '伤害详细编辑', shortcut: 'Ctrl/⌘+5', action: 'panel-battle' },
+        { label: '伤害编辑', shortcut: 'Ctrl/⌘+5', action: 'panel-battle' },
         {
           label: '状态管理',
-          disabled: statusPanelItems.length == 0,
-          children: statusPanelItems
+          disabled: Creatures.value.length == 0,
+          action: 'panel-status'
         },
         { separator: true, label: '' },
         { label: '导入角色...', action: 'import-xlsx' }
@@ -904,9 +900,9 @@ const menuGroups = computed(() => {
         { label: '招式编辑器', action: 'panel-move-editor' },
         { separator: true, label: '' },
         { label: '日历', action: 'panel-calendar' },
-        { label: '短休与长休', action: 'panel-rest' },
+        { label: '休息', action: 'panel-rest' },
         { label: '擒抱', action: 'panel-grapple' },
-        { label: '临时武器攻击及高空抛物', action: 'panel-fall-damage' },
+        { label: '临时武器与坠落', action: 'panel-fall-damage' },
         { label: '工匠装备打造', action: 'panel-crafting' },
         { label: '种族值标准化', action: 'panel-race-stats' }
       ]
@@ -969,7 +965,7 @@ const paletteCommands = computed<PaletteCommand[]>(() => {
   add('panel-survive', '检定与豁免', '面板', 'Ctrl/⌘+2', '掷骰 检定 豁免')
   add('panel-initiative', '先攻', '面板', 'Ctrl/⌘+3', '先攻 顺序')
   add('panel-characters', '角色列表', '面板', 'Ctrl/⌘+4', '角色')
-  add('panel-battle', '伤害详细编辑', '面板', 'Ctrl/⌘+5', '伤害')
+  add('panel-battle', '伤害编辑', '面板', 'Ctrl/⌘+5', '伤害 详细')
   add('workspace-map', '战术地图', '面板', 'Ctrl/⌘+6', '地图 Token 迷雾')
   add('panel-reference', '规则查阅', '面板', undefined, '状态 规则 图鉴')
   add('panel-move-library', '招式库', '工具', undefined, '自动 招式 程序 扩展')
@@ -979,9 +975,9 @@ const paletteCommands = computed<PaletteCommand[]>(() => {
   add('panel-background', '背景设置', '面板')
   add('panel-assets', '资产管理', '面板')
   add('panel-calendar', '日历', '工具')
-  add('panel-rest', '短休与长休', '工具', undefined, '休息')
+  add('panel-rest', '休息', '工具', undefined, '短休 长休')
   add('panel-grapple', '擒抱', '工具')
-  add('panel-fall-damage', '临时武器攻击及高空抛物', '工具', undefined, '坠落 伤害')
+  add('panel-fall-damage', '临时武器与坠落', '工具', undefined, '坠落 伤害 高空抛物')
   add('panel-crafting', '工匠装备打造', '工具', undefined, '打造 装备')
   add('panel-race-stats', '种族值标准化', '工具', undefined, '种族值')
   add('command-palette', '命令面板', '操作', 'Ctrl/⌘+K')
@@ -1304,13 +1300,13 @@ function handleMenuSelect(action: string): void {
   } else if (action == 'panel-calendar') {
     openPanel('CalendarPanel', 'panel-calendar', '日历', {})
   } else if (action == 'panel-fall-damage') {
-    openPanel('FallDamagePanel', 'panel-fall-damage', '临时武器攻击及高空抛物', {})
+    openPanel('FallDamagePanel', 'panel-fall-damage', '临时武器与坠落', {})
   } else if (action == 'panel-grapple') {
     openPanel('GrapplePanel', 'panel-grapple', '擒抱', {})
   } else if (action == 'panel-crafting') {
     openPanel('CraftingPanel', 'panel-crafting', '工匠装备打造', {})
   } else if (action == 'panel-rest') {
-    openPanel('RestPanel', 'panel-rest', '短休与长休', {})
+    openPanel('RestPanel', 'panel-rest', '休息', {})
   } else if (action == 'panel-race-stats') {
     openPanel('RaceStatsPanel', 'panel-race-stats', '种族值标准化', {})
   } else if (action == 'panel-reference') {
@@ -1323,7 +1319,7 @@ function handleMenuSelect(action: string): void {
     openPanel('AboutPanel', 'panel-about', '关于PMDnD计算器', {})
   } else if (action == 'panel-battle') {
     prepareBattlePanelFromCastingTargets()
-    openPanel('BattlePanel', 'panel-battle', '伤害详细编辑', {})
+    openPanel('BattlePanel', 'panel-battle', '伤害编辑', {})
   } else if (action == 'panel-initiative') {
     openPanel('InitiativePanel', 'panel-initiative', '先攻', {})
   } else if (action == 'panel-multi') {
@@ -4185,7 +4181,12 @@ provide('tacticalMapContext', {
       :home-active="calculatorMode && calculatorHomeVisible"
       :opened-actions="openedSidebarActions"
       :active-action="activeSidebarAction"
+      :dirty="isDirty"
+      :can-undo="history.canUndo.value"
+      :can-redo="history.canRedo.value"
       @select="handleMenuSelect"
+      @undo="undoHistory"
+      @redo="redoHistory"
     />
     <div ref="containerRef" class="workspace-content">
       <input

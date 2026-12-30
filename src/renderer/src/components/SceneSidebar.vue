@@ -25,11 +25,14 @@ const props = withDefaults(
     homeActive: boolean
     openedActions: ReadonlySet<string>
     activeAction: string
+    dirty?: boolean
+    canUndo?: boolean
+    canRedo?: boolean
   }>(),
-  { footerGroups: () => [] }
+  { footerGroups: () => [], dirty: false, canUndo: false, canRedo: false }
 )
 
-const emit = defineEmits<{ select: [action: string] }>()
+const emit = defineEmits<{ select: [action: string]; undo: []; redo: [] }>()
 const expanded = ref(localStorage.getItem('scene-sidebar-expanded') != 'false')
 const openGroups = ref(new Set<string>(['常用']))
 
@@ -233,6 +236,36 @@ watch(
     </nav>
 
     <div class="sidebar-footer">
+      <div class="sidebar-status-bar" :class="{ collapsed: !expanded }">
+        <button
+          type="button"
+          class="sidebar-undo-btn"
+          :disabled="!canUndo"
+          title="撤销（Ctrl/⌘+Z）"
+          aria-label="撤销"
+          @click="emit('undo')"
+        >
+          ↩
+        </button>
+        <button
+          type="button"
+          class="sidebar-undo-btn"
+          :disabled="!canRedo"
+          title="重做（Ctrl/⌘+Y）"
+          aria-label="重做"
+          @click="emit('redo')"
+        >
+          ↪
+        </button>
+        <span
+          v-if="expanded"
+          class="sidebar-save-dot"
+          :class="{ dirty }"
+          :title="dirty ? '有未保存的更改（Ctrl/⌘+S 或 F5 保存）' : '已保存'"
+        >
+          {{ dirty ? '● 未保存' : '已保存' }}
+        </span>
+      </div>
       <section
         v-for="group in footerGroups"
         :key="`footer-${group.label}`"
@@ -338,10 +371,10 @@ watch(
   height: 100%;
   flex-direction: column;
   overflow: hidden;
-  border-right: 1px solid #d9dde7;
-  background: linear-gradient(180deg, #f8f9fc 0%, #f2f4f8 100%);
-  box-shadow: 2px 0 12px rgba(25, 34, 50, 0.07);
-  color: #293246;
+  border-right: 1px solid var(--theme-border);
+  background: var(--theme-bg-soft);
+  box-shadow: 2px 0 12px var(--theme-shadow);
+  color: var(--theme-text);
   transition: width 160ms ease, flex-basis 160ms ease;
   -webkit-app-region: no-drag;
 }
@@ -357,7 +390,7 @@ watch(
   align-items: center;
   justify-content: space-between;
   padding: 9px 8px 8px 12px;
-  border-bottom: 1px solid #e1e4eb;
+  border-bottom: 1px solid var(--theme-border);
 }
 
 .scene-sidebar--collapsed .sidebar-header {
@@ -659,12 +692,62 @@ watch(
 
 .sidebar-footer {
   flex: 0 0 auto;
-  max-height: 58%;
+  max-height: 44%;
   padding: 6px 8px 8px;
   overflow-y: auto;
-  border-top: 1px solid #dfe3eb;
-  background: rgba(246, 247, 251, 0.92);
+  border-top: 1px solid var(--theme-border);
+  background: var(--theme-bg-soft);
   scrollbar-width: thin;
+}
+
+.sidebar-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 2px 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--theme-border);
+}
+
+.sidebar-status-bar.collapsed {
+  flex-direction: column;
+  align-items: center;
+}
+
+.sidebar-undo-btn {
+  display: grid;
+  width: 26px;
+  height: 24px;
+  place-items: center;
+  border: 1px solid var(--theme-border);
+  border-radius: 6px;
+  background: var(--theme-surface);
+  color: var(--theme-text);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.sidebar-undo-btn:hover:not(:disabled) {
+  background: var(--theme-hover);
+  border-color: var(--theme-accent);
+}
+
+.sidebar-undo-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.sidebar-save-dot {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--theme-text-muted);
+  white-space: nowrap;
+}
+
+.sidebar-save-dot.dirty {
+  color: var(--theme-warning-text, #c26d00);
+  font-weight: 600;
 }
 
 .sidebar-group--footer {

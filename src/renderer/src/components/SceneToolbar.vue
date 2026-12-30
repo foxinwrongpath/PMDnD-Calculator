@@ -141,13 +141,15 @@ function emitHPDisplayLevel(faction: string, event: Event): void {
   display: flex;
   max-width: calc(100% - 16px);
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
   gap: 6px 8px;
   padding: 6px 10px;
-  border: 1px solid rgba(0, 0, 0, 0.1);
+  border: 1px solid var(--theme-border);
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+  background: var(--theme-surface);
+  box-shadow: 0 2px 10px var(--theme-shadow);
   transform: translateX(-50%);
 }
 
@@ -160,8 +162,8 @@ function emitHPDisplayLevel(faction: string, event: Event): void {
 .tool-current {
   padding: 3px 8px;
   border-radius: 6px;
-  background: #f1f3f7;
-  color: #667085;
+  background: var(--theme-bg-muted);
+  color: var(--theme-text-muted);
   font-size: 12px;
   white-space: nowrap;
 }
@@ -210,7 +212,7 @@ function emitHPDisplayLevel(faction: string, event: Event): void {
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
-  color: #4f5968;
+  color: var(--theme-text);
   font: inherit;
   font-size: 12px;
   white-space: nowrap;
@@ -219,8 +221,8 @@ function emitHPDisplayLevel(faction: string, event: Event): void {
 
 .toolbar button:hover,
 .tool-popover-trigger:hover {
-  background: rgba(0, 0, 0, 0.06);
-  color: #222;
+  background: var(--theme-hover);
+  color: var(--theme-text);
 }
 
 .toolbar button.active {
@@ -256,10 +258,10 @@ function emitHPDisplayLevel(faction: string, event: Event): void {
   min-width: 200px;
   gap: 6px;
   padding: 10px;
-  border: 1px solid rgba(0, 0, 0, 0.12);
+  border: 1px solid var(--theme-border);
   border-radius: 8px;
-  background: #ffffff;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+  background: var(--theme-surface-raised, var(--theme-surface));
+  box-shadow: 0 6px 20px var(--theme-shadow);
 }
 
 .hp-display-row {

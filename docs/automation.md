@@ -36,7 +36,7 @@
   "target": { "mode": "manual" },
   "handlers": [{ "on": "cast", "code": "for (const t of targets) { damage(t, power) }" }],
   "statuses": [],
-  "functions": [{ "name": "生命比例", "params": ["target"], "code": "return target.hp / Math.max(1, target.maxHp)" }]
+  "functions": [{ "name": "生命比例", "params": ["target"], "code": "return target.hp / Math.max(1, target.maxHP)" }]
 }
 ```
 
@@ -66,14 +66,14 @@
 | `ring` / `baseRing` / `upcast` | 本次施放环位 / 招式基础环位（0 = 戏法）/ 临时升环数 |
 | `params` | 参数对象（也可直接用参数名） |
 | `vars` | 变量代理：`vars.剑意` 读取、`vars.剑意 += 1` 写入 |
-| `env` | 环境对象：`env.get(name)` / `env.set(name, layers)` / `env.add(name, delta)` / `env.clear()` / `env.intensity(elem)` |
+| `env` | 环境对象：`env.get(name)` / `env.set(name, layers)` / `env.add(name, delta)` / `env.clear()` / `env.intensity(elem)` / `env.list()` |
 
 ### 4.2 生物对象
 
 `caster`、`targets[i]`、`target`、`attacker` 以及 `inCircle` 等返回的元素都是生物对象（实时读取当前状态）：
 
-- 属性：`hp`（同 `currentHP`）、`tempHP`、`maxHp`（同 `maxHP`）、`pp`、`maxPP`、`lv`、`faction`、`hpRatio`、`x`、`y`、`elevation`、`opportunity`、`action` / `currentAction`、`bonusAction` / `currentBonusAction`、`reaction` / `currentReaction`、`mov` / `currentMov`、`name`、`code`。
-- 方法：`status('灼伤')`（层数）、`hasStatus('灼伤')`、`level('物防')`（能力变化等级）、`attr('物攻')`、`mod('命中')`、`save('体质')`（豁免加值）、`check('运动')`（检定加值）、`saveAdvance('体质')` / `checkAdvance('运动')`（优劣势层数）、`var('变量名')`、`acc()`、`eva()`、`maxAction()` / `maxBonusAction()` / `maxReaction()` / `maxMov()`。
+- 属性（推荐名）：`hp`、`tempHP`、`maxHP`、`pp`、`maxPP`、`lv`、`faction`、`species`、`gender`、`size`、`concentrating`、`dead`、`types`、`statuses`、`moves`、`hpRatio`、`x`、`y`、`elevation`、`opportunity`、`action` / `currentAction`、`bonusAction` / `currentBonusAction`、`reaction` / `currentReaction`、`mov` / `currentMov`、`name`、`code`（兼容别名：`currentHP` 同 `hp`、`maxHp` 同 `maxHP`、`currentPP` 同 `pp`）。
+- 方法：`status('灼伤')`（层数）、`hasStatus('灼伤')`、`hasType('火')`、`typeMdf('火')`、`hasMove('十万伏特')`、`level('物防')`（能力变化等级）、`attr('物攻')`、`mod('命中')`、`save('体质')`（豁免加值）、`check('运动')`（检定加值）、`saveAdvance('体质')` / `checkAdvance('运动')`（优劣势层数）、`var('变量名')`、`acc()`、`eva()`、`maxAction()` / `maxBonusAction()` / `maxReaction()` / `maxMov()`。
 
 ### 4.3 事件
 
@@ -84,6 +84,8 @@
 | `onHit` / `onCrit` / `onMiss` | 主伤害命中 / 暴击 / 未命中时。`target` 为原目标 |
 | `onTurnStart` / `onTurnEnd` | 角色自己的回合开始 / 结束（先攻面板「下一位」推进）。`caster` 为角色 |
 | `onRoundStart` / `onRoundEnd` | 轮开始 / 结束（对每个存活角色各触发一次） |
+| `onBeforeAttack` | 自身即将发起攻击（掷骰前，攻击方视角）。`target`=被攻击者、`attacker`=自身、`amount`=威力；可 `attackAdv / attackDis / modifyDamage / preventDamage` |
+| `onDealtCrit` | 自身造成暴击时（攻击方视角，任意非附伤攻击暴击后触发）。`target`=被暴击者、`attacker`=自身、`amount`=伤害量 |
 | `onAttacked` | 即将被攻击（掷骰前）。`target`=被攻击者、`attacker`=攻击者、`amount`=基础威力；可 `preventDamage / attackDis / modifyDamage / redirectDamage / hpFloor / hpFirst` |
 | `onDamageIncoming` | 即将受到伤害（掷骰后扣血前）。`amount`=最终伤害；可 `preventDamage / modifyDamage / redirectDamage / hpFloor / hpFirst` |
 | `onDamaged` | 受到伤害后（伤害 > 0）。`target`、`attacker`、`amount`；可反击/叠层，不可再修改本次伤害 |
@@ -109,10 +111,14 @@
 | `status(target, name, stacks?)` | 施加状态（内置或本招式声明的自定义状态），返回施加后层数；`stacks` 为负数时减少/驱散该状态 |
 | `removeStatus(target, name?)` | 移除指定状态；省略 `name` 或 `'all'` 清除全部状态 |
 | `cleanse(target)` | 清除全部状态 |
-| `resource(target, res, delta)` | 调整 `hp / pp / action / bonus / reaction / mov` 等资源 |
+| `resource(target, res, delta)` | 调整 `hp / pp / action / bonusAction（兼容 bonus）/ reaction / mov` 等资源 |
+| `setCooldown(target, moveName, turns)` / `addCooldown(...)` | 设置/增减目标指定招式的冷却回合数 |
+| `setCharge(target, moveName, value)` / `addCharge(...)` | 设置/增减目标指定招式的剩余使用次数 |
+| `setType(target, types)` / `addType(target, type)` | 临时覆盖或追加目标属性（写入 `typeChange`） |
+| `typeMdfMod(target, elem, delta)` | 临时调整目标对某属性/性相的抗性/易伤修正（写入 `typeMdfChange`） |
 | `levelMod(target, stat, delta)` | 能力变化等级（物攻/物防/特攻/特防/速度/HP/PP） |
 | `levelOf(target, stat)` | 读取能力变化等级 |
-| `attrMod(target, stat, delta)` | 固定属性修正（命中/闪避/先攻/效应强度/六属性） |
+| `attrMod(target, stat, delta)` | 固定属性修正（HP/物攻/物防/特攻/特防/速度/PP、命中/闪避/先攻/效应强度/六属性） |
 
 **豁免 / 检定 / 专注 / 回合**
 
@@ -220,7 +226,7 @@
 
 ```js
 // 函数：生命比例(target)
-return target.hp / Math.max(1, target.maxHp)
+return target.hp / Math.max(1, target.maxHP)
 
 // 处理器里调用：
 const ratio = 生命比例(t)
@@ -398,3 +404,31 @@ const ratio = 生命比例(t)
 - 地图读（选目标/坐标）与写操作都受「控制地图」开关约束；仍无 AoE 自动命中判定（可用 `inRange` 选目标 + 模板标记）。
 - 脚本在受限 `Function` 沙箱中执行（同进程护栏，**不是安全隔离**）：用 acorn 做 AST 静态检查（禁用宿主全局、`constructor/__proto__/prototype`、`Reflect/Proxy`、`Object` 反射方法、`Math.random`、`eval/with`、动态 import、拼接/模板字符串形式的动态属性访问，不会误报注释/字符串/普通属性名），脚本拿到的生物代理、`ctx`、`api` 与返回值均为无原型对象；并为所有循环注入步数守卫（单次执行超过 10 万步报错，防止死循环卡死界面）；不支持 `async/await`。编辑器为 CodeMirror 6（JS 语法高亮、补全、行内 lint）。导入 `.pmove.json` 时会明确提示脚本将在本机进程中执行，请只导入可信来源。
 - 招式里若包含脚本，导入 `.pmove.json` 一律需要确认来源可信。
+
+## 8. 命名规范（Naming Convention）
+
+为了避免新写招式或后续扩展 API 时出现混乱，统一约定如下（历史别名全部保留兼容，但新代码与文档推荐按此书写）：
+
+### 8.1 标识符与缩写大小写
+- 函数、变量、属性、事件参数统一使用 **`camelCase`**。
+- **游戏专有缩写全大写**：`HP`、`PP`、`DC`（如 `maxHP`、`tempHP`、`maxPP`、`moveDC`、`checkDC`）。
+- **生物代理推荐属性名**：
+  - 当前值/上限：`hp` / `maxHP` / `tempHP`、`pp` / `maxPP`。
+  - 行动资源：`action` / `currentAction`、`bonusAction` / `currentBonusAction`、`reaction` / `currentReaction`、`mov` / `currentMov`。
+  - 兼容别名（不推荐新写，但运行时持续支持）：`currentHP`（同 `hp`）、`maxHp`（同 `maxHP`）、`currentPP`（同 `pp`）。
+
+### 8.2 顶层函数 vs 生物代理方法
+- **写操作 / 流程动作**放在顶层（也可通过 `api.xxx` 调用）：如 `damage()`、`heal()`、`shield()`、`status()`（施加）、`removeStatus()`、`cleanse()`、`resource()`、`levelMod()`、`attrMod()`。
+- **只读查询**优先挂在生物代理上：如 `t.status(name)`（读取层数）、`t.hasStatus(name)`、`t.level(stat)`、`t.var(key)`、`t.attr(name)`、`t.mod(name)`、`t.save(skill)`、`t.check(skill)`。
+  - 注意：`status` 在顶层是**施加状态**（`status(t, '灼伤', 1)`），在生物代理上是**读取层数**（`t.status('灼伤')`）。
+
+### 8.3 字符串键名约定
+- **`resource(target, res, delta)`**：英文键（大小写不敏感），`pp` / `hp` / `action` / `bonusAction`（兼容 `bonus`）/ `reaction` / `mov`。
+- **`levelMod(target, stat, delta)` / `levelOf(target, stat)`**：中文能力名（`HP` / `物攻` / `物防` / `特攻` / `特防` / `速度` / `PP`）。
+- **`attrMod(target, stat, delta)`**：中文属性名（`HP` / `物攻` / `物防` / `特攻` / `特防` / `速度` / `PP` / `命中` / `闪避` / `先攻` / `效应强度` / 六属性）。
+- **选项对象 `opts`**：文档与补全统一推荐**英文 `camelCase` 键**（如 `adv`、`dis`、`linked`、`noAttackRoll`、`upcastBonus`）；`damage()` 保留已有中文别名仅作兼容。
+
+### 8.4 新增 API 与事件约定
+- **读 / 写 / 增**组合优先使用：`getX` / `setX` / `addX`（如 `getVar` / `setVar` / `addVar`、`env.get` / `env.set` / `env.add`）。
+- **新增事件名**统一以 `on` 开头并使用 `camelCase`（如 `onHit`、`onTurnStart`、`onAttacked`）；历史事件 `cast` 与 `afterDamage` 保留不变。
+- **运行时单源约定**：所有新增顶层内置函数或上下文绑定必须同步登记在 `src/renderer/src/automation/scriptScope.ts`，由运行时、校验器与 CodeMirror 补全共用。

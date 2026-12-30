@@ -70,6 +70,7 @@ const ENV_COMPLETIONS: Completion[] = [
   { label: 'set', type: 'method', detail: 'env.set(name, layers)', info: '设置环境层数' },
   { label: 'add', type: 'method', detail: 'env.add(name, delta)', info: '增减环境层数' },
   { label: 'clear', type: 'method', detail: 'env.clear()', info: '清空当前环境层数' },
+  { label: 'list', type: 'method', detail: 'env.list()', info: '列出当前生效的全部环境 [{ name, category, layers }]' },
   { label: 'intensity', type: 'method', detail: 'env.intensity(elem)', info: '读取某元素环境强度' }
 ]
 
@@ -114,15 +115,24 @@ const CREATURE_BINDING_NAMES = new Set([
 ])
 
 const CREATURE_COMPLETIONS: Completion[] = [
-  { label: 'hp', type: 'property', info: '当前 HP（同 currentHP）' },
-  { label: 'currentHP', type: 'property', info: '当前 HP' },
+  { label: 'hp', type: 'property', info: '当前 HP（推荐；兼容别名 currentHP）' },
+  { label: 'currentHP', type: 'property', info: '兼容别名：当前 HP（推荐 hp）' },
   { label: 'tempHP', type: 'property', info: '护盾值' },
-  { label: 'maxHp', type: 'property', info: '最大 HP（同 maxHP）' },
-  { label: 'maxHP', type: 'property', info: '最大 HP' },
-  { label: 'pp', type: 'property', info: '当前 PP' },
+  { label: 'maxHP', type: 'property', info: '最大 HP（推荐；兼容别名 maxHp）' },
+  { label: 'maxHp', type: 'property', info: '兼容别名：最大 HP（推荐 maxHP）' },
+  { label: 'pp', type: 'property', info: '当前 PP（推荐；兼容别名 currentPP）' },
+  { label: 'currentPP', type: 'property', info: '兼容别名：当前 PP（推荐 pp）' },
   { label: 'maxPP', type: 'property', info: '最大 PP' },
   { label: 'lv', type: 'property', info: '战斗等级' },
   { label: 'faction', type: 'property', info: '阵营（玩家 / 友方 / 敌方 等）' },
+  { label: 'species', type: 'property', info: '种族/种类名' },
+  { label: 'gender', type: 'property', info: '性别' },
+  { label: 'size', type: 'property', info: '体型格数' },
+  { label: 'concentrating', type: 'property', info: '是否正在专注' },
+  { label: 'dead', type: 'property', info: '是否倒下（HP ≤ 0）' },
+  { label: 'types', type: 'property', info: '当前拥有的属性数组' },
+  { label: 'statuses', type: 'property', info: '当前生效的状态列表 [{ name, stacks }]' },
+  { label: 'moves', type: 'property', info: '拥有的招式名数组' },
   { label: 'hpRatio', type: 'property', info: 'HP 比例（0–1）' },
   { label: 'x', type: 'property', info: '棋子 X 坐标（需在地图上）' },
   { label: 'y', type: 'property', info: '棋子 Y 坐标（需在地图上）' },
@@ -140,6 +150,9 @@ const CREATURE_COMPLETIONS: Completion[] = [
   { label: 'code', type: 'property', info: '角色代码' },
   { label: 'status', type: 'method', detail: 'status(name)', info: '读取状态层数' },
   { label: 'hasStatus', type: 'method', detail: 'hasStatus(name)', info: '是否拥有状态' },
+  { label: 'hasType', type: 'method', detail: 'hasType(elem)', info: '是否拥有指定属性' },
+  { label: 'typeMdf', type: 'method', detail: 'typeMdf(elem)', info: '读取对指定属性的抗性/易伤修正' },
+  { label: 'hasMove', type: 'method', detail: 'hasMove(name)', info: '是否拥有指定招式' },
   { label: 'level', type: 'method', detail: 'level(stat)', info: '读取能力变化等级（物攻/物防/特攻/特防/速度/HP/PP）' },
   { label: 'attr', type: 'method', detail: 'attr(name)', info: '读取含全部修正后的属性' },
   { label: 'mod', type: 'method', detail: 'mod(name)', info: '读取属性调整值/固定修正' },

@@ -5,7 +5,7 @@
  * 走的是同一个 runProgram。
  */
 import type { Creature } from '../model/Creature'
-import { Move, Skill } from '../model/DataType'
+import { Move, Skill, damageTypeList } from '../model/DataType'
 import {
   EnvMemory,
   envEffectIntensity,
@@ -40,6 +40,9 @@ import {
   getLevelValue,
   getVarValue,
   kernelApplyMoveCost,
+  kernelAddCharge,
+  kernelAddCooldown,
+  kernelAddType,
   kernelAttrMod,
   kernelCheckMoveCost,
   kernelDamage,
@@ -47,13 +50,16 @@ import {
   kernelLevelMod,
   kernelRemoveStatus,
   kernelResource,
+  kernelSetCharge,
+  kernelSetCooldown,
+  kernelSetType,
   kernelShield,
   kernelStatus,
+  kernelTypeMdfMod,
   setVarValue,
   type DamageOptions,
   type DamageOutcome,
   type DiffEntry,
-  type HealOptions,
   type KernelEnv,
   type KernelState,
   type MapShape,
@@ -66,122 +72,21 @@ import {
 import { circleDrawing, coneDrawing, creatureInDrawing, lineDrawing, rectDrawing } from './geometry'
 
 export type { DiffEntry, MapShape, RollRecord, RuntimeWorld, PowerMeta } from './kernel'
+import {
+  creatureRef,
+  healOptionsFromJs,
+  makeRng,
+  plain,
+  round2,
+  type ExecInput,
+  type ExecResult,
+  type PowerOverride
+} from './runtimeUtils'
+export { makeRng, type ExecInput, type ExecResult, type PowerOverride }
 
 const MAX_TRIGGER_DEPTH = 16
 /** 触及范围（米）：棋子从范围外进入该距离内时触发 onEnterReach 被动 */
 const ENTER_REACH_DISTANCE = 1.5
-
-export interface PowerOverride {
-  power: number
-  elemType?: string
-  psType?: string
-  aspect?: string
-}
-
-export interface ExecInput {
-  program: MoveProgram
-  world: RuntimeWorld
-  casterCode: string
-  targetCodes: string[]
-  params: Record<string, number | boolean | string>
-  moveName: string
-  powerIdx: number
-  /** 编辑器试算台等场景：不依赖载体招式，直接指定威力与属性 */
-  powerOverride?: PowerOverride
-  /** 招式级变量的归属键，通常为 `${casterCode}::${moveName}` */
-  moveKey: string
-  seed: number
-  mapControl: boolean
-  /** 入口事件：默认 cast（施放）；回合/轮事件由触发器传入，只执行对应处理器、不扣招式消耗 */
-  event?: EventName
-  /** live 时才调用场景操作（重绘/镜头聚焦）；默认 dry */
-  mode?: 'dry' | 'live'
-  /** 本次施放环位（省略 = 招式基础环位）；大于基础环位即临时升环 */
-  ring?: number
-  /** 基础环位覆盖（仅在没有载体招式的试算台等场景使用；默认 1） */
-  baseRing?: number
-  /** 反应事件上下文（由触发方传入；普通施放为空） */
-  reaction?: ReactionContext
-  /** 触发嵌套初始深度（父 Runner 触发反应时传入，防止无限连锁） */
-  initialDepth?: number
-  /** 延迟效果到期时要执行的回调源码（delay() 传入的函数 toString） */
-  pendingScript?: string
-  /** 延迟效果到期时要执行的本招式自定义函数名（推荐替代 pendingScript） */
-  pendingFnName?: string
-  /** 传给 pendingFnName 的参数 */
-  pendingFnArgs?: unknown[]
-  /** 延迟效果标签（写入溯源） */
-  pendingLabel?: string
-}
-
-export interface ExecResult {
-  ok: boolean
-  error?: string
-  diffs: DiffEntry[]
-  logs: string[]
-  trace: string[]
-  rolls: RollRecord[]
-  warnings: string[]
-  seed: number
-}
-
-export function makeRng(seed: number): () => number {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = a
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
-function round2(v: number): number {
-  return Math.round(v * 100) / 100
-}
-
-function creatureRef(c: Creature): CreatureRef {
-  return { __kind: 'creature', code: c.code() }
-}
-
-/** 无原型对象：脚本拿到的结果对象不带 Object.prototype，避免通过原型链拿到 constructor/Function */
-function plain<T extends object>(obj: T): T {
-  return Object.assign(Object.create(null), obj) as T
-}
-
-function healOptionsFromJs(raw: unknown): HealOptions {
-  if (!raw || typeof raw != 'object') return {}
-  const o = raw as Record<string, unknown>
-  const pick = (...keys: string[]): unknown => {
-    for (const k of keys) {
-      if (o[k] !== undefined) return o[k]
-    }
-    return undefined
-  }
-  const str = (...keys: string[]): string | undefined => {
-    const v = pick(...keys)
-    return typeof v == 'string' && v.length > 0 ? v : undefined
-  }
-  const num = (...keys: string[]): number | undefined => {
-    const v = pick(...keys)
-    if (v === undefined || v === null || v === '') return undefined
-    const n = Number(v)
-    return isFinite(n) ? n : undefined
-  }
-  const bool = (...keys: string[]): boolean | undefined => {
-    const v = pick(...keys)
-    if (v === undefined) return undefined
-    return v === true || v === 'true' || v === 1 || v === '1'
-  }
-  return {
-    power: bool('power', '威力公式'),
-    type: str('type', '属性'),
-    aspect: str('aspect', '性相'),
-    attack: str('attack', '施法属性', '攻击属性'),
-    mod: str('mod', '关键属性'),
-    modifier: num('modifier', '修正', '伤害修正')
-  }
-}
 
 const EVENT_LABELS_FOR_ERROR: Record<string, string> = {
   cast: '施放时',
@@ -693,6 +598,9 @@ class Runner {
       const allowDead = event == 'onDeath' && c === ctx.target
       if (c.currentHP <= 0 && !allowDead) continue
       if (onlyOwner && c !== onlyOwner) continue
+      if ((event == 'onBeforeAttack' || event == 'onDealtCrit') && ctx.attacker && c !== ctx.attacker) {
+        continue
+      }
       if ((event == 'onEnemyCast' || event == 'onEnterReach' || event == 'onLeaveReach') && c.code() == ctx.target.code()) continue
       for (const mv of c.moves ?? []) {
         const prog = mv.auto
@@ -970,21 +878,35 @@ class Runner {
     return Math.round(this.reachDistance(ta, a, tb, b) * 100) / 100
   }
 
-  /** 反应修正原语（preventDamage / modifyDamage / redirectDamage / hpFloor / hpFirst / attackDis） */
+  /** 反应修正原语（preventDamage / modifyDamage / redirectDamage / hpFloor / hpFirst / attackAdv / attackDis） */
   private applyReact(op: string, args: Value[]): void {
     const ctx = this.reactionCtx
-    if (!ctx || (ctx.event != 'onAttacked' && ctx.event != 'onDamageIncoming')) {
+    if (
+      !ctx ||
+      (ctx.event != 'onBeforeAttack' &&
+        ctx.event != 'onAttacked' &&
+        ctx.event != 'onDamageIncoming')
+    ) {
       throw new ScriptError(
-        '反应修正（preventDamage / modifyDamage / redirectDamage / hpFloor / hpFirst / attackDis）只能在「即将被攻击 / 即将受到伤害」事件中使用'
+        '反应修正（preventDamage / modifyDamage / redirectDamage / hpFloor / hpFirst / attackAdv / attackDis）只能在「即将发起攻击 / 即将被攻击 / 即将受到伤害」事件中使用'
       )
     }
     const owner = this.caster.name()
     if (op == 'prevent') {
       ctx.canceled = true
-      this.trace.push(`[反应] ${owner} 取消了本次${ctx.event == 'onAttacked' ? '攻击' : '伤害'}`)
+      this.trace.push(`[反应] ${owner} 取消了本次${ctx.event == 'onDamageIncoming' ? '伤害' : '攻击'}`)
+    } else if (op == 'attackAdv') {
+      if (ctx.event != 'onBeforeAttack' && ctx.event != 'onAttacked') {
+        throw new ScriptError('本次攻击优势（attackAdv）只能在「即将发起攻击 / 即将被攻击」事件中使用（掷骰前）')
+      }
+      const layers = Math.max(0, Math.round(toNumber(args[0] ?? 1)))
+      if (layers > 0) {
+        ctx.attackAdv = Math.min(20, (ctx.attackAdv ?? 0) + layers)
+        this.trace.push(`[反应] ${owner}：本次攻击掷骰获得优势 ${layers} 层`)
+      }
     } else if (op == 'attackDis') {
-      if (ctx.event != 'onAttacked') {
-        throw new ScriptError('本次攻击劣势（attackDis）只能在「即将被攻击」（onAttacked）事件中使用（掷骰前）')
+      if (ctx.event != 'onBeforeAttack' && ctx.event != 'onAttacked') {
+        throw new ScriptError('本次攻击劣势（attackDis）只能在「即将发起攻击 / 即将被攻击」事件中使用（掷骰前）')
       }
       const layers = Math.max(0, Math.round(toNumber(args[0] ?? 1)))
       if (layers > 0) {
@@ -1060,9 +982,22 @@ class Runner {
     def('maxHp', () => c.maxHP())
     def('maxHP', () => c.maxHP())
     def('pp', () => c.currentPP)
+    def('currentPP', () => c.currentPP)
     def('maxPP', () => c.maxPP())
     def('lv', () => c.battleLv())
     def('faction', () => c.faction)
+    def('species', () => c.profile?.species ?? '')
+    def('gender', () => c.profile?.gender ?? '')
+    def('size', () => c.sizeAbility?.size ?? 1)
+    def('concentrating', () => Boolean(c.concentrating))
+    def('dead', () => c.currentHP <= 0)
+    def('types', () => damageTypeList.filter((t) => c.typeStab(t) > 0))
+    def('statuses', () =>
+      (c.status?.status ?? [])
+        .filter((s) => s.stack > 0)
+        .map((s) => plain({ name: s.name, stacks: s.stack }))
+    )
+    def('moves', () => (c.moves ?? []).map((m) => m.name))
     def('hpRatio', () => (c.maxHP() > 0 ? c.currentHP / c.maxHP() : 0))
     def('x', () => this.tokenOfCreature(c.code())?.x)
     def('y', () => this.tokenOfCreature(c.code())?.y)
@@ -1084,6 +1019,9 @@ class Runner {
       },
       status: (name: unknown) => c.status.stackOfStatus(toText(name)),
       hasStatus: (name: unknown) => c.status.stackOfStatus(toText(name)) > 0,
+      hasType: (elem: unknown) => c.typeStab(toText(elem)) > 0,
+      typeMdf: (elem: unknown) => c.typeMdf(toText(elem)),
+      hasMove: (name: unknown) => Boolean(c.getMove(toText(name))),
       attr: (name: unknown) => c.getAttributeByName(toText(name)),
       mod: (name: unknown) => c.getModifierByName(toText(name)),
       save: (name: unknown) => c.skillSave(toText(name)),
@@ -1144,6 +1082,10 @@ class Runner {
       },
       warn: (text: unknown) => {
         this.warnings.push(String(text ?? ''))
+      },
+      hint: (text: unknown) => {
+        const msg = String(text ?? '').trim()
+        if (msg) this.warnings.push(`[提示] ${msg}`)
       },
       damage: (target: unknown, amount: unknown, opts?: unknown) => {
         const c = this.resolveApiTarget(target)
@@ -1219,6 +1161,8 @@ class Runner {
           rawRoll: outcome.natural,
           rollPct: outcome.rollPct,
           modifier: outcome.modifier,
+          effectiveness: outcome.effectiveness,
+          shieldAbsorbed: outcome.shieldAbsorbed,
           linked: outcome.linked,
           prevented: outcome.prevented,
           redirected: outcome.redirected,
@@ -1286,6 +1230,35 @@ class Runner {
         const c = this.resolveApiTarget(target)
         this.currentTarget = c
         kernelResource(this.env, c, String(res ?? ''), toNumber(delta))
+      },
+      setCooldown: (target: unknown, moveName: unknown, turns: unknown) => {
+        const c = this.resolveApiTarget(target)
+        return kernelSetCooldown(this.env, c, String(moveName ?? ''), toNumber(turns)).after
+      },
+      addCooldown: (target: unknown, moveName: unknown, delta: unknown) => {
+        const c = this.resolveApiTarget(target)
+        return kernelAddCooldown(this.env, c, String(moveName ?? ''), toNumber(delta)).after
+      },
+      setCharge: (target: unknown, moveName: unknown, value: unknown) => {
+        const c = this.resolveApiTarget(target)
+        return kernelSetCharge(this.env, c, String(moveName ?? ''), toNumber(value)).after
+      },
+      addCharge: (target: unknown, moveName: unknown, delta: unknown) => {
+        const c = this.resolveApiTarget(target)
+        return kernelAddCharge(this.env, c, String(moveName ?? ''), toNumber(delta)).after
+      },
+      setType: (target: unknown, types: unknown) => {
+        const c = this.resolveApiTarget(target)
+        const list = Array.isArray(types) ? types.map((x) => String(x ?? '')) : [String(types ?? '')]
+        kernelSetType(this.env, c, list)
+      },
+      addType: (target: unknown, elem: unknown) => {
+        const c = this.resolveApiTarget(target)
+        kernelAddType(this.env, c, String(elem ?? ''))
+      },
+      typeMdfMod: (target: unknown, elem: unknown, delta: unknown) => {
+        const c = this.resolveApiTarget(target)
+        return kernelTypeMdfMod(this.env, c, String(elem ?? ''), toNumber(delta)).after
       },
       levelMod: (target: unknown, stat: unknown, delta: unknown) => {
         const c = this.resolveApiTarget(target)
@@ -1421,6 +1394,22 @@ class Runner {
         add: (name: unknown, delta: unknown) =>
           this.applyEnv('add', String(name ?? ''), Number(delta) || 0),
         clear: () => this.applyEnv('clear', '', 0),
+        list: () => {
+          const store = this.envStore()
+          const out: Record<string, unknown>[] = []
+          const pushMap = (category: string, map: Record<string, number> | undefined): void => {
+            if (!map) return
+            for (const name of Object.keys(map)) {
+              const layers = Number(map[name]) || 0
+              if (layers > 0) out.push(plain({ name, category, layers }))
+            }
+          }
+          pushMap('基本气候', store.climateBase)
+          pushMap('天气', store.weatherLayers)
+          pushMap('场地', store.fieldLayers)
+          pushMap('地表', store.surfaceLayers)
+          return out
+        },
         intensity: (elem: unknown) =>
           envEffectIntensity(
             String(elem ?? ''),
@@ -1452,16 +1441,55 @@ class Runner {
         isAllyOf(this.resolveApiTarget(a), this.resolveApiTarget(b)),
       isEnemy: (a: unknown, b: unknown) =>
         isEnemyOf(this.resolveApiTarget(a), this.resolveApiTarget(b)),
+      allCreatures: () => this.world.creatures.map((c) => this.creatureProxy(c)),
+      allies: (of?: unknown) => {
+        const anchor = of === undefined || of === null ? this.caster : this.resolveApiTarget(of)
+        return this.world.creatures.filter((c) => isAllyOf(anchor, c)).map((c) => this.creatureProxy(c))
+      },
+      enemies: (of?: unknown) => {
+        const anchor = of === undefined || of === null ? this.caster : this.resolveApiTarget(of)
+        return this.world.creatures.filter((c) => isEnemyOf(anchor, c)).map((c) => this.creatureProxy(c))
+      },
+      getCreature: (codeOrName: unknown) => {
+        const key = String(codeOrName ?? '').trim()
+        if (!key) return null
+        const found =
+          this.world.creatures.find((c) => c.code() == key) ??
+          this.world.creatures.find((c) => c.name() == key)
+        return found ? this.creatureProxy(found) : null
+      },
       preventDamage: () => this.applyReact('prevent', []),
       modifyDamage: (delta: unknown) => this.applyReact('modify', [toNumber(delta)]),
       redirectDamage: (target: unknown) =>
         this.applyReact('redirect', [creatureRef(this.resolveApiTarget(target))]),
       hpFloor: (value: unknown) => this.applyReact('hpFloor', [toNumber(value)]),
       hpFirst: () => this.applyReact('hpFirst', []),
+      attackAdv: (layers?: unknown) =>
+        this.applyReact('attackAdv', [layers === undefined ? 1 : toNumber(layers)]),
       attackDis: (layers?: unknown) =>
         this.applyReact('attackDis', [layers === undefined ? 1 : toNumber(layers)]),
       dice: (expr: unknown) => this.rollDice(String(expr ?? '1d6')),
       d20: () => 1 + Math.floor(this.rng() * 20),
+      randInt: (min: unknown, max: unknown) => {
+        const a = Math.floor(toNumber(min))
+        const b = Math.floor(toNumber(max))
+        const lo = Math.min(a, b)
+        const hi = Math.max(a, b)
+        return lo + Math.floor(this.rng() * (hi - lo + 1))
+      },
+      pick: (list: unknown) => {
+        if (!Array.isArray(list) || list.length == 0) return undefined
+        const idx = Math.floor(this.rng() * list.length)
+        return list[Math.min(list.length - 1, Math.max(0, idx))]
+      },
+      clamp: (value: unknown, min: unknown, max: unknown) => {
+        const v = toNumber(value)
+        const a = toNumber(min)
+        const b = toNumber(max)
+        const lo = Math.min(a, b)
+        const hi = Math.max(a, b)
+        return Math.max(lo, Math.min(hi, v))
+      },
       moveToken: (code: unknown, x: unknown, y: unknown) =>
         this.apiMap('moveToken', [String(code ?? ''), toNumber(x), toNumber(y)]),
       shiftToken: (code: unknown, dx: unknown, dy: unknown) =>
