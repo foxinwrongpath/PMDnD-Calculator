@@ -16,7 +16,7 @@
 - **界面优化（P0–P2 & 面板整合）**：精简侧栏状态管理、统一面板标题、常驻保存状态与撤销/重做栏、地图工具栏单行防遮挡、暗色主题变量收口、空状态引导、清理 `main.ts` 重复注册；将「场景」子页整合为 `SceneSettingsPanel.vue`（4 页签），将轻量小工具整合为 `ToolboxPanel.vue`（6 页签），清理遗留 `ToolsPanel.vue`；侧栏「存档」弹窗化（`SaveManagerModal.vue`），将「关于」并入 `SettingsPanel.vue`（接入主题变量）。
 - **施法界面布局优化（`MultiTargetPanel.vue` & `PlanView.vue`）**：内联待生效延迟效果收敛为头部跳转徽标、「手动 | 自动」切换条并入头部、手动模式宽屏双栏（右侧吸顶战斗日志）、底部结算操作栏 `sticky` 吸底、`spell-meta-strip` 单行紧凑化、招式描述改为右上角非阻塞浮窗、自动模式「计算溯源」改为可复制弹窗。
 - **工作台首页与布局预设（`CalculatorWorkbench.vue` & `GameScene.vue`）**：修复 `.eyebrow` 虚线框 Bug、全面接入 `--theme-*` 暗色主题变量、补齐 `后续效果 / 战术地图 / 招式库 / 场景设置` 入口；升级 `战斗 / 备团 / 地图` 三个预设并新增 `招式编写` 预设，切布局前检测未关闭的 `招式编辑器` 给出确认提示。
-- **定位收敛与暗色主题巡检**：`BattlePanel.vue` 统一更名为「单目标详算（旧版）」并增加引导条；`theme.css` 补齐 `Phase 4` 暗色规则（覆盖新版施法头部、下拉框、吸底栏、浮窗、战斗日志与徽标等）。
+- **定位收敛与暗色主题巡检**：`BattlePanel.vue` 统一更名为「单目标详算」并增加说明条（精细拆解/手调覆盖）；`theme.css` 补齐 `Phase 4` 暗色规则（覆盖新版施法头部、下拉框、吸底栏、浮窗、战斗日志与徽标等）。
 - **架构拆分与测试扩充**：`DeclEditor.vue` 已完整拆分为 `MetaEditor`、`ParamsVarsEditor`、`StatusDefEditor`、`CustomFnEditor`（共享 `declEditor.css`）；抽离 `automation/runtimeEnv.ts` 与 `CardReader.parseCustomMoveOrigins()`；新增 `parseCustomMoveOrigins`、`useMapCasting` 状态机与 `runtimeEnv` 单元测试。
 - **战术地图阶段一 & 二**：右键二级「施放招式 ▸」快捷菜单、地图瞄准/范围预览、悬浮 `MapCastPreview` 一键结算与撤销。
 - **自动卡兼容**：`CardReader.ts` 读取 `自定义法表` 的 `招式原名`（`Move.originName`）及 `findProgramForMove()` 回退匹配。

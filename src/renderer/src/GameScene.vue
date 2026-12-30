@@ -961,7 +961,7 @@ const menuGroups = computed(() => {
         { label: '检定与豁免', shortcut: 'Ctrl/⌘+2', action: 'panel-survive' },
         { label: '先攻', shortcut: 'Ctrl/⌘+3', action: 'panel-initiative' },
         { label: '角色列表', shortcut: 'Ctrl/⌘+4', action: 'panel-characters' },
-        { label: '单目标详算（旧版）', shortcut: 'Ctrl/⌘+5', action: 'panel-battle' },
+        { label: '单目标详算', shortcut: 'Ctrl/⌘+5', action: 'panel-battle' },
         {
           label: '状态管理',
           disabled: Creatures.value.length == 0,
@@ -1012,7 +1012,7 @@ const paletteCommands = computed<PaletteCommand[]>(() => {
   add('panel-survive', '检定与豁免', '面板', 'Ctrl/⌘+2', '掷骰 检定 豁免')
   add('panel-initiative', '先攻', '面板', 'Ctrl/⌘+3', '先攻 顺序')
   add('panel-characters', '角色列表', '面板', 'Ctrl/⌘+4', '角色')
-  add('panel-battle', '单目标详算（旧版）', '面板', 'Ctrl/⌘+5', '伤害 编辑 详细 单目标 旧版')
+  add('panel-battle', '单目标详算', '面板', 'Ctrl/⌘+5', '伤害 编辑 详细 单目标 覆盖 手调')
   add('workspace-map', '战术地图', '面板', 'Ctrl/⌘+6', '地图 Token 迷雾')
   add('panel-reference', '规则查阅', '面板', undefined, '状态 规则 图鉴')
   add('panel-move-library', '招式库', '工具', undefined, '自动 招式 程序 扩展')
@@ -1398,7 +1398,7 @@ function handleMenuSelect(action: string): void {
     openPanel('SettingsPanel', 'panel-settings', '设置', {})
   } else if (action == 'panel-battle') {
     prepareBattlePanelFromCastingTargets()
-    openPanel('BattlePanel', 'panel-battle', '单目标详算（旧版）', {})
+    openPanel('BattlePanel', 'panel-battle', '单目标详算', {})
   } else if (action == 'panel-initiative') {
     openPanel('InitiativePanel', 'panel-initiative', '先攻', {})
   } else if (action == 'panel-multi') {
@@ -3787,7 +3787,7 @@ function onKeyDown(e: KeyboardEvent): void {
       '4': () => openPanel('CharacterListPanel', 'panel-chars', '角色列表', {}),
       '5': () => {
         prepareBattlePanelFromCastingTargets()
-        openPanel('BattlePanel', 'panel-battle', '单目标详算（旧版）', {})
+        openPanel('BattlePanel', 'panel-battle', '单目标详算', {})
       },
       '6': () => openPanel('TacticalMapPanel', 'panel-map', '战术地图', {})
     }
