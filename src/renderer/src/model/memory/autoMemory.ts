@@ -25,6 +25,16 @@ export interface PendingEffectRecord {
   baseRing?: number
   params?: Record<string, number | boolean | string>
   moveKey?: string
+  /** countdown = 到期触发/待确认；once = 事件型一次性；note = 纯人工提醒 */
+  kind?: 'countdown' | 'once' | 'note'
+  /** 事件标签（仅 once/note 展示用，如 onBeforeAttack / onDealtCrit / manual） */
+  trigger?: string
+  /** 给 DM 看的说明文案 */
+  description?: string
+  /** ask = 到期置为 ready 等 DM 确认应用/取消；auto = 到期直接执行（默认兼容） */
+  confirmMode?: 'ask' | 'auto'
+  /** 生命周期状态：waiting | ready | expired */
+  state?: 'waiting' | 'ready' | 'expired'
 }
 
 /** 「自动招式」模块的跨生物/跨招式状态（随存档与历史快照一起保存） */

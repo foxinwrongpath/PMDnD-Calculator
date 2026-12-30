@@ -120,11 +120,24 @@ function tickPendingEffects(
   if (!Array.isArray(list) || list.length == 0) return
   const due: PendingEffectRecord[] = []
   for (const rec of list) {
+    if (rec.state == 'ready' || rec.state == 'expired') continue
     if (rec.unit == 'turn') {
       if (event != 'onTurnStart' || !creatureCode || creatureCode != rec.casterCode) continue
     } else if (event != 'onRoundStart') continue
     rec.remaining = Math.max(0, Math.floor(Number(rec.remaining) || 0)) - 1
-    if (rec.remaining <= 0) due.push(rec)
+    if (rec.remaining <= 0) {
+      if (rec.kind == 'note' || rec.kind == 'once') {
+        rec.state = 'expired'
+        rec.remaining = 0
+        result.warnings.push(`后续效果「${rec.label}」已到期（请确认或移除）`)
+      } else if (rec.confirmMode == 'ask') {
+        rec.state = 'ready'
+        rec.remaining = 0
+        result.warnings.push(`延迟效果「${rec.label}」已到期，请在「后续效果」面板确认应用或取消`)
+      } else {
+        due.push(rec)
+      }
+    }
   }
   if (due.length == 0) return
   for (const rec of due) {
@@ -134,6 +147,113 @@ function tickPendingEffects(
   for (const rec of due) {
     executePendingRecord(rec, result, nextSeed, ensureLabel)
   }
+}
+
+/** 延长/缩短一条待生效卡片的剩余轮数或回合数 */
+export function extendPendingEffect(id: string, delta = 1): { ok: boolean; remaining?: number } {
+  const list = autoMemory.value.pendingEffects
+  const rec = Array.isArray(list) ? list.find((r) => r.id == id) : undefined
+  if (!rec) return { ok: false }
+  const next = Math.max(0, Math.floor(Number(rec.remaining) || 0) + Math.floor(delta))
+  rec.remaining = next
+  if (next > 0 && (rec.state == 'ready' || rec.state == 'expired')) {
+    rec.state = 'waiting'
+  }
+  setNextHistoryLabel(`调整后续效果：${rec.label}`)
+  return { ok: true, remaining: next }
+}
+
+export interface PendingEffectPatch {
+  label?: string
+  description?: string
+  casterCode?: string
+  targetCodes?: string[]
+  remaining?: number
+  unit?: 'round' | 'turn'
+  kind?: 'countdown' | 'once' | 'note'
+  confirmMode?: 'ask' | 'auto'
+  state?: 'waiting' | 'ready' | 'expired'
+}
+
+/** 更新一条待生效卡片的设置（供「后续效果」面板点击展开编辑） */
+export function updatePendingEffect(
+  id: string,
+  patch: PendingEffectPatch
+): { ok: boolean; record?: PendingEffectRecord } {
+  const list = autoMemory.value.pendingEffects
+  const rec = Array.isArray(list) ? list.find((r) => r.id == id) : undefined
+  if (!rec) return { ok: false }
+
+  if (patch.label !== undefined) {
+    const trimmed = patch.label.trim()
+    if (trimmed) rec.label = trimmed
+  }
+  if (patch.description !== undefined) {
+    rec.description = patch.description.trim() || undefined
+  }
+  if (patch.casterCode !== undefined && patch.casterCode) {
+    rec.casterCode = patch.casterCode
+  }
+  if (patch.targetCodes !== undefined) {
+    rec.targetCodes = [...patch.targetCodes]
+  }
+  if (patch.unit == 'round' || patch.unit == 'turn') {
+    rec.unit = patch.unit
+  }
+  if (patch.kind !== undefined) {
+    const hasProgram = Boolean(rec.program && (rec.fnName || rec.code))
+    if (patch.kind != 'countdown' || hasProgram) rec.kind = patch.kind
+  }
+  if (patch.confirmMode == 'ask' || patch.confirmMode == 'auto') {
+    rec.confirmMode = patch.confirmMode
+  }
+  if (patch.remaining !== undefined) {
+    const next = Math.max(0, Math.floor(Number(patch.remaining) || 0))
+    rec.remaining = next
+    if (patch.state === undefined && next > 0 && (rec.state == 'ready' || rec.state == 'expired')) {
+      rec.state = 'waiting'
+    }
+  }
+  if (patch.state == 'waiting' || patch.state == 'ready' || patch.state == 'expired') {
+    rec.state = patch.state
+  }
+  setNextHistoryLabel(`编辑后续效果：${rec.label}`)
+  return { ok: true, record: rec }
+}
+
+/** 手动添加一条纯人工提醒或一次性效果卡片 */
+export function addManualPendingNote(input: {
+  label: string
+  description?: string
+  casterCode: string
+  targetCodes?: string[]
+  remaining?: number
+  unit?: 'round' | 'turn'
+  kind?: 'note' | 'once'
+  trigger?: string
+}): PendingEffectRecord {
+  const list = (autoMemory.value.pendingEffects ??= [])
+  const remaining = Math.max(1, Math.floor(Number(input.remaining) || 10))
+  const rec: PendingEffectRecord = {
+    id: `note-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    label: input.label.trim() || '未命名提醒',
+    description: input.description?.trim() || undefined,
+    casterCode: input.casterCode,
+    targetCodes: input.targetCodes ?? [],
+    remaining,
+    unit: input.unit == 'turn' ? 'turn' : 'round',
+    program: null,
+    code: '',
+    moveName: input.label.trim() || '未命名提醒',
+    powerIdx: 0,
+    kind: input.kind ?? 'note',
+    trigger: input.trigger ?? 'manual',
+    confirmMode: 'ask',
+    state: 'waiting'
+  }
+  list.unshift(rec)
+  setNextHistoryLabel(`新建后续效果：${rec.label}`)
+  return rec
 }
 
 /**

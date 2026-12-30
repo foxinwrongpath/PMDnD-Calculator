@@ -1341,12 +1341,48 @@ class Runner {
           ring: this.ring,
           baseRing: this.baseRing,
           params: { ...this.params },
-          moveKey: this.input.moveKey
+          moveKey: this.input.moveKey,
+          kind: o.kind === 'once' ? 'once' : 'countdown',
+          trigger: typeof o.trigger == 'string' ? o.trigger : undefined,
+          description: typeof o.description == 'string' && o.description ? o.description : undefined,
+          confirmMode: o.confirm === true ? 'ask' : 'auto',
+          state: 'waiting'
         }
         list.push(record)
         this.trace.push(
-          `[延迟] 已预约：${n} ${unit == 'turn' ? '回合' : '轮'}后执行（${label}）`
+          `[延迟] 已预约：${n} ${unit == 'turn' ? '回合' : '轮'}后${o.confirm === true ? '待 DM 确认' : '执行'}（${label}）`
         )
+      },
+      remind: (label: unknown, description?: unknown, opts?: unknown) => {
+        const text = String(label ?? '').trim() || this.input.program.name
+        const desc = typeof description == 'string' && description.trim() ? description.trim() : undefined
+        const o = (opts && typeof opts == 'object' ? opts : {}) as Record<string, unknown>
+        const rawTurns = Math.floor(Number(o.turns ?? 10))
+        const n = Math.max(1, Math.min(999, Number.isFinite(rawTurns) ? rawTurns : 10))
+        const unit = o.unit === 'turn' ? 'turn' : 'round'
+        const targetCodes = Array.isArray(o.targets)
+          ? o.targets.map((t) => this.resolveApiTarget(t).code())
+          : this.targets.map((c) => c.code())
+        const list = (this.world.pendingEffects ??= [])
+        const record: PendingEffectRecord = {
+          id: `remind-${this.input.seed}-${this.delayCounter++}-${list.length}`,
+          label: text,
+          description: desc,
+          casterCode: this.caster.code(),
+          targetCodes,
+          remaining: n,
+          unit,
+          program: null,
+          code: '',
+          moveName: this.input.moveName || this.input.program.name,
+          powerIdx: 0,
+          kind: 'note',
+          trigger: typeof o.trigger == 'string' ? o.trigger : 'manual',
+          confirmMode: 'ask',
+          state: 'waiting'
+        }
+        list.push(record)
+        this.trace.push(`[提醒] 已添加卡片：${text}（有效期 ${n} ${unit == 'turn' ? '回合' : '轮'}）`)
       },
       push: (target: unknown, distance: unknown, ...rest: unknown[]) =>
         this.apiDisplaceCall('push', target, [toNumber(distance), ...rest]),

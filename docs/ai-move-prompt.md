@@ -147,7 +147,8 @@
 | `randInt(min, max)` | 确定性区间随机整数（含两端） |
 | `pick(list)` | 从数组中确定性随机抽取一个元素（空数组返回 undefined） |
 | `clamp(value, min, max)` | 将数值限制在 [min, max] 区间内 |
-| `delay(turns, callback | "自定义函数名", opts?)` | 延迟效果：可传回调函数或本招式自定义函数名（推荐，避免闭包限制）。opts.unit 为 "round"（默认）或 "turn"，opts.label 为标签，opts.args 为传给自定义函数的参数数组 |
+| `delay(turns, callback | "自定义函数名", opts?)` | 延迟效果：可传回调函数或本招式自定义函数名（推荐）。opts：unit("round"|"turn")、label、args、confirm(true=到期等 DM 确认)、description、kind("countdown"|"once")、trigger |
+| `remind(label, description?, opts?)` | 向「后续效果 / 计时板」添加一张人工提醒卡片（opts：turns=10、unit="round"|"turn"、targets=目标数组） |
 
 ### 变量 / 日志
 

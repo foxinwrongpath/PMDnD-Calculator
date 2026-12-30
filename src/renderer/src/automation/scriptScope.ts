@@ -93,6 +93,7 @@ export const TOP_LEVEL_BUILTINS = [
   'attackAdv',
   'attackDis',
   'delay',
+  'remind',
   'moveToken',
   'shiftToken',
   'template',
@@ -222,7 +223,8 @@ export const BUILTIN_DOC_GROUPS: BuiltinDocGroup[] = [
       { name: 'randInt', sig: 'randInt(min, max)', desc: '确定性区间随机整数（含两端）' },
       { name: 'pick', sig: 'pick(list)', desc: '从数组中确定性随机抽取一个元素（空数组返回 undefined）' },
       { name: 'clamp', sig: 'clamp(value, min, max)', desc: '将数值限制在 [min, max] 区间内' },
-      { name: 'delay', sig: 'delay(turns, callback | "自定义函数名", opts?)', desc: '延迟效果：可传回调函数或本招式自定义函数名（推荐，避免闭包限制）。opts.unit 为 "round"（默认）或 "turn"，opts.label 为标签，opts.args 为传给自定义函数的参数数组' }
+      { name: 'delay', sig: 'delay(turns, callback | "自定义函数名", opts?)', desc: '延迟效果：可传回调函数或本招式自定义函数名（推荐）。opts：unit("round"|"turn")、label、args、confirm(true=到期等 DM 确认)、description、kind("countdown"|"once")、trigger' },
+      { name: 'remind', sig: 'remind(label, description?, opts?)', desc: '向「后续效果 / 计时板」添加一张人工提醒卡片（opts：turns=10、unit="round"|"turn"、targets=目标数组）' }
     ]
   },
   {

@@ -28,6 +28,7 @@ import TacticalMapPanel from '../panels/TacticalMapPanel.vue'
 import ReferencePanel from '../panels/ReferencePanel.vue'
 import MoveLibraryPanel from '../panels/MoveLibraryPanel.vue'
 import MoveEditorPanel from '../panels/MoveEditorPanel.vue'
+import PendingEffectsPanel from '../panels/PendingEffectsPanel.vue'
 import DockviewPanelTab from './DockviewPanelTab.vue'
 
 const emit = defineEmits<{ ready: [event: DockviewReadyEvent] }>()
@@ -63,7 +64,8 @@ const dockviewComponents = {
   TacticalMapPanel,
   ReferencePanel,
   MoveLibraryPanel,
-  MoveEditorPanel
+  MoveEditorPanel,
+  PendingEffectsPanel
 }
 </script>
 

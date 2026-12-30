@@ -922,6 +922,7 @@ const menuGroups = computed(() => {
           disabled: Creatures.value.length == 0,
           action: 'panel-status'
         },
+        { label: '后续效果', action: 'panel-pending' },
         { separator: true, label: '' },
         { label: '导入角色...', action: 'import-xlsx' }
       ]
@@ -1013,6 +1014,7 @@ const paletteCommands = computed<PaletteCommand[]>(() => {
   add('panel-reference', '规则查阅', '面板', undefined, '状态 规则 图鉴')
   add('panel-move-library', '招式库', '工具', undefined, '自动 招式 程序 扩展')
   add('panel-move-editor', '招式编辑器', '工具', undefined, '自动 招式 代码 脚本 编辑')
+  add('panel-pending', '后续效果', '面板', undefined, '延迟 提醒 计时 待确认')
   add('panel-weather', '天气背景场地', '面板')
   add('panel-field-editor', '地图场地编辑', '面板')
   add('panel-background', '背景设置', '面板')
@@ -1363,6 +1365,8 @@ function handleMenuSelect(action: string): void {
     openPanel('MoveLibraryPanel', 'panel-move-library', '招式库', {})
   } else if (action == 'panel-move-editor') {
     openPanel('MoveEditorPanel', 'panel-move-editor', '招式编辑器', {})
+  } else if (action == 'panel-pending') {
+    openPanel('PendingEffectsPanel', 'panel-pending', '后续效果', {})
   } else if (action == 'panel-about') {
     openPanel('AboutPanel', 'panel-about', '关于PMDnD计算器', {})
   } else if (action == 'panel-battle') {

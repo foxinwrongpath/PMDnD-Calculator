@@ -36,6 +36,13 @@ import {
   turnGroupKey
 } from '../src/renderer/src/automation/turnLedger'
 import { defaultStatusDef, isBuiltinStatusName, registerProgramStatuses } from '../src/renderer/src/automation/customStatus'
+import {
+  addManualPendingNote,
+  cancelPendingEffect,
+  extendPendingEffect,
+  updatePendingEffect
+} from '../src/renderer/src/automation/triggers'
+import { autoMemory } from '../src/renderer/src/model/GlobalMemory'
 import { Creature } from '../src/renderer/src/model/Creature'
 import {
   Ability,
@@ -1047,4 +1054,81 @@ test('customStatus: 禁止覆盖内置状态，自定义状态可正常注册', 
     handlers: []
   }
   assert.doesNotThrow(() => registerProgramStatuses(prog))
+})
+
+test('pendingEffects: delay(confirm/description)、remind() 与手动卡片管理', () => {
+  const caster = makeTestCreature('A', '沙奈朵', '玩家')
+  const enemy = makeTestCreature('B', '喷火龙', '敌方')
+  const prog: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.pending-board',
+    name: '预知未来',
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    handlers: [
+      {
+        on: 'cast',
+        code: `
+          delay(2, "到期打击", { confirm: true, description: "到期造成超能伤害", args: [targets[0]] })
+          remind("龙舞·首次暴击", "攻击掷骰 +5", { turns: 10, unit: "round" })
+        `
+      }
+    ],
+    functions: [{ name: '到期打击', params: ['t'], code: 'log("hit:" + t.name)' }]
+  }
+  const pendingEffects: PendingEffectRecord[] = []
+  const res = runProgram({
+    program: prog,
+    world: {
+      creatures: [caster, enemy],
+      battleVars: {},
+      moveVars: {},
+      tokens: [],
+      env: new EnvMemory(),
+      pendingEffects
+    },
+    casterCode: 'A',
+    targetCodes: ['B'],
+    params: {},
+    moveName: '预知未来',
+    powerIdx: 0,
+    moveKey: 'A::预知未来',
+    seed: 1,
+    mapControl: false
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.equal(pendingEffects.length, 2)
+  assert.equal(pendingEffects[0].confirmMode, 'ask')
+  assert.equal(pendingEffects[0].description, '到期造成超能伤害')
+  assert.equal(pendingEffects[1].kind, 'note')
+  assert.equal(pendingEffects[1].label, '龙舞·首次暴击')
+
+  // 管理助手测试
+  autoMemory.value.pendingEffects = []
+  const added = addManualPendingNote({
+    label: '测试提醒',
+    description: '说明',
+    casterCode: 'A',
+    targetCodes: ['B'],
+    remaining: 2
+  })
+  assert.equal(autoMemory.value.pendingEffects.length, 1)
+  extendPendingEffect(added.id, 1)
+  assert.equal(added.remaining, 3)
+  const upd = updatePendingEffect(added.id, {
+    label: '更新后提醒',
+    description: '新说明',
+    remaining: 5,
+    unit: 'turn',
+    kind: 'once'
+  })
+  assert.equal(upd.ok, true)
+  assert.equal(added.label, '更新后提醒')
+  assert.equal(added.description, '新说明')
+  assert.equal(added.remaining, 5)
+  assert.equal(added.unit, 'turn')
+  assert.equal(added.kind, 'once')
+  assert.equal(cancelPendingEffect(added.id).ok, true)
+  assert.equal(autoMemory.value.pendingEffects.length, 0)
 })
