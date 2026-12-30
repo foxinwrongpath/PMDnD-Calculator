@@ -51,10 +51,8 @@ import type { EnvModifierContribution, PendingEffectRecord } from '@renderer/mod
 import { factionColor } from '@renderer/gameScene/constants'
 import AutoCastPanel from '@renderer/components/AutoCastPanel.vue'
 import {
-  cancelPendingEffect,
   notifyHpLifecycle,
-  settleCreatureNewRound,
-  triggerPendingEffectNow
+  settleCreatureNewRound
 } from '@renderer/automation/triggers'
 import { showToast } from '@renderer/toast'
 
@@ -127,46 +125,14 @@ function flushLifeSink(sink: LifeSink): void {
   if (parts.length > 0) showToast(parts.join('；'), sink.errors.length > 0 ? 'error' : 'info', 4000)
 }
 
-// ── 待生效的延迟效果（全局队列，不限于当前施法者/招式） ──
+// ── 待生效的后续效果（点击徽标跳转到独立「后续效果」面板） ──
 const pendingEffects = computed<PendingEffectRecord[]>(() => autoMemory.value.pendingEffects ?? [])
-const pendingCollapsed = ref(false)
+const pendingReadyCount = computed(
+  () => pendingEffects.value.filter((r) => r.state == 'ready' || r.state == 'expired').length
+)
 
-function pendingCreatureName(code: string): string {
-  const c = Creatures.value.find((x) => x.code() == code)
-  return c ? `${c.name()}（${code}）` : code
-}
-
-function pendingProgramName(rec: PendingEffectRecord): string {
-  const p = rec.program as { name?: string } | null
-  return p?.name || rec.moveName || rec.label || '延迟效果'
-}
-
-function pendingTargetNames(rec: PendingEffectRecord): string {
-  const codes = rec.targetCodes ?? []
-  if (codes.length == 0) return '无目标'
-  return codes.map((code) => pendingCreatureName(code)).join('、')
-}
-
-function handleCancelPending(rec: PendingEffectRecord): void {
-  const res = cancelPendingEffect(rec.id)
-  if (!res.ok) {
-    showToast(res.error ?? '撤回失败', 'error', 4000)
-    return
-  }
-  showToast(`已撤回延迟效果「${res.label ?? rec.label}」，可用撤销恢复`, 'info', 4000)
-}
-
-function handleTriggerPending(rec: PendingEffectRecord): void {
-  const res = triggerPendingEffectNow(rec.id)
-  const parts = [...res.errors, ...res.logs]
-  if (parts.length == 0 && res.diffs.length > 0) parts.push(`${res.diffs.length} 项变化`)
-  if (parts.length > 0) {
-    showToast(
-      `立即触发延迟效果：${parts.join('；')}`,
-      res.errors.length > 0 ? 'error' : 'info',
-      5000
-    )
-  }
+function openPendingPanel(): void {
+  openPanel?.('PendingEffectsPanel', 'panel-pending', '后续效果', {})
 }
 
 // ── 结算防重复：本次结算输入签名 + 本次施法消耗是否已结算 ──
@@ -1726,81 +1692,6 @@ onUpdated(() => {
 
 <template>
   <div class="multi-target-panel panel-page">
-    <div class="cast-mode-bar">
-      <span class="cast-mode-title">结算方式</span>
-      <div class="cast-mode-switch" role="tablist" aria-label="结算方式">
-        <button
-          type="button"
-          role="tab"
-          class="cast-mode-btn"
-          :class="{ active: castMode === 'manual' }"
-          :aria-selected="castMode === 'manual'"
-          @click="castMode = 'manual'"
-        >
-          手动结算
-        </button>
-        <button
-          type="button"
-          role="tab"
-          class="cast-mode-btn"
-          :class="{ active: castMode === 'auto' }"
-          :aria-selected="castMode === 'auto'"
-          @click="castMode = 'auto'"
-        >
-          自动结算
-        </button>
-      </div>
-      <span class="cast-mode-tip">
-        {{
-          castMode === 'auto'
-            ? '按招式程序自动推演并结算，可选是否控制地图'
-            : '沿用原有逐项配置与批量结算'
-        }}
-      </span>
-    </div>
-
-    <div v-if="pendingEffects.length > 0" class="pending-effects">
-      <div class="pending-head">
-        <button type="button" class="pending-toggle" @click="pendingCollapsed = !pendingCollapsed">
-          {{ pendingCollapsed ? '▸' : '▾' }} 待生效延迟效果（{{ pendingEffects.length }}）
-        </button>
-        <span class="pending-tip">
-          到期由先攻面板「下一位 / 新一轮」推进；可立即触发或撤回（撤回后可用撤销恢复）
-        </span>
-      </div>
-      <div v-if="!pendingCollapsed" class="pending-list">
-        <div v-for="rec in pendingEffects" :key="rec.id" class="pending-item">
-          <div class="pending-main">
-            <span class="pending-name">{{ pendingProgramName(rec) }}</span>
-            <span class="pending-meta">
-              {{ pendingCreatureName(rec.casterCode) }} → {{ pendingTargetNames(rec) }}
-            </span>
-            <span class="pending-remain">
-              剩余 {{ rec.remaining }} {{ rec.unit == 'turn' ? '个自身回合' : '轮' }}
-            </span>
-          </div>
-          <div class="pending-actions">
-            <button
-              type="button"
-              class="pending-btn"
-              title="立即执行该延迟效果（不扣 PP/次数、不触发 onEnemyCast，可撤销）"
-              @click="handleTriggerPending(rec)"
-            >
-              立即触发
-            </button>
-            <button
-              type="button"
-              class="pending-btn pending-btn-danger"
-              title="从延迟队列移除（不执行）；该操作会进入历史，可用撤销恢复"
-              @click="handleCancelPending(rec)"
-            >
-              撤回
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-
     <div class="spell-selector-panel">
       <div class="spell-selector-header">
         <div v-if="casterExpanded" class="spell-selector-main">
@@ -1891,6 +1782,40 @@ onUpdated(() => {
         </p>
 
         <div class="spell-header-actions">
+          <div class="cast-mode-switch" role="tablist" aria-label="结算方式">
+            <button
+              type="button"
+              role="tab"
+              class="cast-mode-btn"
+              :class="{ active: castMode === 'manual' }"
+              :aria-selected="castMode === 'manual'"
+              title="逐项配置与批量结算"
+              @click="castMode = 'manual'"
+            >
+              手动
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="cast-mode-btn"
+              :class="{ active: castMode === 'auto' }"
+              :aria-selected="castMode === 'auto'"
+              title="按招式程序自动推演并结算"
+              @click="castMode = 'auto'"
+            >
+              自动
+            </button>
+          </div>
+          <button
+            v-if="pendingEffects.length > 0"
+            type="button"
+            class="pending-jump-btn"
+            :class="{ 'pending-jump-btn--ready': pendingReadyCount > 0 }"
+            title="打开「后续效果 / 计时板」处理延迟效果与提醒卡片"
+            @click="openPendingPanel"
+          >
+            后续效果 {{ pendingEffects.length }}<span v-if="pendingReadyCount > 0">（{{ pendingReadyCount }}待处理）</span>
+          </button>
           <button
             class="w3-button spell-description-toggle"
             :class="{ active: showMoveDescription }"
@@ -2270,7 +2195,8 @@ onUpdated(() => {
     </div>
 
     <template v-if="castMode === 'manual'">
-    <div v-if="memory.attacker != null && currentMove().name.length > 0">
+    <div v-if="memory.attacker != null && currentMove().name.length > 0" class="manual-layout">
+      <div class="manual-main">
       <!-- 目标选择 -->
       <div v-if="hasPowerSelection()" class="target-picker">
         <div class="target-picker-head">
@@ -2683,30 +2609,29 @@ onUpdated(() => {
           </tbody>
         </table>
         </div>
-        <button
-          class="w3-button w3-red"
-          style="margin-top: 0.5em"
-          :disabled="settlementApplied || chargeBlocked"
-          @click="applyAllAttack"
-        >
-          {{ settlementApplied ? '已应用 ✓' : '全部应用' }}
-        </button>
-        <button
-          v-if="settlementApplied"
-          class="w3-button w3-light-gray"
-          style="margin-top: 0.5em; margin-left: 0.3em"
-          title="对相同目标与结果再次应用（不会重复扣 PP；若已重新填写本次消耗，则按新一次施法扣次数与冷却）"
-          @click="applyAllAttack"
-        >
-          再次应用
-        </button>
-        <button
-          class="w3-button w3-light-gray"
-          style="margin-top: 0.5em; margin-left: 0.3em"
-          @click="copyLogToClipboard"
-        >
-          复制到剪贴板
-        </button>
+        <div class="sticky-action-bar">
+          <button
+            class="w3-button w3-red"
+            :disabled="settlementApplied || chargeBlocked"
+            @click="applyAllAttack"
+          >
+            {{ settlementApplied ? '已应用 ✓' : '全部应用' }}
+          </button>
+          <button
+            v-if="settlementApplied"
+            class="w3-button w3-light-gray"
+            title="对相同目标与结果再次应用（不会重复扣 PP；若已重新填写本次消耗，则按新一次施法扣次数与冷却）"
+            @click="applyAllAttack"
+          >
+            再次应用
+          </button>
+          <button
+            class="w3-button w3-light-gray"
+            @click="copyLogToClipboard"
+          >
+            复制到剪贴板
+          </button>
+        </div>
       </div>
 
       <!-- ── 模式 2：治疗 / 护盾 ── -->
@@ -2825,35 +2750,34 @@ onUpdated(() => {
           </tbody>
         </table>
         </div>
-        <button
-          class="w3-button"
-          :class="healMode == 'heal' ? 'w3-green' : 'w3-blue'"
-          style="margin-top: 0.5em"
-          :disabled="settlementApplied || chargeBlocked"
-          @click="applyAllHeal(healMode)"
-        >
-          {{
-            settlementApplied
-              ? '已应用 ✓'
-              : '全部' + (healMode == 'heal' ? '治疗' : '护盾')
-          }}
-        </button>
-        <button
-          v-if="settlementApplied"
-          class="w3-button w3-light-gray"
-          style="margin-top: 0.5em; margin-left: 0.3em"
-          title="对相同目标与结果再次应用（不会重复扣 PP；若已重新填写本次消耗，则按新一次施法扣次数与冷却）"
-          @click="applyAllHeal(healMode)"
-        >
-          再次应用
-        </button>
-        <button
-          class="w3-button w3-light-gray"
-          style="margin-top: 0.5em; margin-left: 0.3em"
-          @click="copyLogToClipboard"
-        >
-          复制到剪贴板
-        </button>
+        <div class="sticky-action-bar">
+          <button
+            class="w3-button"
+            :class="healMode == 'heal' ? 'w3-green' : 'w3-blue'"
+            :disabled="settlementApplied || chargeBlocked"
+            @click="applyAllHeal(healMode)"
+          >
+            {{
+              settlementApplied
+                ? '已应用 ✓'
+                : '全部' + (healMode == 'heal' ? '治疗' : '护盾')
+            }}
+          </button>
+          <button
+            v-if="settlementApplied"
+            class="w3-button w3-light-gray"
+            title="对相同目标与结果再次应用（不会重复扣 PP；若已重新填写本次消耗，则按新一次施法扣次数与冷却）"
+            @click="applyAllHeal(healMode)"
+          >
+            再次应用
+          </button>
+          <button
+            class="w3-button w3-light-gray"
+            @click="copyLogToClipboard"
+          >
+            复制到剪贴板
+          </button>
+        </div>
       </div>
 
       <!-- ── 模式 3：状态 ── -->
@@ -2994,47 +2918,53 @@ onUpdated(() => {
           </tbody>
         </table>
         </div>
-        <button
-          class="w3-button"
-          :class="statusMode == 'damage' ? 'w3-red' : statusMode == 'heal' ? 'w3-green' : 'w3-blue'"
-          style="margin-top: 0.5em"
-          :disabled="settlementApplied || chargeBlocked"
-          @click="applyAllStatus(statusMode)"
-        >
-          {{
-            settlementApplied
-              ? '已应用 ✓'
-              : '全部' +
-                (statusMode == 'damage' ? '状态伤害' : statusMode == 'heal' ? '治疗' : '护盾')
-          }}
-        </button>
-        <button
-          v-if="settlementApplied"
-          class="w3-button w3-light-gray"
-          style="margin-top: 0.5em; margin-left: 0.3em"
-          title="对相同目标与结果再次应用（不会重复扣 PP；若已重新填写本次消耗，则按新一次施法扣次数与冷却）"
-          @click="applyAllStatus(statusMode)"
-        >
-          再次应用
-        </button>
-        <button
-          class="w3-button w3-light-gray"
-          style="margin-top: 0.5em; margin-left: 0.3em"
-          @click="copyLogToClipboard"
-        >
-          复制到剪贴板
-        </button>
+        <div class="sticky-action-bar">
+          <button
+            class="w3-button"
+            :class="statusMode == 'damage' ? 'w3-red' : statusMode == 'heal' ? 'w3-green' : 'w3-blue'"
+            :disabled="settlementApplied || chargeBlocked"
+            @click="applyAllStatus(statusMode)"
+          >
+            {{
+              settlementApplied
+                ? '已应用 ✓'
+                : '全部' +
+                  (statusMode == 'damage' ? '状态伤害' : statusMode == 'heal' ? '治疗' : '护盾')
+            }}
+          </button>
+          <button
+            v-if="settlementApplied"
+            class="w3-button w3-light-gray"
+            title="对相同目标与结果再次应用（不会重复扣 PP；若已重新填写本次消耗，则按新一次施法扣次数与冷却）"
+            @click="applyAllStatus(statusMode)"
+          >
+            再次应用
+          </button>
+          <button
+            class="w3-button w3-light-gray"
+            @click="copyLogToClipboard"
+          >
+            复制到剪贴板
+          </button>
+        </div>
+      </div>
       </div>
 
       <!-- 日志预览 -->
-      <div style="margin-top: 0.6em">
+      <aside class="manual-log-aside">
+        <div class="manual-log-head">
+          <span>战斗日志（可发给 PL）</span>
+          <button type="button" class="w3-button w3-tiny w3-light-gray" @click="copyLogToClipboard">
+            复制
+          </button>
+        </div>
         <textarea
           data-autosize
           :value="logText"
-          style="width: 100%; height: 6em; resize: vertical; box-sizing: border-box"
+          class="manual-log-textarea"
           readonly
         ></textarea>
-      </div>
+      </aside>
     </div>
 
     <div
@@ -3450,13 +3380,15 @@ onUpdated(() => {
 
 .spell-meta-strip {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
   align-items: center;
-  gap: 4px 0;
-  padding: 4px 8px;
+  gap: 2px 0;
+  padding: 3px 6px;
   border: 1px solid #e3e6ea;
   border-radius: 4px;
   background: #fff;
+  scrollbar-width: thin;
 }
 
 .spell-meta-item {
@@ -4166,6 +4098,105 @@ onUpdated(() => {
 
   .batch-group {
     flex-wrap: wrap;
+  }
+}
+
+.pending-jump-btn {
+  border: 1px solid var(--theme-border, #d9dde5);
+  background: var(--theme-bg-soft, #f5f6f8);
+  color: var(--theme-text, #242936);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pending-jump-btn:hover {
+  background: var(--theme-hover, #eef0f5);
+}
+
+.pending-jump-btn--ready {
+  border-color: var(--theme-warning-text, #c26d00);
+  background: var(--theme-warning-bg, #fff3cd);
+  color: var(--theme-warning-text, #9c5700);
+  font-weight: 600;
+}
+
+.manual-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  container-type: inline-size;
+}
+
+.manual-main {
+  min-width: 0;
+}
+
+.manual-log-aside {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px;
+  border: 1px solid var(--theme-border, #d9dde5);
+  border-radius: 8px;
+  background: var(--theme-bg-soft, #f5f6f8);
+}
+
+.manual-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--theme-text-muted, #687184);
+}
+
+.manual-log-textarea {
+  width: 100%;
+  min-height: 6em;
+  resize: vertical;
+  box-sizing: border-box;
+  border: 1px solid var(--theme-border, #d9dde5);
+  border-radius: 6px;
+  background: var(--theme-surface, #fff);
+  color: var(--theme-text, #242936);
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 6px 8px;
+}
+
+.sticky-action-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 0.55em;
+  padding: 7px 10px;
+  border-top: 1px solid var(--theme-border, #d9dde5);
+  background: var(--theme-surface, #fff);
+  box-shadow: 0 -2px 8px var(--theme-shadow, rgba(0, 0, 0, 0.08));
+}
+
+@container (min-width: 900px) {
+  .manual-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 280px;
+    align-items: start;
+    gap: 12px;
+  }
+
+  .manual-log-aside {
+    position: sticky;
+    top: 8px;
+  }
+
+  .manual-log-textarea {
+    min-height: 16em;
   }
 }
 </style>

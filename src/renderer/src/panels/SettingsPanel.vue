@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import pkg from '../../../../package.json'
 import {
   appSettings,
   appSettingsError,
@@ -9,6 +10,9 @@ import {
   setUiScale,
   uiScaleOptions
 } from '@renderer/appSettings'
+
+const repositoryUrl = 'https://github.com/windaoist/PMDnD-Calculator'
+const licenseUrl = `${repositoryUrl}/blob/main/LICENSE`
 
 function updateUiScale(event: Event): void {
   setUiScale((event.target as HTMLSelectElement).value)
@@ -93,6 +97,34 @@ function updateRenderScale(event: Event): void {
 
       <div v-if="appSettingsError" class="settings-error">{{ appSettingsError }}</div>
     </section>
+
+    <section class="settings-section about-section">
+      <header>
+        <h3>关于</h3>
+      </header>
+      <dl class="about-details">
+        <div>
+          <dt>应用</dt>
+          <dd>PMDnD计算器 · 版本 {{ pkg.version }}</dd>
+        </div>
+        <div>
+          <dt>作者</dt>
+          <dd>全体PMDnD贡献者</dd>
+        </div>
+        <div>
+          <dt>GitHub</dt>
+          <dd>
+            <a :href="repositoryUrl" target="_blank" rel="noreferrer">{{ repositoryUrl }}</a>
+          </dd>
+        </div>
+        <div>
+          <dt>许可证</dt>
+          <dd>
+            <a :href="licenseUrl" target="_blank" rel="noreferrer">AGPL-3.0</a>
+          </dd>
+        </div>
+      </dl>
+    </section>
   </div>
 </template>
 
@@ -101,10 +133,13 @@ function updateRenderScale(event: Event): void {
   height: 100%;
   overflow: auto;
   padding: 14px;
-  background: #fff;
-  color: #262626;
+  background: var(--theme-surface, #fff);
+  color: var(--theme-text, #262626);
   font-size: 14px;
   container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
 }
 
 .settings-section {
@@ -114,7 +149,7 @@ function updateRenderScale(event: Event): void {
 
 .settings-section header {
   padding-bottom: 8px;
-  border-bottom: 1px solid #dedede;
+  border-bottom: 1px solid var(--theme-border, #dedede);
 }
 
 .settings-section h3 {
@@ -202,6 +237,38 @@ function updateRenderScale(event: Event): void {
   border-left: 3px solid #c43d32;
   background: #fff2f0;
   color: #8d241c;
+}
+
+.about-details {
+  margin: 0;
+  font-size: 13px;
+}
+
+.about-details > div {
+  display: grid;
+  grid-template-columns: 4.5em minmax(0, 1fr);
+  gap: 0.75em;
+  padding: 0.45em 0;
+  border-bottom: 1px solid var(--theme-border, #e5e7eb);
+}
+
+.about-details > div:last-child {
+  border-bottom: 0;
+}
+
+.about-details dt {
+  font-weight: 600;
+  color: var(--theme-text-muted, #687184);
+}
+
+.about-details dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.about-details a {
+  color: var(--theme-accent, #2f5f9f);
 }
 
 @container (max-width: 420px) {

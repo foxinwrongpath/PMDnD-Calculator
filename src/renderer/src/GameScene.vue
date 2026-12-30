@@ -34,7 +34,9 @@ import MapCastPreview from './components/map/MapCastPreview.vue'
 import { useMapCasting } from './gameScene/useMapCasting'
 import { drawMapCastOverlay } from './gameScene/mapCastRendering'
 import ShortcutHelpDialog from './components/ShortcutHelpDialog.vue'
+import SaveManagerModal from './components/SaveManagerModal.vue'
 import CommandPalette from './components/CommandPalette.vue'
+import { sceneSettingsTab, toolboxTab } from './gameScene/panelTabs'
 import type { PaletteCommand } from './commandPalette'
 import type { SerializedDockview } from 'dockview-core'
 import { showToast } from './toast'
@@ -118,6 +120,7 @@ const openPanelIds = ref<ReadonlySet<string>>(new Set())
 const activePanelId = ref('')
 const calculatorHomeButtonLabel = '工作台首页'
 const shortcutHelpOpen = ref(false)
+const saveManagerOpen = ref(false)
 const paletteOpen = ref(false)
 
 // ── Dockview ──
@@ -812,13 +815,15 @@ function openFieldEditorForDrawing(idx: number): void {
   if (!drawing) return
   fieldEditMemory.value.selectedDrawingIdx = idx
   fieldEditMemory.value.loadFieldData(drawing.field)
-  openPanel('FieldEditPanel', 'panel-field-editor', '地图场地编辑', {})
+  sceneSettingsTab.value = 'field'
+  openPanel('SceneSettingsPanel', 'panel-scene-settings', '场景设置', { tab: 'field' })
 }
 
 function openFieldEditorForTemplate(): void {
   fieldEditMemory.value.selectedDrawingIdx = -1
   fieldEditMemory.value.bindNewDrawings = false
-  openPanel('FieldEditPanel', 'panel-field-editor', '地图场地编辑', {})
+  sceneSettingsTab.value = 'field'
+  openPanel('SceneSettingsPanel', 'panel-scene-settings', '场景设置', { tab: 'field' })
 }
 
 function maybeAttachFieldToNewDrawing<T extends { type: string; field?: unknown }>(drawing: T): T {
@@ -931,10 +936,7 @@ const menuGroups = computed(() => {
       label: '场景',
       items: [
         { label: '战术地图', shortcut: 'Ctrl/⌘+6', action: 'workspace-map' },
-        { label: '天气背景场地', action: 'panel-weather' },
-        { label: '地图场地编辑', action: 'panel-field-editor' },
-        { label: '背景设置', action: 'panel-background' },
-        { label: '资产管理', action: 'panel-assets' }
+        { label: '场景设置', action: 'panel-scene-settings' }
       ]
     },
     {
@@ -943,12 +945,7 @@ const menuGroups = computed(() => {
         { label: '招式库', action: 'panel-move-library' },
         { label: '招式编辑器', action: 'panel-move-editor' },
         { separator: true, label: '' },
-        { label: '日历', action: 'panel-calendar' },
-        { label: '休息', action: 'panel-rest' },
-        { label: '擒抱', action: 'panel-grapple' },
-        { label: '临时武器与坠落', action: 'panel-fall-damage' },
-        { label: '工匠装备打造', action: 'panel-crafting' },
-        { label: '种族值标准化', action: 'panel-race-stats' }
+        { label: '小工具', action: 'panel-toolbox' }
       ]
     },
     {
@@ -959,44 +956,10 @@ const menuGroups = computed(() => {
 })
 
 const footerGroups = computed(() => {
-  const slots = currentQuickSlots()
   return [
-    {
-      label: '存档',
-      items: [
-        { label: '存档到文件', action: 'save-dialog' },
-        { label: '从文件读取', action: 'load-dialog' },
-        { separator: true, label: '' },
-        {
-          label: '快速存档',
-          shortcut: 'F5',
-          children: slots.map((slot) => ({
-            label: quickSlotText(slot),
-            action: `quick-save-slot-${slot.slot}`
-          }))
-        },
-        {
-          label: '快速读取',
-          shortcut: 'F9',
-          children: slots.map((slot) => ({
-            label: quickSlotText(slot),
-            action: `quick-load-slot-${slot.slot}`,
-            disabled: !slot.exists
-          }))
-        },
-        {
-          label: '删除快速存档',
-          children: slots.map((slot) => ({
-            label: quickSlotText(slot),
-            action: `quick-delete-slot-${slot.slot}`,
-            disabled: !slot.exists
-          }))
-        }
-      ]
-    },
+    { label: '存档', action: 'save-manager-modal' },
     { label: '设置', action: 'panel-settings' },
-    { label: '快捷键帮助', shortcut: 'F1', action: 'shortcut-help' },
-    { label: '关于', action: 'panel-about' }
+    { label: '快捷键帮助', shortcut: 'F1', action: 'shortcut-help' }
   ]
 })
 
@@ -1329,6 +1292,11 @@ function handleMenuSelect(action: string): void {
     openPanel('SettingsPanel', 'panel-settings', '设置', {})
     return
   }
+  if (action == 'save-manager-modal') {
+    refreshQuickSaveSlots()
+    saveManagerOpen.value = true
+    return
+  }
   if (action == 'save-dialog') {
     saveToFile()
     return
@@ -1339,26 +1307,39 @@ function handleMenuSelect(action: string): void {
   }
   if (action == 'panel-characters') {
     openPanel('CharacterListPanel', 'panel-chars', '角色列表', {})
+  } else if (action == 'panel-scene-settings') {
+    openPanel('SceneSettingsPanel', 'panel-scene-settings', '场景设置', { tab: sceneSettingsTab.value })
   } else if (action == 'panel-weather') {
-    openPanel('WeatherFieldPanel', 'panel-weather', '天气背景场地', {})
+    sceneSettingsTab.value = 'weather'
+    openPanel('SceneSettingsPanel', 'panel-scene-settings', '场景设置', { tab: 'weather' })
   } else if (action == 'panel-field-editor') {
     openFieldEditorForTemplate()
   } else if (action == 'panel-assets') {
-    openPanel('AssetManagerPanel', 'panel-assets', '资产管理', {})
+    sceneSettingsTab.value = 'assets'
+    openPanel('SceneSettingsPanel', 'panel-scene-settings', '场景设置', { tab: 'assets' })
   } else if (action == 'panel-background') {
-    openPanel('BackgroundSettingsPanel', 'panel-background', '背景设置', {})
+    sceneSettingsTab.value = 'background'
+    openPanel('SceneSettingsPanel', 'panel-scene-settings', '场景设置', { tab: 'background' })
+  } else if (action == 'panel-toolbox') {
+    openPanel('ToolboxPanel', 'panel-toolbox', '小工具', { tab: toolboxTab.value })
   } else if (action == 'panel-calendar') {
-    openPanel('CalendarPanel', 'panel-calendar', '日历', {})
+    toolboxTab.value = 'calendar'
+    openPanel('ToolboxPanel', 'panel-toolbox', '小工具', { tab: 'calendar' })
   } else if (action == 'panel-fall-damage') {
-    openPanel('FallDamagePanel', 'panel-fall-damage', '临时武器与坠落', {})
+    toolboxTab.value = 'fall'
+    openPanel('ToolboxPanel', 'panel-toolbox', '小工具', { tab: 'fall' })
   } else if (action == 'panel-grapple') {
-    openPanel('GrapplePanel', 'panel-grapple', '擒抱', {})
+    toolboxTab.value = 'grapple'
+    openPanel('ToolboxPanel', 'panel-toolbox', '小工具', { tab: 'grapple' })
   } else if (action == 'panel-crafting') {
-    openPanel('CraftingPanel', 'panel-crafting', '工匠装备打造', {})
+    toolboxTab.value = 'crafting'
+    openPanel('ToolboxPanel', 'panel-toolbox', '小工具', { tab: 'crafting' })
   } else if (action == 'panel-rest') {
-    openPanel('RestPanel', 'panel-rest', '休息', {})
+    toolboxTab.value = 'rest'
+    openPanel('ToolboxPanel', 'panel-toolbox', '小工具', { tab: 'rest' })
   } else if (action == 'panel-race-stats') {
-    openPanel('RaceStatsPanel', 'panel-race-stats', '种族值标准化', {})
+    toolboxTab.value = 'race'
+    openPanel('ToolboxPanel', 'panel-toolbox', '小工具', { tab: 'race' })
   } else if (action == 'panel-reference') {
     openPanel('ReferencePanel', 'panel-reference', '查阅', {})
   } else if (action == 'panel-move-library') {
@@ -1368,7 +1349,7 @@ function handleMenuSelect(action: string): void {
   } else if (action == 'panel-pending') {
     openPanel('PendingEffectsPanel', 'panel-pending', '后续效果', {})
   } else if (action == 'panel-about') {
-    openPanel('AboutPanel', 'panel-about', '关于PMDnD计算器', {})
+    openPanel('SettingsPanel', 'panel-settings', '设置', {})
   } else if (action == 'panel-battle') {
     prepareBattlePanelFromCastingTargets()
     openPanel('BattlePanel', 'panel-battle', '伤害编辑', {})
@@ -4389,6 +4370,17 @@ provide('tacticalMapContext', {
     @select="handleMenuSelect"
   />
   <ShortcutHelpDialog :open="shortcutHelpOpen" @close="shortcutHelpOpen = false" />
+  <SaveManagerModal
+    :open="saveManagerOpen"
+    :slots="currentQuickSlots()"
+    :slot-label="quickSlotText"
+    @close="saveManagerOpen = false"
+    @save-file="saveToFile"
+    @load-file="loadFromFile"
+    @quick-save="saveQuickSlot"
+    @quick-load="loadQuickSlot"
+    @quick-delete="deleteQuickSlot"
+  />
 </template>
 
 <style scoped>

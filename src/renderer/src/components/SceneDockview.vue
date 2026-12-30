@@ -29,6 +29,8 @@ import ReferencePanel from '../panels/ReferencePanel.vue'
 import MoveLibraryPanel from '../panels/MoveLibraryPanel.vue'
 import MoveEditorPanel from '../panels/MoveEditorPanel.vue'
 import PendingEffectsPanel from '../panels/PendingEffectsPanel.vue'
+import SceneSettingsPanel from '../panels/SceneSettingsPanel.vue'
+import ToolboxPanel from '../panels/ToolboxPanel.vue'
 import DockviewPanelTab from './DockviewPanelTab.vue'
 
 const emit = defineEmits<{ ready: [event: DockviewReadyEvent] }>()
@@ -65,7 +67,9 @@ const dockviewComponents = {
   ReferencePanel,
   MoveLibraryPanel,
   MoveEditorPanel,
-  PendingEffectsPanel
+  PendingEffectsPanel,
+  SceneSettingsPanel,
+  ToolboxPanel
 }
 </script>
 
