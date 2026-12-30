@@ -83,6 +83,16 @@ export function findProgramById(id: string): MoveProgram | undefined {
   return userPrograms.value.find((p) => p.id == id) ?? BUILTIN_PROGRAMS.find((p) => p.id == id)
 }
 
+/** 按招式匹配招式库中的程序：优先匹配招式名，未命中时回退匹配招式原名（支持自定义法表改名招式） */
+export function findProgramForMove(move: { name: string; originName?: string }): MoveProgram | undefined {
+  const byName = allPrograms.value.find((p) => p.name == move.name)
+  if (byName) return byName
+  if (move.originName) {
+    return allPrograms.value.find((p) => p.name == move.originName)
+  }
+  return undefined
+}
+
 export function cloneProgram<T extends MoveProgram>(program: T): T {
   return deepClone(program)
 }

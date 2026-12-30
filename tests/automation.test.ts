@@ -20,7 +20,7 @@ import {
   sharedFunctions,
   upsertSharedFromCustomFn
 } from '../src/renderer/src/automation/functionLibrary'
-import { attachProgramToCreature } from '../src/renderer/src/automation/library'
+import { attachProgramToCreature, findProgramForMove } from '../src/renderer/src/automation/library'
 import { Creature } from '../src/renderer/src/model/Creature'
 import {
   Ability,
@@ -891,4 +891,12 @@ test('batch3: 攻击方反应钩子 onBeforeAttack(attackAdv) 与 onDealtCrit', 
   assert.equal(caster.vars['下次优势'], 0)
   assert.equal(caster.vars['已暴击加速'], true)
   assert.ok(res.trace.some((t) => t.includes('优势 1 层')))
+})
+
+test('library: findProgramForMove 支持通过 originName 匹配改名招式', () => {
+  const renamed = { name: '炽天龙舞', originName: '标准伤害' }
+  const found = findProgramForMove(renamed)
+  assert.ok(found, '应能通过招式原名匹配到内置招式')
+  assert.equal(found.name, '标准伤害')
+  assert.equal(findProgramForMove({ name: '完全不存在的招式' }), undefined)
 })

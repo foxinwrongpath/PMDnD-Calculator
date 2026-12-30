@@ -30,6 +30,9 @@ import {
 } from './model/GlobalMemory'
 import ContextMenu from './components/ContextMenu.vue'
 import ToastHost from './components/ToastHost.vue'
+import MapCastPreview from './components/map/MapCastPreview.vue'
+import { useMapCasting } from './gameScene/useMapCasting'
+import { drawMapCastOverlay } from './gameScene/mapCastRendering'
 import ShortcutHelpDialog from './components/ShortcutHelpDialog.vue'
 import CommandPalette from './components/CommandPalette.vue'
 import type { PaletteCommand } from './commandPalette'
@@ -191,6 +194,30 @@ const ctxMenuActions = computed<ContextMenuAction[]>(() => {
     { label: '详细信息', action: 'open-sheet' },
     { label: '', action: '', separator: true },
     { label: '攻击/施法', action: 'battle' },
+    {
+      label: '施放招式',
+      action: '',
+      disabled: !c || !c.moves.some((m) => m.inMemory == '是'),
+      badge: c ? String(c.moves.filter((m) => m.inMemory == '是').length) : undefined,
+      children: c
+        ? c.moves
+            .filter((m) => m.inMemory == '是')
+            .map((m) => {
+              const cd = Math.max(0, Math.floor(Number(m.cooldownLeft) || 0))
+              const outOfCharge = m.maxCharge > 0 && m.charge <= 0
+              const tags: string[] = []
+              if (m.auto) tags.push('⚡')
+              if (cd > 0) tags.push(`CD ${cd}`)
+              else if (m.maxCharge > 0) tags.push(`${m.charge}/${m.maxCharge}`)
+              return {
+                label: m.name,
+                action: `cast-move:${encodeURIComponent(m.name)}`,
+                badge: tags.length > 0 ? tags.join(' ') : undefined,
+                disabled: cd > 0 || outOfCharge
+              }
+            })
+        : []
+    },
     { label: '状态管理', action: 'status' },
     { label: '', action: '', separator: true },
     { label: `立绘大小：${Math.round(imageScale * 100)}%`, action: '', disabled: true },
@@ -337,6 +364,21 @@ function handleContextMenu(action: string): void {
       draw()
       return
     }
+  }
+
+  if (action.startsWith('cast-move:')) {
+    const moveName = decodeURIComponent(action.slice('cast-move:'.length))
+    battleMemory.value.attacker = null
+    battleMemory.value.defender = null
+    onChangeSelectedCreature(c.code())
+    moveMemory.value.selectedMove = moveName
+    const mv = c.getMove(moveName)
+    if (mv?.auto && mapCast.startCast(c.code(), moveName)) {
+      return
+    }
+    openPanel('MultiTargetPanel', 'panel-multi', '施法', {})
+    showToast(`已预选招式「${moveName}」`, 'info')
+    return
   }
 
   switch (action) {
@@ -1461,6 +1503,36 @@ function loadBgFromDataUrl(): void {
   draw()
 }
 
+function findTokenAtWorld(wx: number, wy: number) {
+  const cs = mm.cellSize
+  const ox = mm.offsetX
+  const oy = mm.offsetY
+  for (let i = mm.tokens.length - 1; i >= 0; i--) {
+    const t = mm.tokens[i]
+    const c = creatureByCode.value.get(t.code)
+    const size = c ? Math.max(0.5, c.sizeAbility.size) : 1
+    const half = (size * cs) / 2
+    const cx = ox + t.x * cs
+    const cy = oy + t.y * cs
+    if (Math.abs(wx - cx) <= half && Math.abs(wy - cy) <= half) return t
+  }
+  return null
+}
+
+const mapCast = useMapCasting({
+  onRedraw: () => draw(),
+  onToast: (message, kind) => showToast(message, kind ?? 'info'),
+  onBeforeStart: () => {
+    drawMode.value = 'none'
+    closeContextMenu()
+  },
+  onOpenFullPanel: (code, moveName) => {
+    onChangeSelectedCreature(code)
+    moveMemory.value.selectedMove = moveName
+    openPanel('MultiTargetPanel', 'panel-multi', '施法', {})
+  }
+})
+
 // ── 绘制 ──
 let drawFrameId: number | null = null
 
@@ -2198,6 +2270,25 @@ function renderCanvas(): void {
     ctx.stroke()
     dashedLine(ctx, ox, oy, ox + cs, oy, '#0ff', (4 * rs) / s, [(16 * rs) / s, (8 * rs) / s])
   }
+
+  // 地图施法瞄准/范围预览层
+  if (mapCast.active.value) {
+    drawMapCastOverlay({
+      ctx,
+      ox,
+      oy,
+      cs,
+      rs,
+      viewScale: s,
+      tokens: mm.tokens,
+      casterCode: mapCast.casterCode.value,
+      program: mapCast.program.value,
+      selectedTargetCodes: mapCast.selectedTargetCodes.value,
+      hoverTokenCode: mapCast.hoverTokenCode.value,
+      hoverWorldPos: mapCast.hoverWorldPos.value,
+      state: mapCast.state.value
+    })
+  }
 }
 
 function finalizeSector(): void {
@@ -2681,6 +2772,11 @@ function openCanvasContextMenuAt(clientX: number, clientY: number): void {
 }
 
 function canvasContextMenu(e: MouseEvent): void {
+  if (mapCast.isAiming.value) {
+    e.preventDefault()
+    mapCast.cancel()
+    return
+  }
   e.preventDefault()
   e.stopPropagation()
   openCanvasContextMenuAt(e.clientX, e.clientY)
@@ -2888,6 +2984,19 @@ function canvasMouseDown(e: MouseEvent): void {
     return // 由 mouseUp（左键确认）或 contextMenu（右键取消）处理
   }
 
+  // 地图施法瞄准模式拦截
+  if (mapCast.isAiming.value) {
+    if (e.button == 2) {
+      mapCast.cancel()
+      return
+    }
+    if (e.button == 0) {
+      const hit = findTokenAtWorld(wx, wy)
+      mapCast.confirmTarget(hit?.code ?? null)
+      return
+    }
+  }
+
   // 右键取消绘制拖动
   if (e.button == 2 && dragMode == 'drawShape') {
     cancelPendingDrawing()
@@ -3067,6 +3176,18 @@ function canvasMouseDown(e: MouseEvent): void {
 }
 
 function canvasMouseMove(e: MouseEvent): void {
+  if (mapCast.isAiming.value && canvasRef.value) {
+    const rect = canvasRef.value.getBoundingClientRect()
+    const scaleX = canvasRef.value.width / rect.width
+    const scaleY = canvasRef.value.height / rect.height
+    const mx = (e.clientX - rect.left) * scaleX
+    const my = (e.clientY - rect.top) * scaleY
+    const wx = (mx - mm.viewX) / mm.viewScale
+    const wy = (my - mm.viewY) / mm.viewScale
+    const hit = findTokenAtWorld(wx, wy)
+    mapCast.updateHover({ x: wx, y: wy }, hit?.code ?? null)
+    return
+  }
   const canvas0 = canvasRef.value
   if (canvas0) {
     const rect0 = canvas0.getBoundingClientRect()
@@ -3589,6 +3710,11 @@ function onKeyDown(e: KeyboardEvent): void {
   }
 
   if (e.key == 'Escape') {
+    if (mapCast.active.value) {
+      e.preventDefault()
+      mapCast.cancel()
+      return
+    }
     if (paletteOpen.value) {
       e.preventDefault()
       paletteOpen.value = false
@@ -4229,6 +4355,21 @@ provide('tacticalMapContext', {
     class="context-menu-backdrop"
     @click="closeContextMenu"
     @contextmenu.prevent="closeContextMenu"
+  />
+  <MapCastPreview
+    v-if="mapCast.isPreview.value && mapCast.program.value"
+    :caster-name="mapCast.caster.value?.name() ?? mapCast.casterCode.value"
+    :move-name="mapCast.moveName.value"
+    :program="mapCast.program.value"
+    :plan="mapCast.plan.value"
+    :param-values="mapCast.paramValues.value"
+    :range-note="mapCast.rangeNote.value"
+    @confirm="mapCast.commit()"
+    @reroll="mapCast.rerollSeed()"
+    @reaim="mapCast.backToAiming()"
+    @open-full="mapCast.openInFullPanel()"
+    @cancel="mapCast.cancel()"
+    @update-param="(k, v) => mapCast.updateParam(k, v)"
   />
   <ToastHost />
   <CommandPalette

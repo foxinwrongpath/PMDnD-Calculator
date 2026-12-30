@@ -6,6 +6,7 @@
   "author": "PMDnD全体贡献者",
   "scripts": {
     "generate:reference": "npm run generate:status-reference && npm run generate:common-mechanics",
+    "generate:move-prompt": "node scripts/build-move-prompt.mjs",
     "generate:status-reference": "node extend/script/build-status-reference.mjs",
     "generate:common-mechanics": "node extend/script/build-common-mechanics-reference.mjs",
     "format": "prettier --write .",

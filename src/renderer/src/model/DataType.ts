@@ -429,6 +429,8 @@ export class Move {
 
   /** 「自动招式」程序（纯 JSON，内嵌保存，读档不依赖招式库） */
   auto?: MoveProgram | null
+  /** 若该招式来自自动卡「自定义法表」且填写了「招式原名」，保留原名以便匹配内置自动招式 */
+  originName?: string
 
   constructor(
     inMemory: string = '',
