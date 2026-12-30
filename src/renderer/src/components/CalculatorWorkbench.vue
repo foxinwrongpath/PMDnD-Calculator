@@ -31,9 +31,10 @@ withDefaults(
 defineEmits<{ select: [action: string] }>()
 
 const layoutPresets = [
-  { id: 'battle', label: '战斗布局', description: '先攻条 + 施法 + 角色列表', action: 'layout-battle' },
-  { id: 'prep', label: '备团布局', description: '角色列表 + 规则查阅', action: 'layout-prep' },
-  { id: 'map', label: '地图布局', description: '先攻条 + 战术地图', action: 'layout-map' }
+  { id: 'battle', label: '战斗布局', description: '先攻 + 施法 + 角色/后续效果', action: 'layout-battle' },
+  { id: 'prep', label: '备团布局', description: '角色 + 规则/场景/招式库', action: 'layout-prep' },
+  { id: 'map', label: '地图布局', description: '先攻 + 战术地图 + 后续/场景', action: 'layout-map' },
+  { id: 'author', label: '招式编写', description: '招式库 + 招式编辑器', action: 'layout-author' }
 ]
 
 function formatSaveTime(updatedAt?: number): string {
@@ -56,7 +57,7 @@ function formatFileSize(bytes: number): string {
 const primaryActions: WorkbenchAction[] = [
   {
     label: '施法',
-    description: '批量攻击、治疗与状态结算',
+    description: '手动/自动攻击、治疗与状态结算',
     action: 'panel-multi',
     accent: '#6d5bd0',
     shortcut: 'Ctrl/⌘+1'
@@ -83,38 +84,27 @@ const primaryActions: WorkbenchAction[] = [
     shortcut: 'Ctrl/⌘+4'
   },
   {
-    label: '伤害编辑',
-    description: '调整伤害组成、抗性与最终结果',
-    action: 'panel-battle',
-    accent: '#c85450',
-    shortcut: 'Ctrl/⌘+5'
+    label: '后续效果',
+    description: '延迟效果、一次性提醒与计时卡片',
+    action: 'panel-pending',
+    accent: '#d97706'
   },
   {
-    label: '状态管理',
-    description: '查看并修改角色状态与效果',
-    action: 'panel-status',
-    accent: '#7b5b8c'
+    label: '战术地图',
+    description: 'Token、迷雾、测距与右键快捷施法',
+    action: 'workspace-map',
+    accent: '#4c6ef5',
+    shortcut: 'Ctrl/⌘+6'
   }
 ]
 
 const ruleActions: WorkbenchAction[] = [
-  {
-    label: '临时武器与坠落',
-    description: '临时武器与坠落伤害结算',
-    action: 'panel-fall-damage',
-    accent: '#557a95'
-  },
-  { label: '擒抱', description: '擒抱相关结算', action: 'panel-grapple', accent: '#557a95' },
-  { label: '装备打造', description: '工匠装备打造', action: 'panel-crafting', accent: '#557a95' },
-  { label: '休息', description: '短休与长休结算', action: 'panel-rest', accent: '#557a95' },
-  { label: '种族值标准化', description: '种族值标准化', action: 'panel-race-stats', accent: '#557a95' },
-  {
-    label: '天气背景场地',
-    description: '天气、气候与全局场地环境',
-    action: 'panel-weather',
-    accent: '#557a95'
-  },
-  { label: '日历', description: '查看团内日期', action: 'panel-calendar', accent: '#557a95' }
+  { label: '状态管理', description: '查看并修改角色状态', action: 'panel-status' , accent: '#7b5b8c' },
+  { label: '伤害编辑', description: '旧版单目标伤害详算', action: 'panel-battle', accent: '#c85450' },
+  { label: '招式库', description: '浏览、绑定与导入自动招式', action: 'panel-move-library', accent: '#6d5bd0' },
+  { label: '场景设置', description: '天气、场地、背景与资产', action: 'panel-scene-settings', accent: '#298267' },
+  { label: '小工具', description: '休息、日历、擒抱、坠落、打造、种族值', action: 'panel-toolbox', accent: '#557a95' },
+  { label: '规则查阅', description: '状态与规则图鉴速查', action: 'panel-reference', accent: '#2176ae' }
 ]
 </script>
 
@@ -124,7 +114,7 @@ const ruleActions: WorkbenchAction[] = [
       <div>
         <p class="eyebrow">PMDnD · DM TOOLKIT</p>
         <h1>计算器工作台</h1>
-        <p class="intro">选择一个功能开始结算。所有工具会在当前工作区中以标签页打开。</p>
+        <p class="intro">选择一个功能开始结算，所有面板均可在工作区内拖动、停靠或分屏。</p>
       </div>
       <div class="session-summary" aria-label="当前存档摘要">
         <div><strong>{{ characterCount }}</strong><span>角色</span></div>
@@ -139,7 +129,7 @@ const ruleActions: WorkbenchAction[] = [
     <div class="quick-actions">
       <button type="button" class="search-launch" @click="$emit('select', 'command-palette')">
         <span class="search-launch-icon" aria-hidden="true">⌕</span>
-        <span class="search-launch-text">搜索面板、角色或操作…</span>
+        <span class="search-launch-text">搜索面板、角色、工具或操作…</span>
         <kbd>Ctrl/⌘+K</kbd>
       </button>
       <div class="quick-action-buttons">
@@ -147,10 +137,7 @@ const ruleActions: WorkbenchAction[] = [
         <button type="button" @click="$emit('select', 'quick-save-current')">
           快速存档 <kbd>F5</kbd>
         </button>
-        <button type="button" @click="$emit('select', 'save-dialog')">
-          存档到文件 <kbd>Ctrl/⌘+S</kbd>
-        </button>
-        <button type="button" @click="$emit('select', 'load-dialog')">读取存档</button>
+        <button type="button" @click="$emit('select', 'save-manager-modal')">存档管理</button>
       </div>
     </div>
 
@@ -248,8 +235,8 @@ const ruleActions: WorkbenchAction[] = [
     <section aria-labelledby="rule-tools-title">
       <div class="section-heading section-heading--compact">
         <div>
-          <p class="section-kicker">规则速查</p>
-          <h2 id="rule-tools-title">辅助计算</h2>
+          <p class="section-kicker">更多功能</p>
+          <h2 id="rule-tools-title">辅助与工具</h2>
         </div>
       </div>
       <div class="utility-grid">
@@ -258,24 +245,13 @@ const ruleActions: WorkbenchAction[] = [
           :key="item.action"
           type="button"
           class="utility-card"
+          :style="{ '--card-accent': item.accent }"
           @click="$emit('select', item.action)"
         >
           <span class="utility-title">{{ item.label }}</span>
           <span>{{ item.description }}</span>
         </button>
       </div>
-    </section>
-
-    <section class="map-accessory" aria-labelledby="map-title">
-      <div class="map-copy">
-        <p class="section-kicker">可选功能</p>
-        <h2 id="map-title">需要战术地图时再打开</h2>
-        <p>地图、Token、迷雾和测距仍完整保留，但不会占用日常计算器工作区。</p>
-      </div>
-      <button type="button" class="map-button" title="打开战术地图（Ctrl/⌘+6）" @click="$emit('select', 'workspace-map')">
-        打开地图
-        <span aria-hidden="true">↗</span>
-      </button>
     </section>
   </main>
 </template>
@@ -286,11 +262,9 @@ const ruleActions: WorkbenchAction[] = [
   inset: 0;
   z-index: 1;
   overflow: auto;
-  padding: clamp(28px, 5vw, 64px);
-  color: #172033;
-  background:
-    radial-gradient(circle at 90% 0%, rgba(102, 82, 190, 0.12), transparent 32%),
-    linear-gradient(145deg, #f8f9fc 0%, #f2f5f8 100%);
+  padding: clamp(20px, 3vw, 38px) clamp(20px, 4vw, 48px);
+  color: var(--theme-text, #172033);
+  background: var(--theme-bg, #f4f6fa);
   user-select: text;
 }
 
@@ -299,9 +273,10 @@ const ruleActions: WorkbenchAction[] = [
   inset: 0;
   content: '';
   pointer-events: none;
-  opacity: 0.32;
-  background-image: linear-gradient(rgba(37, 54, 78, 0.05) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(37, 54, 78, 0.05) 1px, transparent 1px);
+  opacity: 0.24;
+  background-image:
+    linear-gradient(var(--theme-border, rgba(37, 54, 78, 0.08)) 1px, transparent 1px),
+    linear-gradient(90deg, var(--theme-border, rgba(37, 54, 78, 0.08)) 1px, transparent 1px);
   background-size: 32px 32px;
 }
 
@@ -316,33 +291,43 @@ const ruleActions: WorkbenchAction[] = [
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 32px;
-  margin-bottom: 46px;
+  flex-wrap: wrap;
+  gap: 20px;
+  margin-bottom: 20px;
 }
 
-.eyebrow,
+.eyebrow {
+  margin: 0 0 4px;
+  color: var(--theme-accent, #6652be);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
 .empty-guide {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px 16px;
-  padding: 14px 16px;
-  border: 1px dashed var(--theme-accent);
+  margin-bottom: 18px;
+  padding: 12px 16px;
+  border: 1px dashed var(--theme-accent, #6652be);
   border-radius: 12px;
-  background: var(--theme-accent-soft);
+  background: var(--theme-accent-soft, rgba(102, 82, 190, 0.1));
 }
 
 .empty-guide strong {
   display: block;
   font-size: 14px;
-  color: var(--theme-text);
+  color: var(--theme-text, #172033);
 }
 
 .empty-guide p {
   margin: 4px 0 0;
   font-size: 12px;
-  color: var(--theme-text-muted);
+  color: var(--theme-text-muted, #647086);
 }
 
 .empty-guide-actions {
@@ -352,27 +337,27 @@ const ruleActions: WorkbenchAction[] = [
 }
 
 .empty-guide-actions button {
-  border: 1px solid var(--theme-border);
+  border: 1px solid var(--theme-border, #d9dde5);
   border-radius: 8px;
-  padding: 7px 14px;
-  background: var(--theme-surface);
-  color: var(--theme-text);
+  padding: 6px 13px;
+  background: var(--theme-surface, #fff);
+  color: var(--theme-text, #172033);
   font-size: 12px;
   cursor: pointer;
 }
 
 .empty-guide-actions .empty-guide-primary {
-  border-color: var(--theme-accent);
-  background: var(--theme-accent);
+  border-color: var(--theme-accent, #6652be);
+  background: var(--theme-accent, #6652be);
   color: #fff;
 }
 
 .section-kicker {
-  margin: 0 0 6px;
-  color: #6652be;
+  margin: 0 0 4px;
+  color: var(--theme-accent, #6652be);
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
 }
 
@@ -383,18 +368,18 @@ p {
 }
 
 h1 {
-  margin-bottom: 8px;
-  font-size: clamp(32px, 4vw, 52px);
+  margin-bottom: 6px;
+  font-size: clamp(26px, 3vw, 38px);
   font-weight: 720;
-  letter-spacing: -0.04em;
-  line-height: 1.05;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
 }
 
 .intro {
   max-width: 620px;
   margin-bottom: 0;
-  color: #647086;
-  font-size: 15px;
+  color: var(--theme-text-muted, #647086);
+  font-size: 13px;
 }
 
 .session-summary {
@@ -403,56 +388,56 @@ h1 {
   flex-wrap: wrap;
   gap: 1px;
   overflow: hidden;
-  border: 1px solid rgba(29, 42, 62, 0.1);
+  border: 1px solid var(--theme-border, #d9dde5);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.76);
-  box-shadow: 0 8px 30px rgba(29, 42, 62, 0.06);
+  background: var(--theme-surface, #fff);
+  box-shadow: 0 6px 20px var(--theme-shadow, rgba(29, 42, 62, 0.06));
 }
 
 .session-summary div {
   display: grid;
-  min-width: 96px;
-  padding: 12px 16px;
+  min-width: 90px;
+  padding: 10px 14px;
 }
 
 .session-summary div + div {
-  border-left: 1px solid rgba(29, 42, 62, 0.1);
+  border-left: 1px solid var(--theme-border, #e5e7eb);
 }
 
 .session-summary strong {
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 700;
 }
 
 .session-summary span {
-  color: #798397;
+  color: var(--theme-text-muted, #798397);
   font-size: 11px;
 }
 
 .summary-dirty {
-  color: #b45309;
+  color: var(--theme-warning-text, #b45309);
 }
 
 .quick-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin: -24px 0 26px;
+  gap: 10px;
+  margin-bottom: 18px;
   flex-wrap: wrap;
 }
 
 .search-launch {
   display: flex;
-  min-width: min(100%, 320px);
-  flex: 1 1 320px;
+  min-width: min(100%, 300px);
+  flex: 1 1 300px;
   align-items: center;
   gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid rgba(30, 45, 68, 0.14);
+  padding: 8px 12px;
+  border: 1px solid var(--theme-border, #d9dde5);
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.86);
-  color: #5b6577;
+  background: var(--theme-surface, #fff);
+  color: var(--theme-text-muted, #5b6577);
   font: inherit;
   font-size: 13px;
   text-align: left;
@@ -460,13 +445,12 @@ h1 {
 }
 
 .search-launch:hover {
-  border-color: rgba(102, 82, 190, 0.45);
-  background: #ffffff;
+  border-color: var(--theme-accent, #6652be);
 }
 
 .search-launch-icon {
-  color: #6652be;
-  font-size: 18px;
+  color: var(--theme-accent, #6652be);
+  font-size: 17px;
   line-height: 1;
 }
 
@@ -480,11 +464,11 @@ h1 {
 
 kbd {
   padding: 1px 6px;
-  border: 1px solid rgba(30, 45, 68, 0.14);
+  border: 1px solid var(--theme-border, #d9dde5);
   border-bottom-width: 2px;
   border-radius: 5px;
-  background: #f7f8fa;
-  color: #6b7486;
+  background: var(--theme-bg-soft, #f7f8fa);
+  color: var(--theme-text-muted, #6b7486);
   font-family: inherit;
   font-size: 10px;
   white-space: nowrap;
@@ -500,36 +484,35 @@ kbd {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 36px;
+  min-height: 34px;
   padding: 0 12px;
-  border: 1px solid rgba(30, 45, 68, 0.14);
+  border: 1px solid var(--theme-border, #d9dde5);
   border-radius: 9px;
-  background: rgba(255, 255, 255, 0.86);
-  color: #313b50;
+  background: var(--theme-surface, #fff);
+  color: var(--theme-text, #313b50);
   font: inherit;
   font-size: 12px;
   cursor: pointer;
 }
 
 .quick-action-buttons button:hover {
-  border-color: rgba(102, 82, 190, 0.45);
-  background: #ffffff;
-  color: #3f317f;
+  border-color: var(--theme-accent, #6652be);
+  color: var(--theme-accent, #6652be);
 }
 
 .workspace-strip {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr);
   gap: 12px;
-  margin-bottom: 30px;
+  margin-bottom: 22px;
 }
 
 .strip-panel {
   min-width: 0;
-  padding: 16px;
-  border: 1px solid rgba(30, 45, 68, 0.1);
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.78);
+  padding: 14px;
+  border: 1px solid var(--theme-border, #d9dde5);
+  border-radius: 12px;
+  background: var(--theme-surface, #fff);
 }
 
 .strip-heading {
@@ -547,24 +530,24 @@ kbd {
 }
 
 .strip-heading span {
-  color: #8992a3;
+  color: var(--theme-text-muted, #8992a3);
   font-size: 11px;
 }
 
 .layout-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
   gap: 8px;
 }
 
 .layout-card {
   display: grid;
   min-width: 0;
-  gap: 4px;
-  padding: 10px 12px;
-  border: 1px solid rgba(30, 45, 68, 0.12);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.8);
+  gap: 3px;
+  padding: 9px 11px;
+  border: 1px solid var(--theme-border, #d9dde5);
+  border-radius: 9px;
+  background: var(--theme-bg-soft, #f7f8fa);
   color: inherit;
   font: inherit;
   text-align: left;
@@ -572,14 +555,13 @@ kbd {
 }
 
 .layout-card:hover {
-  border-color: rgba(102, 82, 190, 0.45);
-  background: #ffffff;
+  border-color: var(--theme-accent, #6652be);
 }
 
 .layout-card.active {
-  border-color: #6652be;
-  background: #f1eefb;
-  box-shadow: inset 3px 0 #6652be;
+  border-color: var(--theme-accent, #6652be);
+  background: var(--theme-accent-soft, #f1eefb);
+  box-shadow: inset 3px 0 var(--theme-accent, #6652be);
 }
 
 .layout-card strong {
@@ -588,9 +570,9 @@ kbd {
 }
 
 .layout-card span {
-  color: #707b8f;
+  color: var(--theme-text-muted, #707b8f);
   font-size: 11px;
-  line-height: 1.45;
+  line-height: 1.4;
 }
 
 .recent-saves {
@@ -603,10 +585,10 @@ kbd {
   grid-template-columns: auto auto minmax(0, 1fr);
   align-items: center;
   gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid rgba(30, 45, 68, 0.1);
+  padding: 7px 10px;
+  border: 1px solid var(--theme-border, #d9dde5);
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.82);
+  background: var(--theme-bg-soft, #f7f8fa);
   color: inherit;
   font: inherit;
   font-size: 12px;
@@ -615,27 +597,26 @@ kbd {
 }
 
 .recent-save:hover {
-  border-color: rgba(102, 82, 190, 0.45);
-  background: #ffffff;
+  border-color: var(--theme-accent, #6652be);
 }
 
 .recent-save-slot {
   padding: 1px 7px;
   border-radius: 5px;
-  background: #ece9f8;
-  color: #493c88;
+  background: var(--theme-accent-soft, #ece9f8);
+  color: var(--theme-accent, #493c88);
   font-weight: 650;
 }
 
 .recent-save-time {
-  color: #313b50;
+  color: var(--theme-text, #313b50);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .recent-save-meta {
   overflow: hidden;
-  color: #798397;
+  color: var(--theme-text-muted, #798397);
   font-size: 11px;
   text-align: right;
   text-overflow: ellipsis;
@@ -644,114 +625,112 @@ kbd {
 
 .recent-empty {
   margin: 0;
-  color: #707b8f;
+  color: var(--theme-text-muted, #707b8f);
   font-size: 12px;
-  line-height: 1.7;
+  line-height: 1.65;
 }
 
 .section-heading {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 24px;
-  margin-bottom: 16px;
+  gap: 16px;
+  margin-bottom: 12px;
 }
 
 .section-heading--compact {
-  margin-top: 34px;
+  margin-top: 22px;
 }
 
-.section-heading h2,
-.map-copy h2 {
+.section-heading h2 {
   margin-bottom: 0;
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 680;
   letter-spacing: -0.02em;
 }
 
 .section-heading > span {
-  color: #8992a3;
+  color: var(--theme-text-muted, #8992a3);
   font-size: 12px;
 }
 
 .primary-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: 10px;
 }
 
 .tool-card {
   position: relative;
   display: flex;
   min-width: 0;
-  min-height: 112px;
+  min-height: 94px;
   align-items: flex-start;
-  gap: 14px;
-  padding: 20px;
+  gap: 12px;
+  padding: 16px;
   overflow: hidden;
   text-align: left;
-  border: 1px solid rgba(30, 45, 68, 0.1);
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid var(--theme-border, #d9dde5);
+  border-radius: 12px;
+  background: var(--theme-surface, #fff);
   color: inherit;
   cursor: pointer;
-  box-shadow: 0 7px 24px rgba(33, 46, 68, 0.045);
-  transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+  box-shadow: 0 5px 18px var(--theme-shadow, rgba(33, 46, 68, 0.045));
+  transition: transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
 }
 
 .tool-card:hover {
   transform: translateY(-2px);
-  border-color: color-mix(in srgb, var(--card-accent) 45%, transparent);
-  box-shadow: 0 12px 28px rgba(33, 46, 68, 0.1);
+  border-color: color-mix(in srgb, var(--card-accent) 55%, transparent);
+  box-shadow: 0 10px 24px var(--theme-shadow, rgba(33, 46, 68, 0.1));
 }
 
 .tool-card-mark {
-  width: 10px;
-  height: 34px;
+  width: 8px;
+  height: 30px;
   flex: 0 0 auto;
-  border-radius: 5px;
+  border-radius: 4px;
   background: var(--card-accent);
-  box-shadow: 0 5px 14px color-mix(in srgb, var(--card-accent) 28%, transparent);
 }
 
 .tool-card-content {
   display: grid;
   min-width: 0;
-  gap: 7px;
+  gap: 5px;
 }
 
 .tool-card-title,
 .utility-title {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 680;
 }
 
 .tool-card-description,
 .utility-card > span:last-child {
-  color: #707b8f;
+  color: var(--theme-text-muted, #707b8f);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.45;
 }
 
 .shortcut {
   position: absolute;
-  top: 12px;
-  right: 12px;
-  padding: 2px 6px;
-  border: 1px solid rgba(30, 45, 68, 0.1);
+  top: 10px;
+  right: 10px;
+  padding: 1px 6px;
+  border: 1px solid var(--theme-border, #d9dde5);
   border-radius: 5px;
-  color: #8b94a4;
-  background: #f7f8fa;
+  color: var(--theme-text-muted, #8b94a4);
+  background: var(--theme-bg-soft, #f7f8fa);
   font-size: 9px;
 }
 
 .tool-card-arrow {
   position: absolute;
-  right: 16px;
-  bottom: 11px;
+  right: 14px;
+  bottom: 9px;
   color: var(--card-accent);
-  font-size: 18px;
-  transition: transform 160ms ease;
+  font-size: 16px;
+  transition: transform 150ms ease;
 }
 
 .tool-card:hover .tool-card-arrow {
@@ -760,127 +739,45 @@ kbd {
 
 .utility-grid {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
   gap: 8px;
 }
 
 .utility-card {
   display: grid;
-  min-height: 76px;
+  min-height: 68px;
   align-content: center;
   gap: 3px;
-  padding: 12px;
+  padding: 11px 12px;
   text-align: left;
-  border: 1px solid rgba(30, 45, 68, 0.1);
+  border: 1px solid var(--theme-border, #d9dde5);
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.63);
+  background: var(--theme-surface, #fff);
   color: inherit;
   cursor: pointer;
 }
 
 .utility-card:hover {
-  border-color: rgba(85, 122, 149, 0.5);
-  background: #fff;
+  border-color: var(--card-accent, var(--theme-accent, #6652be));
 }
 
 .utility-title {
   font-size: 13px;
 }
 
-.map-accessory {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 30px;
-  margin-top: 38px;
-  padding: 24px 26px;
-  border: 1px solid rgba(68, 58, 122, 0.14);
-  border-radius: 16px;
-  background: linear-gradient(105deg, rgba(242, 239, 255, 0.94), rgba(255, 255, 255, 0.78));
-}
-
-.map-copy p:last-child {
-  margin: 7px 0 0;
-  color: #70798c;
-  font-size: 13px;
-}
-
-.map-button {
-  display: inline-flex;
-  min-width: 132px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 11px 15px;
-  border: 0;
-  border-radius: 9px;
-  background: #493c88;
-  color: #fff;
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
-  box-shadow: 0 8px 20px rgba(73, 60, 136, 0.2);
-}
-
-.map-button:hover {
-  background: #3d3274;
-}
-
-@media (max-width: 900px) {
-  .workbench-header {
-    align-items: stretch;
-    flex-direction: column;
-    gap: 16px;
-    margin-bottom: 28px;
-  }
-
-  .session-summary {
-    align-self: flex-start;
-  }
-
-  .quick-actions {
-    margin-top: -8px;
+@media (max-width: 960px) {
+  .workspace-strip {
+    grid-template-columns: 1fr;
   }
 
   .primary-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-
-  .utility-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .workspace-strip {
-    grid-template-columns: 1fr;
-  }
 }
 
-@media (max-width: 620px) {
-  .workbench-header,
-  .map-accessory {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .session-summary {
-    align-self: flex-start;
-  }
-
-  .quick-actions {
-    margin-top: -12px;
-  }
-
-  .layout-grid {
+@media (max-width: 600px) {
+  .primary-grid {
     grid-template-columns: 1fr;
-  }
-
-  .primary-grid,
-  .utility-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .section-heading > span {
-    display: none;
   }
 }
 </style>

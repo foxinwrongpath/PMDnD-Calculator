@@ -689,7 +689,7 @@ function togglePanel(
   openPanel(component, id, title, params)
 }
 
-type LayoutPresetId = 'battle' | 'prep' | 'map'
+type LayoutPresetId = 'battle' | 'prep' | 'map' | 'author'
 
 function saveDockLayoutSoon(): void {
   if (dockLayoutSaveTimer) window.clearTimeout(dockLayoutSaveTimer)
@@ -734,7 +734,7 @@ function addPanelAt(
   params: Record<string, unknown>,
   position?: {
     referencePanel: string
-    direction: 'left' | 'right' | 'above' | 'below'
+    direction: 'left' | 'right' | 'above' | 'below' | 'within'
   }
 ): void {
   const api = dockviewApi.value
@@ -758,6 +758,13 @@ function addPanelAt(
 function applyLayoutPreset(preset: LayoutPresetId): void {
   const api = dockviewApi.value
   if (!api) return
+  const hasEditor = api.panels.some((p) => p.id.startsWith('move-editor'))
+  if (
+    hasEditor &&
+    !window.confirm('切换布局预设会关闭当前打开的标签页（包括招式编辑器），确定继续吗？')
+  ) {
+    return
+  }
   if (!calculatorMode.value) setWorkspaceMode('calculator')
   panelRegistry.clear()
   api.clear()
@@ -772,9 +779,14 @@ function applyLayoutPreset(preset: LayoutPresetId): void {
       referencePanel: 'panel-multi',
       direction: 'right'
     })
+    addPanelAt('PendingEffectsPanel', 'panel-pending', '后续效果', {}, {
+      referencePanel: 'panel-chars',
+      direction: 'within'
+    })
+    api.getPanel('panel-chars')?.focus()
     api.getPanel('panel-multi')?.focus()
     nextTick(() => {
-      api.getPanel('panel-initiative')?.group.api.setSize({ height: 180 })
+      api.getPanel('panel-initiative')?.group.api.setSize({ height: 150 })
       api.getPanel('panel-chars')?.group.api.setSize({ width: 320 })
       fitCanvas()
     })
@@ -784,9 +796,27 @@ function applyLayoutPreset(preset: LayoutPresetId): void {
       referencePanel: 'panel-chars',
       direction: 'right'
     })
+    addPanelAt('SceneSettingsPanel', 'panel-scene-settings', '场景设置', { tab: sceneSettingsTab.value }, {
+      referencePanel: 'panel-reference',
+      direction: 'within'
+    })
+    addPanelAt('MoveLibraryPanel', 'panel-move-library', '招式库', {}, {
+      referencePanel: 'panel-reference',
+      direction: 'within'
+    })
     api.getPanel('panel-reference')?.focus()
     nextTick(() => {
       api.getPanel('panel-chars')?.group.api.setSize({ width: 340 })
+    })
+  } else if (preset == 'author') {
+    addPanelAt('MoveLibraryPanel', 'panel-move-library', '招式库', {})
+    addPanelAt('MoveEditorPanel', 'panel-move-editor', '招式编辑器', {}, {
+      referencePanel: 'panel-move-library',
+      direction: 'right'
+    })
+    api.getPanel('panel-move-editor')?.focus()
+    nextTick(() => {
+      api.getPanel('panel-move-library')?.group.api.setSize({ width: 300 })
     })
   } else {
     addPanelAt('InitiativePanel', 'panel-initiative', '先攻', {})
@@ -794,9 +824,19 @@ function applyLayoutPreset(preset: LayoutPresetId): void {
       referencePanel: 'panel-initiative',
       direction: 'below'
     })
+    addPanelAt('PendingEffectsPanel', 'panel-pending', '后续效果', {}, {
+      referencePanel: 'panel-map',
+      direction: 'right'
+    })
+    addPanelAt('SceneSettingsPanel', 'panel-scene-settings', '场景设置', { tab: sceneSettingsTab.value }, {
+      referencePanel: 'panel-pending',
+      direction: 'within'
+    })
+    api.getPanel('panel-pending')?.focus()
     api.getPanel('panel-map')?.focus()
     nextTick(() => {
       api.getPanel('panel-initiative')?.group.api.setSize({ height: 150 })
+      api.getPanel('panel-pending')?.group.api.setSize({ width: 300 })
       fitCanvas()
     })
   }
@@ -996,9 +1036,10 @@ const paletteCommands = computed<PaletteCommand[]>(() => {
   add('panel-settings', '设置', '操作')
   add('shortcut-help', '快捷键帮助', '操作', 'F1')
   add('panel-about', '关于', '操作')
-  add('layout-battle', '切换到战斗布局', '布局', undefined, '先攻 施法 角色列表')
-  add('layout-prep', '切换到备团布局', '布局', undefined, '角色列表 规则查阅')
-  add('layout-map', '切换到地图布局', '布局', undefined, '先攻 战术地图')
+  add('layout-battle', '切换到战斗布局', '布局', undefined, '先攻 施法 角色列表 后续效果')
+  add('layout-prep', '切换到备团布局', '布局', undefined, '角色列表 规则查阅 场景设置 招式库')
+  add('layout-map', '切换到地图布局', '布局', undefined, '先攻 战术地图 后续效果 场景设置')
+  add('layout-author', '切换到招式编写布局', '布局', undefined, '招式库 招式编辑器 自动')
   for (const creature of Creatures.value) {
     const encoded = encodeURIComponent(creature.code())
     add(`open-character:${encoded}`, `打开角色：${creature.name()}`, '角色', creature.code())
@@ -1208,7 +1249,12 @@ function handleMenuSelect(action: string): void {
     paletteOpen.value = true
     return
   }
-  if (action == 'layout-battle' || action == 'layout-prep' || action == 'layout-map') {
+  if (
+    action == 'layout-battle' ||
+    action == 'layout-prep' ||
+    action == 'layout-map' ||
+    action == 'layout-author'
+  ) {
     applyLayoutPreset(action.slice('layout-'.length) as LayoutPresetId)
     return
   }
