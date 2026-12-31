@@ -22,6 +22,12 @@ import {
 } from '@renderer/automation/turnLedger'
 import { showToast } from '@renderer/toast'
 import { setNextHistoryLabel } from '@renderer/automation/historyLabel'
+import {
+  FACTION_BG,
+  FACTION_COLOR,
+  groupInitiativeCreatures,
+  sortCreaturesByInitiative
+} from '@renderer/composables/initiativeHelpers'
 
 const thisCreatures = computed<Creature[]>(() => Creatures.value)
 const memory = ref<StatusMemory>(statusMemory.value)
@@ -75,19 +81,8 @@ const cardAreaHeight = ref(0)
 let panelResizeObserver: ResizeObserver | null = null
 let cardsResizeObserver: ResizeObserver | null = null
 
-const factionOrder: Record<string, number> = { 玩家: 0, 友方: 1, 中立: 2, 敌方: 3 }
-const factionColor: Record<string, string> = {
-  玩家: '#2196f3',
-  友方: '#4caf50',
-  中立: '#f9a825',
-  敌方: '#e53935'
-}
-const factionBg: Record<string, string> = {
-  玩家: 'rgba(179,217,255,0.9)',
-  友方: 'rgba(179,255,179,0.9)',
-  中立: 'rgba(255,233,179,0.9)',
-  敌方: 'rgba(255,179,179,0.9)'
-}
+const factionColor = FACTION_COLOR
+const factionBg = FACTION_BG
 
 const initiativeSignature = computed(() =>
   thisCreatures.value
@@ -97,25 +92,13 @@ const initiativeSignature = computed(() =>
 
 const initiativeList = computed<Creature[]>(() => {
   initiativeSignature.value
-  return [...thisCreatures.value].sort((a, b) => {
-    const diff = b.initiative() + b.tempInitiative - (a.initiative() + a.tempInitiative)
-    if (diff != 0) return diff
-    return (factionOrder[a.faction] ?? 4) - (factionOrder[b.faction] ?? 4)
-  })
+  return sortCreaturesByInitiative(thisCreatures.value)
 })
 
 /** 按当前分组模式（按角色 / 同阵营合并）划分的行动组 */
-const initiativeGroups = computed<Creature[][]>(() => {
-  const list = initiativeList.value
-  if (memory.value.initMode != 'grouped') return list.map((c) => [c])
-  const groups: Creature[][] = []
-  for (const c of list) {
-    const last = groups[groups.length - 1]
-    if (last && last[0].faction == c.faction) last.push(c)
-    else groups.push([c])
-  }
-  return groups
-})
+const initiativeGroups = computed<Creature[][]>(() =>
+  groupInitiativeCreatures(initiativeList.value, memory.value.initMode)
+)
 
 /** 当前选中角色所在的行动组序号（从 1 开始） */
 const currentGroupNumber = computed(() => {

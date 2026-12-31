@@ -24,7 +24,13 @@ import {
 import { createCreatureProxy } from './creatureProxy'
 import { buildZoneApi } from './runtimeZone'
 import { performSkillRoll, rollDiceExpr } from './runtimeChecks'
-import { creatureTokenDistance } from '../model/CreatureDistance'
+import {
+  calcReachDistance,
+  getCreatureFootprint,
+  getTokenElevation,
+  isPositionFree,
+  snapCoordToGrid
+} from './runtimeDisplace'
 import { ScriptError, isCreatureRef, toBool, toNumber, toText, type CreatureRef, type Value } from './values'
 import {
   REACTION_EVENTS,
@@ -1817,50 +1823,33 @@ class Runner {
     })
   }
 
-  /** 触及距离（米）：水平距离与高度差合成的 3D 距离 */
   private reachDistance(
     aToken: { x: number; y: number; elevation?: number },
     a: Creature,
     bToken: { x: number; y: number; elevation?: number },
     b: Creature
   ): number {
-    const horizontal = creatureTokenDistance(aToken, a, bToken, b)
-    const dz = this.tokenElevation(aToken) - this.tokenElevation(bToken)
-    return Math.hypot(horizontal, dz)
+    return calcReachDistance(aToken, a, bToken, b)
   }
 
   private tokenElevation(token: { elevation?: number } | undefined): number {
-    return Number(token?.elevation) || 0
+    return getTokenElevation(token)
   }
 
   private creatureFootprintOf(c: Creature): number {
-    const size = c.sizeAbility.size
-    return size < 1 ? 0.5 : Math.max(1, Math.floor(size))
+    return getCreatureFootprint(c)
   }
 
-  /** 与地图拖拽一致的网格吸附：1m 生物落在半格中心，2m 生物落在整数中心 */
   private snapToGrid(fp: number, val: number): number {
-    if (fp < 1) return Math.round((val - 0.25) * 2) / 2 + 0.25
-    if (fp % 2 == 1) return Math.round(val - 0.5) + 0.5
-    return Math.round(val)
+    return snapCoordToGrid(fp, val)
   }
 
   private tokenOfCreature(code: string) {
     return this.world.tokens.find((t) => t.code == code)
   }
 
-  /** 目标位置是否可站立：不与任何存活的其他生物棋子占地重叠 */
   private positionFree(x: number, y: number, fp: number, ignoreCode: string): boolean {
-    for (const c of this.world.creatures) {
-      if (c.code() == ignoreCode || c.currentHP <= 0) continue
-      const t = this.tokenOfCreature(c.code())
-      if (!t) continue
-      const ofp = this.creatureFootprintOf(c)
-      if (Math.abs(x - t.x) < (fp + ofp) / 2 - 1e-6 && Math.abs(y - t.y) < (fp + ofp) / 2 - 1e-6) {
-        return false
-      }
-    }
-    return true
+    return isPositionFree(this.world.creatures, this.world.tokens, x, y, fp, ignoreCode)
   }
 
   /** 触及范围（米）：棋子移动前后跨越该距离时触发 onEnterReach / onLeaveReach 被动 */
