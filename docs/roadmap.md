@@ -1,13 +1,13 @@
 # PMDnD Calculator 更新计划书（Roadmap）
 
-> 整理日期：2026-12-30  
-> 本文汇总截至 `feat/automation` 最新进展的**已完成里程碑**与**尚未实现 / 计划后续推进**的工作项，按优先级与主题分类。
+> 整理日期：2026-12-31  
+> 本文汇总截至 `feat/automation` 最新进展的**已完成里程碑**、**产品定位取舍**与**尚未实现 / 计划后续推进**的工作项，按优先级与主题分类。
 
 ---
 
 ## 一、已完成里程碑回顾
 
-- **自动招式引擎 v2**：纯 JS IR schema 2、Acorn AST 沙箱与全形态循环守卫、报错行列号定位、推演/提交同种子隔离、撤销标签、**29 项** headless 单元测试（`npm test`）及 GitHub Actions CI。
+- **自动招式引擎 v2**：纯 JS IR schema 2、Acorn AST 沙箱与全形态循环守卫、报错行列号定位、推演/提交同种子隔离、撤销标签、**38 项** headless 单元测试（`npm test`）及 GitHub Actions CI。
 - **编辑器体验**：CodeMirror 6（高亮/自动补全/lint）、参数化试算台（克隆隔离）、全局共享函数库（`.pfn.json`）、AI 编写手册自动生成（`npm run generate:move-prompt`），以及 `MoveLibraryPanel.vue` 一键复制 AI 编写提示词入口。
 - **规则扩展（三批全部落地）**：`attrMod` 完整战斗属性、`MoveMeta` 短休/长休次数、`bonusAction/bonus` 兼容与命名规范、`damage` 返回 `effectiveness/shieldAbsorbed`、冷却/次数/属性/抗性临时修改、攻击方反应钩子（`onBeforeAttack/onDealtCrit/attackAdv`）、生物只读扩展、`allCreatures/allies/enemies/getCreature`、`env.list()`、`randInt/pick/clamp/hint`。
 - **官方招式包与多环位工厂**：`catalog/factory.ts` 支持 `stacksByRing / pushByRing / hitsByRing / ringEffects / upcastBonus` 等多环位差异选项，`catalog/commonMoves.ts` 内置高频官方招式包；导入角色时自动按招式名或 `originName` 原名绑定。
@@ -18,7 +18,7 @@
 - **工作台首页与布局预设（`CalculatorWorkbench.vue` & `GameScene.vue`）**：修复 `.eyebrow` 虚线框 Bug、全面接入 `--theme-*` 暗色主题变量、补齐 `后续效果 / 战术地图 / 招式库 / 场景设置` 入口；升级 `战斗 / 备团 / 地图` 三个预设并新增 `招式编写` 预设，切布局前检测未关闭的 `招式编辑器` 给出确认提示。
 - **定位收敛与暗色主题巡检**：`BattlePanel.vue` 统一更名为「单目标详算」并增加说明条（精细拆解/手调覆盖）；`theme.css` 补齐 `Phase 4` 暗色规则（覆盖新版施法头部、下拉框、吸底栏、浮窗、战斗日志与徽标等）。
 - **架构拆分与测试扩充**：`DeclEditor.vue` 已完整拆分为 `MetaEditor`、`ParamsVarsEditor`、`StatusDefEditor`、`CustomFnEditor`（共享 `declEditor.css`）；抽离 `automation/runtimeEnv.ts` 与 `CardReader.parseCustomMoveOrigins()`；新增 `parseCustomMoveOrigins`、`useMapCasting` 状态机与 `runtimeEnv` 单元测试。
-- **战术地图阶段一 & 二**：右键二级「施放招式 ▸」快捷菜单、地图瞄准/范围预览、悬浮 `MapCastPreview` 一键结算与撤销。
+- **战术地图阶段一 & 二（精简实用版）**：右键二级「施放招式 ▸」快捷菜单、悬浮 `MapCastPreview` 一键结算与撤销；补齐圆/锥/直线/矩形/冲刺方向预览绘制（复用 `automation/geometry.ts`），新增可选 `aim` 瞄准元数据与 `ctx.aimDir / ctx.aimPoint / ctx.aimLength` 注入；拖拽移动超出剩余移动力线段标红、离开敌方 1.5m 触及范围借机预警；新增棋子高度（`H+3m`）、状态/专注角标及画布右上角全局环境角标。
 - **自动卡兼容**：`CardReader.ts` 读取 `自定义法表` 的 `招式原名`（`Move.originName`）及 `findProgramForMove()` 回退匹配。
 
 ---
@@ -33,11 +33,12 @@
 3. **导入校验与修复体验**
    - 导入 `.pmove.json` 时给出更友好的字段级修复建议。
 
-### B. 战术地图交互增强（按需推进）
-> 阶段三（底部 BG3 风格快捷动作栏 `TokenActionBar.vue`）**暂缓/不做**；后续仅按实际跑团需求考虑以下轻量化补充：
-1. **范围几何绘制完善**：在 `mapCastRendering.ts` 中补齐锥形 / 直线 / 矩形的预览形状绘制（目前仅绘制了 `inRange` 圆形），直接复用 `automation/geometry.ts`。
-2. **瞄准态悬浮信息**：在瞄准目标时，在棋子旁显示预计命中/优势/抗性倍率小徽章。
-3. **多目标点选**：允许在地图上 `Shift+点击` 连续勾选多个目标后进入预览卡片。
+### B. 战术地图交互（定位：DM 专用 + 截图发给 PL）
+> 鉴于计算器仅供 DM 操作、结果以截图形式分享给 PL，**明确不做**：底部 BG3 快捷动作栏 `TokenActionBar.vue`、伤害/治疗飘字与抖动动画、纯悬停视觉特效（悬停变暗/精细准星）、复杂折线寻路与障碍物碰撞。  
+> 已完成：圆/锥/直线/矩形/冲刺方向预览、`aim` 声明式瞄准与 `ctx.aimDir / ctx.aimPoint / ctx.aimLength` 注入、拖拽红线切分与 1.5m 借机预警、高度/状态/全局环境静态角标。  
+> 后续仅按实际跑团需求考虑：
+1. **官方招式包补充 `aim` 元数据**：为 `火焰轮`、`前方横扫` 等方向/范围招式补齐 `aim` 声明，实现免手输角度/坐标。
+2. **多目标点选**：允许在地图上 `Shift+点击` 连续勾选多个目标后进入预览卡片。
 
 ### C. 架构拆分与工程质量（持续演进）
 1. **超大 Vue 单体渐进拆分**

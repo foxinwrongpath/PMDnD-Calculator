@@ -6,6 +6,14 @@ import {
   extractScriptLocation
 } from '../src/renderer/src/automation/sandbox'
 import { isAllyOf, isEnemyOf, resolveAutoTargets } from '../src/renderer/src/automation/targeting'
+import {
+  buildAimDrawing,
+  calcAimAngleDeg,
+  findOpportunityLeavingCreatures,
+  formatElevationBadge,
+  formatEnvSummary,
+  splitSegmentAtDistance
+} from '../src/renderer/src/gameScene/mapOverlayHelpers'
 import { ScriptError } from '../src/renderer/src/automation/values'
 import { validateProgram } from '../src/renderer/src/automation/validate'
 import { BUILTIN_PROGRAMS } from '../src/renderer/src/automation/presets'
@@ -54,6 +62,7 @@ import {
   BattleAbility,
   ElemType,
   Profile,
+  Race,
   SizeAbility,
   Skill
 } from '../src/renderer/src/model/DataType'
@@ -1344,4 +1353,808 @@ test('onBeforeAttack: ignoreDis() 免疫传入与受击方附加的劣势并保�
   // 原先 adv 1 - dis 3 - 受击方 dis 2 = -4，免疫后应保留 adv 1（即优势 1 层，共掷 2d20 取高）
   assert.equal(res.rolls.length, 1)
   assert.match(res.rolls[0].detail, /优势|2d20|取高|D20/)
+})
+
+test('removeStatus 支持按层数扣减且不影响剩余层数', () => {
+  const caster = makeTestCreature('A', '施法者', '玩家')
+  const prog: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.remove-status-stacks',
+    name: '净化冥想',
+    params: [],
+    vars: [],
+    target: { mode: 'self' },
+    handlers: [
+      {
+        on: 'cast',
+        code: [
+          'status(caster, "灼伤", 15)',
+          'const d1 = removeStatus(caster, "灼伤", 10)',
+          'log("d1=" + d1, "left=" + caster.status("灼伤"))',
+          'const d2 = removeStatus(caster, "灼伤", 10)',
+          'log("d2=" + d2, "left2=" + caster.status("灼伤"))'
+        ].join('\n')
+      }
+    ]
+  }
+  const res = runProgram({
+    program: prog,
+    world: { creatures: [caster], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: [],
+    params: {},
+    moveName: '净化冥想',
+    powerIdx: 0,
+    moveKey: 'A::净化冥想',
+    seed: 1,
+    mapControl: false
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.deepEqual(res.logs, ['d1=10 left=5', 'd2=5 left2=0'])
+})
+
+test('damage opts 支持 hpFirst 与 hpFloor（含 linked）', () => {
+  const caster = makeTestCreature('A', '勇者', '玩家')
+  const enemy = makeTestCreature('B', '木桩', '敌方')
+  caster.battleLv = () => 50
+  caster.currentHP = 20
+  caster.tempHP = 50
+  enemy.currentHP = 100
+  enemy.tempHP = 50
+
+  const prog: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.damage-hpfirst-floor',
+    name: '舍身冲撞',
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    handlers: [
+      {
+        on: 'cast',
+        code: [
+          'damage(targets[0], 1000, { noAttackRoll: true, hpFirst: true, hpFloor: 5 })',
+          'damage(caster, 1000, { linked: true, hpFirst: true, hpFloor: 1 })'
+        ].join('\n')
+      }
+    ]
+  }
+  const res = runProgram({
+    program: prog,
+    world: { creatures: [caster, enemy], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: ['B'],
+    params: {},
+    moveName: '舍身冲撞',
+    powerIdx: 0,
+    moveKey: 'A::舍身冲撞',
+    seed: 1,
+    mapControl: false
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.equal(enemy.currentHP, 5)
+  assert.equal(enemy.tempHP, 50)
+  assert.equal(caster.currentHP, 1)
+  assert.equal(caster.tempHP, 50)
+})
+
+test('onBeforeAttack: attackModifier(delta) 修改伤害修正乘区', () => {
+  const caster = makeTestCreature('A', '剑舞者', '玩家')
+  const enemy = makeTestCreature('B', '目标', '敌方')
+  caster.battleLv = () => 50
+
+  const passive: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.atk-mod-passive',
+    name: '剑舞余韵',
+    params: [],
+    vars: [],
+    target: { mode: 'self' },
+    handlers: [{ on: 'onBeforeAttack', code: 'attackModifier(0.5)' }]
+  }
+  const strike: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.atk-mod-strike',
+    name: '斩击',
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    handlers: [
+      { on: 'cast', code: 'const r = damage(targets[0], 50, { noAttackRoll: true, modifier: 0.5 }); log("mod=" + r.modifier)' }
+    ]
+  }
+  assert.equal(attachProgramToCreature(passive, caster).ok, true)
+
+  const res = runProgram({
+    program: strike,
+    world: { creatures: [caster, enemy], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: ['B'],
+    params: {},
+    moveName: '斩击',
+    powerIdx: 0,
+    moveKey: 'A::斩击',
+    seed: 2,
+    mapControl: false
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.deepEqual(res.logs, ['mod=1'])
+})
+
+test('meta.maxChargeByRing 与 meta.chargeGroup 校验及共享扣减', () => {
+  const caster = makeTestCreature('A', '守卫', '玩家')
+  const p1: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.protect-1',
+    name: '守住',
+    meta: { ring: 1, maxChargeByRing: { '1': 1, '2': 2, '4': 3 }, chargeAt: '每短休', chargeGroup: 'protect' },
+    params: [],
+    vars: [],
+    target: { mode: 'self' },
+    handlers: [{ on: 'cast', code: 'log("ok")' }]
+  }
+  const p2: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.protect-2',
+    name: '广域防守',
+    meta: { ring: 2, maxChargeByRing: { '1': 1, '2': 2, '4': 3 }, chargeAt: '每短休', chargeGroup: 'protect' },
+    params: [],
+    vars: [],
+    target: { mode: 'self' },
+    handlers: [{ on: 'cast', code: 'log("ok2")' }]
+  }
+  assert.deepEqual(validateProgram(p1), [])
+  assert.deepEqual(validateProgram(p2), [])
+  assert.equal(attachProgramToCreature(p1, caster).ok, true)
+  assert.equal(attachProgramToCreature(p2, caster).ok, true)
+  assert.equal(caster.getMove('守住')?.maxCharge, 1)
+  assert.equal(caster.getMove('广域防守')?.maxCharge, 2)
+
+  // 施放守住应同时扣减同池的广域防守
+  const r1 = runProgram({
+    program: p1,
+    world: { creatures: [caster], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: [],
+    params: {},
+    moveName: '守住',
+    powerIdx: 0,
+    moveKey: 'A::守住',
+    seed: 1,
+    mapControl: false
+  })
+  assert.equal(r1.ok, true, r1.error)
+  assert.equal(caster.getMove('守住')?.charge, 0)
+  assert.equal(caster.getMove('广域防守')?.charge, 1)
+
+  // 池中守住已为 0，再次施放广域防守也应被阻止
+  const r2 = runProgram({
+    program: p2,
+    world: { creatures: [caster], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: [],
+    params: {},
+    moveName: '广域防守',
+    powerIdx: 0,
+    moveKey: 'A::广域防守',
+    seed: 2,
+    mapControl: false
+  })
+  assert.equal(r2.ok, false)
+  assert.match(r2.error ?? '', /共享次数池/)
+})
+
+test('raceLevel 与 castStat 只读上下文', () => {
+  const caster = makeTestCreature('A', '铁甲', '玩家')
+  caster.races.push(new Race('种族', '波士可多拉', 12, 1, 0, new Attribute(0, 0, 0, 0, 0, 0, 0), 0))
+  caster.races.push(new Race('职业', '战士', 6, 1, 0, new Attribute(0, 0, 0, 0, 0, 0, 0), 0))
+
+  const prog: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.race-level-cast-stat',
+    name: '铁壁',
+    params: [],
+    vars: [],
+    target: { mode: 'self' },
+    handlers: [{ on: 'cast', code: 'log("rl=" + caster.raceLevel, "cs=" + castStat)' }]
+  }
+  assert.equal(attachProgramToCreature(prog, caster).ok, true)
+  const mv = caster.getMove('铁壁')!
+  mv.castAbility = '体质'
+
+  const res = runProgram({
+    program: prog,
+    world: { creatures: [caster], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: [],
+    params: {},
+    moveName: '铁壁',
+    powerIdx: 0,
+    moveKey: 'A::铁壁',
+    seed: 1,
+    mapControl: false
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.deepEqual(res.logs, ['rl=12 cs=体质'])
+})
+
+test('D19/D8/D18: 内置状态倒地/隐形/窒息、attackTags 与 naturalFloor/naturalBonus', () => {
+  const caster = makeTestCreature('A', '武者', '玩家')
+  const enemy = makeTestCreature('B', '目标', '敌方')
+  caster.battleLv = () => 50
+
+  const watcher: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.tag-watcher',
+    name: '标签监听',
+    params: [],
+    vars: [],
+    target: { mode: 'self' },
+    handlers: [
+      { on: 'onBeforeAttack', code: 'log("tags=" + ctx.attackTags.join(","))' }
+    ]
+  }
+  const strike: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.d19-d8-d18',
+    name: '复合攻击',
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    handlers: [
+      {
+        on: 'cast',
+        code: [
+          'status(targets[0], "倒地", 1)',
+          'status(caster, "隐形", 1)',
+          'status(targets[0], "窒息", 2)',
+          'const r = damage(targets[0], 60, { tags: ["普通攻击", "近战"], naturalFloor: 15, naturalBonus: 2 })',
+          'log("nat>=" + (r.natural >= 15), "retTags=" + r.tags.join(","), "st=" + targets[0].status("窒息"))'
+        ].join('\n')
+      }
+    ]
+  }
+  assert.equal(attachProgramToCreature(watcher, caster).ok, true)
+
+  const res = runProgram({
+    program: strike,
+    world: { creatures: [caster, enemy], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: ['B'],
+    params: {},
+    moveName: '复合攻击',
+    powerIdx: 0,
+    moveKey: 'A::复合攻击',
+    seed: 1,
+    mapControl: false
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.equal(enemy.status.stackOfStatus('倒地'), 1)
+  assert.equal(caster.status.stackOfStatus('隐形'), 1)
+  assert.equal(enemy.status.stackOfStatus('窒息'), 2)
+  assert.ok(res.logs.includes('tags=普通攻击,近战'))
+  assert.ok(res.logs.includes('nat>=true retTags=普通攻击,近战 st=2'))
+})
+
+test('D5: onConcentrationEnd 在主动结束与豁免失败时触发并带 reason', () => {
+  const caster = makeTestCreature('A', '法师', '玩家')
+  const watcher: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.conc-end',
+    name: '专注监听',
+    params: [],
+    vars: [],
+    target: { mode: 'self' },
+    handlers: [{ on: 'onConcentrationEnd', code: 'log("end=" + ctx.reason)' }]
+  }
+  const prog: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.conc-trigger',
+    name: '专注测试',
+    params: [],
+    vars: [],
+    target: { mode: 'self' },
+    handlers: [
+      {
+        on: 'cast',
+        code: [
+          'concentrate(caster)',
+          'endConcentrate(caster)',
+          'concentrate(caster)',
+          'concentrationSave(caster, 99999, 999)'
+        ].join('\n')
+      }
+    ]
+  }
+  assert.equal(attachProgramToCreature(watcher, caster).ok, true)
+  const res = runProgram({
+    program: prog,
+    world: { creatures: [caster], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: [],
+    params: {},
+    moveName: '专注测试',
+    powerIdx: 0,
+    moveKey: 'A::专注测试',
+    seed: 1,
+    mapControl: false
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.deepEqual(res.logs, ['end=voluntary', 'end=broken'])
+})
+
+test('D20/D29/D13: shield 威力公式、removeShield、weight 与 levelBaseOf', () => {
+  const caster = makeTestCreature('A', '重装', '玩家')
+  caster.sizeAbility.weight = 120
+  caster.getAttackAttributeByName = () => 150
+  caster.attributeChangeBase.pdef = 15
+  caster.attributeChange.pdef = 30
+
+  const prog: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.d20-d29-d13',
+    name: '护盾与属性',
+    params: [],
+    vars: [],
+    target: { mode: 'self' },
+    handlers: [
+      {
+        on: 'cast',
+        code: [
+          'const g = shield(caster, 80, { power: true, attack: "物防" })',
+          'const rm1 = removeShield(caster, 5)',
+          'const rm2 = removeShield(caster)',
+          'log("g>0=" + (g > 0), "rm1=" + rm1, "rm2=" + (rm2 === g - 5), "w=" + caster.weight, "lb=" + levelBaseOf(caster, "物防"))'
+        ].join('\n')
+      }
+    ]
+  }
+  const res = runProgram({
+    program: prog,
+    world: { creatures: [caster], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: [],
+    params: {},
+    moveName: '护盾与属性',
+    powerIdx: 0,
+    moveKey: 'A::护盾与属性',
+    seed: 1,
+    mapControl: false
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.equal(caster.tempHP, 0)
+  assert.deepEqual(res.logs, ['g>0=true rm1=5 rm2=true w=120 lb=15'])
+})
+
+test('D3: statusDamage、tickStatus（不扣层数）与 statusConvertCheck', () => {
+  const caster = makeTestCreature('A', '火法', '玩家')
+  const enemy = makeTestCreature('B', '靶子', '敌方')
+  enemy.battleLv = () => 50
+  enemy.currentHP = 500
+  enemy.getAttributeByName = () => 50
+
+  const prog: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.d3-status-damage',
+    name: '灼热结算',
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    handlers: [
+      {
+        on: 'cast',
+        code: [
+          'status(targets[0], "灼伤", 5)',
+          'const d1 = statusDamage(targets[0], 50, { type: "火" })',
+          'const d2 = tickStatus(targets[0], "灼伤")',
+          'const left = targets[0].status("灼伤")',
+          'const cv = statusConvertCheck(targets[0], "灼伤", "严重灼伤", { dc: 999 })',
+          'log("d1>0=" + (d1 > 0), "d2>0=" + (d2 > 0), "left=" + left, "conv=" + cv.converted, "plus=" + targets[0].status("严重灼伤"))'
+        ].join('\n')
+      }
+    ]
+  }
+  const res = runProgram({
+    program: prog,
+    world: { creatures: [caster, enemy], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: ['B'],
+    params: {},
+    moveName: '灼热结算',
+    powerIdx: 0,
+    moveKey: 'A::灼热结算',
+    seed: 1,
+    mapControl: false
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.deepEqual(res.logs, ['d1>0=true d2>0=true left=5 conv=true plus=1'])
+  assert.equal(enemy.status.stackOfStatus('灼伤'), 0)
+})
+
+test('D10/D12/D14/D2: source、removeStatusBySource、restore、tag、grapple 与 statusMdfMod', () => {
+  const caster = makeTestCreature('A', '角斗士', '玩家')
+  const enemy = makeTestCreature('B', '对手', '敌方')
+
+  const prog: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.d10-d12-d14-d2',
+    name: '状态综合',
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    statuses: [
+      {
+        name: '测试诅咒',
+        accumulate: false,
+        stack: 1,
+        lossOnTurn: 0,
+        lossOnHit: 0,
+        lossOnHeal: 0,
+        grandMdf: 0,
+        onAttackMdf: 0,
+        underAttackMdf: 0,
+        tags: ['诅咒']
+      }
+    ],
+    handlers: [
+      {
+        on: 'cast',
+        code: [
+          'statusMdfMod(targets[0], "中毒", 2)',
+          'const ps = status(targets[0], "中毒", 3)',
+          'const hasFrom = targets[0].hasStatusFrom("中毒", "状态综合")',
+          'status(targets[0], "测试诅咒", 1)',
+          'const rmTag = removeStatusByTag(targets[0], "诅咒")',
+          'grapple(targets[0], caster)',
+          'const gBy = grappledBy(targets[0])',
+          'releaseGrapple(targets[0])',
+          'const list1 = restoreableStatuses(targets[0], "次级").map(x => x.name)',
+          'const rmSrc = removeStatusBySource(targets[0], { move: "状态综合" }, 2)',
+          'const rmRest = restore(targets[0], "高等")',
+          'log("ps=" + ps, "hf=" + hasFrom, "rmTag=" + rmTag, "gBy=" + (gBy ? gBy.code : "none"), "l1=" + list1.includes("中毒"), "rmSrc=" + rmSrc, "rmRest>0=" + (rmRest > 0))'
+        ].join('\n')
+      }
+    ]
+  }
+  const res = runProgram({
+    program: prog,
+    world: { creatures: [caster, enemy], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: ['B'],
+    params: {},
+    moveName: '状态综合',
+    powerIdx: 0,
+    moveKey: 'A::状态综合',
+    seed: 1,
+    mapControl: false
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.deepEqual(res.logs, ['ps=5 hf=true rmTag=1 gBy=A l1=true rmSrc=2 rmRest>0=true'])
+  assert.equal(enemy.status.stackOfStatus('中毒'), 0)
+  assert.equal(enemy.status.stackOfStatus('擒抱'), 0)
+})
+
+test('D1/D4/D7: zone 持久区域、grantMove/revokeMove、restrictMoves 与 recentMoves', () => {
+  const caster = makeTestCreature('A', '阵法师', '玩家')
+  const enemy = makeTestCreature('B', '入侵者', '敌方')
+
+  const prog: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.d1-d4-d7',
+    name: '布阵',
+    params: [],
+    vars: [],
+    target: { mode: 'self' },
+    handlers: [
+      {
+        on: 'cast',
+        code: [
+          'zone.create({ name: "撒菱", center: { x: 0, y: 0 }, radius: 2, rounds: 5, maxPerOwner: 1 })',
+          'zone.create({ name: "撒菱", center: { x: 5, y: 0 }, radius: 2, rounds: 5, maxPerOwner: 1 })',
+          'zone.create({ name: "多片撒菱", center: { x: 20, y: 0 }, radius: 1, rounds: 5 })',
+          'zone.create({ name: "多片撒菱", center: { x: 5.5, y: 0 }, radius: 1, rounds: 5 })',
+          'const inB = zone.inZone(getCreature("B"), "撒菱")',
+          'const inMulti = zone.inZone(getCreature("B"), "多片撒菱")',
+          'const cnt = zone.list({ name: "撒菱" }).length',
+          'grantMove(caster, { name: "派生斩", ring: 3, power: 60, elemType: "钢" })',
+          'const hasPrep = caster.isPrepared("派生斩")',
+          'restrictMoves(caster, { allow: ["派生斩"], deny: "all", reason: "专注中" })',
+          'log("cnt=" + cnt, "inB=" + (inB && inMulti), "prep=" + hasPrep)'
+        ].join('\n')
+      }
+    ]
+  }
+  const blocked: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.blocked-move',
+    name: '被封招式',
+    params: [],
+    vars: [],
+    target: { mode: 'self' },
+    handlers: [{ on: 'cast', code: 'log("should not run")' }]
+  }
+  const world = {
+    creatures: [caster, enemy],
+    battleVars: {},
+    moveVars: {},
+    tokens: [
+      { code: 'A', x: 0, y: 0 },
+      { code: 'B', x: 5.5, y: 0 }
+    ],
+    env: new EnvMemory(),
+    zones: []
+  }
+  const res = runProgram({
+    program: prog,
+    world,
+    casterCode: 'A',
+    targetCodes: [],
+    params: {},
+    moveName: '布阵',
+    powerIdx: 0,
+    moveKey: 'A::布阵',
+    seed: 1,
+    mapControl: false
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.deepEqual(res.logs, ['cnt=1 inB=true prep=true'])
+  assert.equal(caster.recentMovesList?.length, 1)
+  assert.equal(caster.recentMovesList?.[0].name, '布阵')
+
+  // 被 restrictMoves 拦截
+  const resBlocked = runProgram({
+    program: blocked,
+    world,
+    casterCode: 'A',
+    targetCodes: [],
+    params: {},
+    moveName: '被封招式',
+    powerIdx: 0,
+    moveKey: 'A::被封招式',
+    seed: 2,
+    mapControl: false
+  })
+  assert.equal(resBlocked.ok, false)
+  assert.match(resBlocked.error ?? '', /限制使用/)
+})
+
+test('D25/D34/D40/D15/D31/D11/D51/D52/D32: 跨招式修正注入、反应屏蔽、伤害元数据、自动暴击与状态施加钩子', () => {
+  const caster = makeTestCreature('A', '刺客', '玩家')
+  const enemy = makeTestCreature('B', '守护者', '敌方')
+  caster.battleLv = () => 50
+  enemy.battleLv = () => 50
+  enemy.currentHP = 500
+  enemy.getAttributeByName = () => 50
+  caster.getAttackAttributeByName = () => 100
+
+  const preBlockProbe: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.preblock-probe',
+    name: '受击探测',
+    params: [],
+    vars: [],
+    target: { mode: 'self' },
+    handlers: [
+      { on: 'onAttacked', code: 'log("SHOULD_NOT_FIRE")' },
+      {
+        on: 'onDamaged',
+        code: 'log("meta=" + ctx.activeMoveName + "/" + ctx.damageType + "/" + ctx.damageDef + "/" + ctx.isStatusDamage)'
+      }
+    ]
+  }
+  const statusProbe: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.status-probe',
+    name: '状态探测',
+    params: [],
+    vars: [],
+    target: { mode: 'self' },
+    handlers: [{ on: 'onStatusApplied', code: 'log("applied=" + ctx.statusName + ":" + ctx.amount)' }]
+  }
+  const castProg: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.d25-d34-bundle',
+    name: '突袭',
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    statuses: [
+      {
+        name: '破绽状态',
+        accumulate: false,
+        stack: 1,
+        lossOnTurn: 0,
+        lossOnHit: 0,
+        lossOnHeal: 0,
+        grandMdf: 0,
+        onAttackMdf: 0,
+        underAttackMdf: 0,
+        autoCrit: true
+      }
+    ],
+    handlers: [
+      {
+        on: 'cast',
+        code: [
+          'setNoOpportunity(caster, true)',
+          'stabMod(caster, "恶", 50)',
+          'nextAttackMod(caster, { modifier: 0.5, critRollBonus: 4, noFumble: true, noPreAttackReactions: true })',
+          'status(targets[0], "破绽状态", 1)',
+          'const r = damage(targets[0], 60, { type: "恶" })',
+          'const fd = fallDamage(targets[0], 6)',
+          'const dc = concentrationDC(targets[0], 40)',
+          'const comps = moveComponents()',
+          'log("crit=" + r.crit, "stab=" + caster.stab("恶"), "fd>0=" + (fd > 0), "dc>0=" + (dc > 0), "hasV=" + (comps.V !== undefined), "ab=" + caster.ability("力量"))'
+        ].join('\n')
+      }
+    ]
+  }
+  assert.equal(attachProgramToCreature(preBlockProbe, enemy).ok, true)
+  assert.equal(attachProgramToCreature(statusProbe, enemy).ok, true)
+
+  const res = runProgram({
+    program: castProg,
+    world: { creatures: [caster, enemy], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: ['B'],
+    params: {},
+    moveName: '突袭',
+    powerIdx: 0,
+    moveKey: 'A::突袭',
+    seed: 3,
+    mapControl: false
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.equal(caster.noOpportunityMove, true)
+  assert.ok(!res.logs.includes('SHOULD_NOT_FIRE'))
+  assert.ok(res.logs.includes('applied=破绽状态:1'))
+  assert.ok(res.logs.includes('meta=突袭/恶/物防/false'))
+  assert.ok(res.logs.includes('crit=true stab=50 fd>0=true dc>0=true hasV=true ab=10'))
+  assert.equal(enemy.status.stackOfStatus('倒地'), 1)
+})
+
+test('D36/D38/D41/D56: StatusDef cannotMove / lockStats / cannotConcentrate / noHeal', () => {
+  const caster = makeTestCreature('A', '受术者', '玩家')
+  caster.currentHP = 50
+  const prog: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.status-flags',
+    name: '封锁',
+    params: [],
+    vars: [],
+    target: { mode: 'self' },
+    statuses: [
+      {
+        name: '全面封锁',
+        accumulate: false,
+        stack: 1,
+        lossOnTurn: 0,
+        lossOnHit: 0,
+        lossOnHeal: 0,
+        grandMdf: 0,
+        onAttackMdf: 0,
+        underAttackMdf: 0,
+        cannotMove: true,
+        lockStats: ['物攻'],
+        cannotConcentrate: true,
+        noHeal: true
+      }
+    ],
+    handlers: [
+      {
+        on: 'cast',
+        code: [
+          'status(caster, "全面封锁", 1)',
+          'const patk = levelMod(caster, "物攻", -20)',
+          'const h = heal(caster, 50)',
+          'concentrate(caster)',
+          'log("patk=" + patk, "h=" + h, "conc=" + caster.concentrating)'
+        ].join('\n')
+      }
+    ]
+  }
+  const res = runProgram({
+    program: prog,
+    world: { creatures: [caster], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: [],
+    params: {},
+    moveName: '封锁',
+    powerIdx: 0,
+    moveKey: 'A::封锁',
+    seed: 1,
+    mapControl: false
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.deepEqual(res.logs, ['patk=0 h=0 conc=false'])
+  assert.equal(caster.grandStatus().cannotMove, true)
+})
+
+test('mapOverlayHelpers: 移动红线切分、借机离开检测与角标格式化', () => {
+  const within = splitSegmentAtDistance({ x: 0, y: 0 }, { x: 3, y: 4 }, 6)
+  assert.equal(within.exceeded, false)
+  assert.equal(within.excessStart, null)
+  assert.deepEqual(within.reachableEnd, { x: 3, y: 4 })
+
+  const over = splitSegmentAtDistance({ x: 0, y: 0 }, { x: 10, y: 0 }, 4)
+  assert.equal(over.exceeded, true)
+  assert.deepEqual(over.reachableEnd, { x: 4, y: 0 })
+  assert.deepEqual(over.excessStart, { x: 4, y: 0 })
+  assert.deepEqual(over.excessEnd, { x: 10, y: 0 })
+
+  const mover = makeTestCreature('M', '主角', '玩家')
+  const enemy = makeTestCreature('E', '哥布林', '敌方')
+  const usedEnemy = makeTestCreature('U', '已借机敌', '敌方')
+  usedEnemy.opportunityMark = true
+  const ally = makeTestCreature('A', '队友', '友方')
+  const tokens = [
+    { code: 'M', x: 0, y: 0, elevation: 0 },
+    { code: 'E', x: 1, y: 0, elevation: 0 },
+    { code: 'U', x: 1, y: 0, elevation: 0 },
+    { code: 'A', x: 0, y: 1, elevation: 0 }
+  ]
+  const opp = findOpportunityLeavingCreatures(
+    'M',
+    mover,
+    { x: 0, y: 0 },
+    { x: 5, y: 0 },
+    tokens,
+    [mover, enemy, usedEnemy, ally]
+  )
+  assert.deepEqual(opp.map((c) => c.code()), ['E'])
+
+  assert.equal(calcAimAngleDeg({ x: 0, y: 0 }, { x: 0, y: 5 }), 90)
+  assert.equal(formatElevationBadge(0), '')
+  assert.equal(formatElevationBadge(3), 'H+3m')
+  assert.equal(formatElevationBadge(-2.5), 'H-2.5m')
+  assert.deepEqual(
+    formatEnvSummary({
+      weatherLayers: { 暴晒: 5, 下雨: 0 },
+      fieldLayers: { 电气场地: 3 },
+      surfaceLayers: {}
+    }),
+    ['暴晒 5', '电气场地 3']
+  )
+
+  const dash = buildAimDrawing({ shape: 'dash', range: 6, width: 1 }, { x: 0, y: 0 }, { x: 6, y: 0 })
+  assert.equal(dash?.type, 'polygon')
+  const cone = buildAimDrawing({ shape: 'cone', range: 5, angle: 60 }, { x: 0, y: 0 }, { x: 0, y: 5 })
+  assert.equal(cone?.type, 'cone')
+  assert.equal(cone?.angle, 60)
+})
+
+test('runtime: 注入 ctx.aimDir / ctx.aimPoint / ctx.aimLength', () => {
+  const caster = makeTestCreature('A', '喷火龙', '玩家')
+  const prog: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.aim-ctx',
+    name: '火焰轮',
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    aim: { shape: 'dash', range: 6, width: 1, side: 'enemy' },
+    handlers: [
+      {
+        on: 'cast',
+        code: 'log(ctx.aimDir, ctx.aimLength, ctx.aimPoint.x, ctx.aimPoint.y)'
+      }
+    ]
+  }
+  const res = runProgram({
+    program: prog,
+    world: { creatures: [caster], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: [],
+    params: {},
+    moveName: '火焰轮',
+    powerIdx: 0,
+    moveKey: 'A::火焰轮',
+    seed: 1,
+    mapControl: false,
+    aimDir: 90,
+    aimPoint: { x: 2, y: 5 },
+    aimLength: 6
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.deepEqual(res.logs, ['90 6 2 5'])
 })

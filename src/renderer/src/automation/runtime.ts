@@ -5,7 +5,8 @@
  * 走的是同一个 runProgram。
  */
 import type { Creature } from '../model/Creature'
-import { Move, Skill, damageTypeList } from '../model/DataType'
+import { Move, Skill, damageTypeList, type StatusSource } from '../model/DataType'
+import { getStatus } from '../model/Status'
 import {
   EnvMemory,
   envEffectIntensity,
@@ -42,7 +43,9 @@ export { isAllyOf, isEnemyOf, resolveAutoTargets, type ResolvedTargets }
 import { registerProgramStatuses } from './customStatus'
 import { fnArgNames, scriptArgNames } from './scriptScope'
 import {
+  getLevelBaseValue,
   getLevelValue,
+  getRestoreableStatuses,
   getVarValue,
   kernelApplyMoveCost,
   kernelAddCharge,
@@ -50,16 +53,30 @@ import {
   kernelAddType,
   kernelAttrMod,
   kernelCheckMoveCost,
+  kernelClearMoveRestriction,
   kernelDamage,
+  kernelGrantMove,
+  kernelGrapple,
   kernelHeal,
   kernelLevelMod,
+  kernelReleaseGrapple,
+  kernelRemoveShield,
   kernelRemoveStatus,
+  kernelRemoveStatusBySource,
+  kernelRemoveStatusByTag,
   kernelResource,
+  kernelRestore,
+  kernelRestrictMoves,
+  kernelRevokeMove,
   kernelSetCharge,
   kernelSetCooldown,
   kernelSetType,
   kernelShield,
+  kernelStabMod,
   kernelStatus,
+  kernelStatusDamage,
+  kernelStatusMdfMod,
+  kernelTickStatus,
   kernelTypeMdfMod,
   setVarValue,
   type DamageOptions,
@@ -72,6 +89,9 @@ import {
   type ReactionContext,
   type RollRecord,
   type RuntimeWorld,
+  type ShieldOptions,
+  type StatusDamageOptions,
+  type ZoneEntity,
   worldMapView
 } from './kernel'
 import { circleDrawing, coneDrawing, creatureInDrawing, lineDrawing, rectDrawing } from './geometry'
@@ -111,7 +131,11 @@ const EVENT_LABELS_FOR_ERROR: Record<string, string> = {
   onLeaveReach: '离开触及范围',
   onStatusExpire: '状态到期时',
   onDeath: '死亡时',
-  onRevive: '复活时'
+  onRevive: '复活时',
+  onConcentrationEnd: '专注结束时',
+  onAnyTurnStart: '任意生物回合开始时',
+  onRest: '休息结束时',
+  onStatusApplied: '获得状态时'
 }
 
 class Runner {
@@ -478,9 +502,11 @@ class Runner {
       else if (name == 'ring') out[name] = this.ring
       else if (name == 'baseRing') out[name] = this.baseRing
       else if (name == 'upcast') out[name] = this.upcast
+      else if (name == 'castStat') out[name] = this.move.castAbility || '无加成'
       else if (name == 'params') out[name] = this.params
       else if (name == 'vars') out[name] = this.varsProxy
       else if (name == 'env') out[name] = this.api.env
+      else if (name == 'zone') out[name] = this.api.zone
       else if (name in this.params) out[name] = this.params[name]
       else if (typeof this.api[name] == 'function') out[name] = this.api[name]
       else {
@@ -510,6 +536,14 @@ class Runner {
     def('moveName', () => self.reactionCtx?.moveName)
     def('distance', () => self.reactionCtx?.distance)
     def('statusName', () => self.reactionCtx?.statusName)
+    def('attackTags', () => [...(self.reactionCtx?.attackTags ?? [])])
+    def('reason', () => self.reactionCtx?.reason)
+    def('activeMoveName', () => self.reactionCtx?.activeMoveName ?? '')
+    def('damageType', () => self.reactionCtx?.damageType ?? '')
+    def('damageAspect', () => self.reactionCtx?.damageAspect ?? '')
+    def('damageDef', () => self.reactionCtx?.damageDef ?? '')
+    def('damageAttack', () => self.reactionCtx?.damageAttack ?? '')
+    def('isStatusDamage', () => Boolean(self.reactionCtx?.isStatusDamage))
     def('canceled', () => self.reactionCtx?.canceled ?? false)
     def('hit', () => self.lastDamage?.hit ?? false)
     def('crit', () => self.lastDamage?.crit ?? false)
@@ -526,6 +560,11 @@ class Runner {
     def('lastCheck', () => (self.lastCheck ? { ...self.lastCheck } : null))
     def('params', () => self.params)
     def('caster', () => self.creatureProxy(self.caster))
+    def('aimDir', () => self.input.aimDir ?? null)
+    def('aimPoint', () =>
+      self.input.aimPoint ? plain({ x: self.input.aimPoint.x, y: self.input.aimPoint.y }) : null
+    )
+    def('aimLength', () => self.input.aimLength ?? null)
     return obj
   }
 
@@ -730,6 +769,10 @@ class Runner {
   private setConcentrate(target: Creature, active: boolean, reason = ''): void {
     const before = Boolean(target.concentrating)
     if (before === active) return
+    if (active && target.grandStatus().cannotConcentrate) {
+      this.trace.push(`[专注] ${target.name()} 处于无法专注状态，无法进入专注`)
+      return
+    }
     target.concentrating = active
     this.diffs.push({
       kind: 'concentrate',
@@ -743,6 +786,20 @@ class Runner {
     this.trace.push(
       `[专注] ${target.name()} ${active ? '开始专注' : '结束专注'}${reason ? `（${reason}）` : ''}`
     )
+    if (before && !active) {
+      this.fireReactions(
+        'onConcentrationEnd',
+        {
+          event: 'onConcentrationEnd',
+          target,
+          attacker: this.caster,
+          reason: reason || 'voluntary',
+          canceled: false,
+          hpFirst: false
+        },
+        target
+      )
+    }
   }
 
   private doConcentrationSave(
@@ -756,7 +813,7 @@ class Runner {
     this.currentTarget = target
     const result = this.performRoll('save', target, '专注', dc)
     if (!result.ok) {
-      if (target.concentrating) this.setConcentrate(target, false, '专注豁免失败')
+      if (target.concentrating) this.setConcentrate(target, false, 'broken')
     } else if (target.concentrating) {
       this.trace.push(`[专注] ${target.name()} 维持专注（DC ${round2(dc)}）`)
     }
@@ -910,6 +967,15 @@ class Runner {
         ctx.ignoreDis = true
         this.trace.push(`[反应] ${owner}：本次攻击免疫所有劣势`)
       }
+    } else if (op == 'attackModifier') {
+      if (ctx.event != 'onBeforeAttack' && ctx.event != 'onAttacked') {
+        throw new ScriptError('本次攻击伤害修正（attackModifier）只能在「即将发起攻击 / 即将被攻击」事件中使用（掷骰前）')
+      }
+      const delta = toNumber(args[0] ?? 0)
+      if (delta !== 0) {
+        ctx.attackModifier = (ctx.attackModifier ?? 0) + delta
+        this.trace.push(`[反应] ${owner}：本次攻击伤害修正 ${delta >= 0 ? '+' : ''}${round2(delta)}`)
+      }
     } else if (op == 'modify') {
       const delta = toNumber(args[0])
       const before = ctx.amount ?? 0
@@ -982,19 +1048,49 @@ class Runner {
     def('currentPP', () => c.currentPP)
     def('maxPP', () => c.maxPP())
     def('lv', () => c.battleLv())
+    def('raceLevel', () =>
+      Math.floor(
+        c.contributingRaces().reduce((sum, r) => sum + (r.type == '种族' ? Number(r.lv) || 0 : 0), 0)
+      )
+    )
     def('faction', () => c.faction)
     def('species', () => c.profile?.species ?? '')
     def('gender', () => c.profile?.gender ?? '')
     def('size', () => c.sizeAbility?.size ?? 1)
+    def('weight', () => Number(c.sizeAbility?.weight) || 0)
+    def('totalWeight', () => c.totalWeight())
     def('concentrating', () => Boolean(c.concentrating))
     def('dead', () => c.currentHP <= 0)
     def('types', () => damageTypeList.filter((t) => c.typeStab(t) > 0))
     def('statuses', () =>
       (c.status?.status ?? [])
         .filter((s) => s.stack > 0)
-        .map((s) => plain({ name: s.name, stacks: s.stack }))
+        .map((s) =>
+          plain({
+            name: s.name,
+            stacks: s.stack,
+            tags: s.tags ? [...s.tags] : [],
+            source: s.source ? { ...s.source } : undefined
+          })
+        )
     )
     def('moves', () => (c.moves ?? []).map((m) => m.name))
+    def('preparedMoves', () =>
+      (c.moves ?? [])
+        .filter((m) => m.inMemory == '是')
+        .map((m) =>
+          plain({
+            name: m.name,
+            ring: m.ring,
+            elemType: m.elemType,
+            granted: Boolean(m.granted),
+            grantedBy: m.grantedBy ?? ''
+          })
+        )
+    )
+    def('recentMoves', () =>
+      (c.recentMovesList ?? []).map((r) => plain({ name: r.name, ring: r.ring }))
+    )
     def('hpRatio', () => (c.maxHP() > 0 ? c.currentHP / c.maxHP() : 0))
     def('x', () => this.tokenOfCreature(c.code())?.x)
     def('y', () => this.tokenOfCreature(c.code())?.y)
@@ -1016,9 +1112,23 @@ class Runner {
       },
       status: (name: unknown) => c.status.stackOfStatus(toText(name)),
       hasStatus: (name: unknown) => c.status.stackOfStatus(toText(name)) > 0,
+      hasStatusFrom: (name: unknown, moveOrCaster: unknown) => {
+        const s = c.status.findStatus(toText(name))
+        if (!s || s.stack <= 0 || !s.source) return false
+        const k = toText(moveOrCaster)
+        return s.source.moveName == k || s.source.casterCode == k
+      },
+      statusMdf: (name: unknown) => Number(c.statusMdfMap?.[toText(name)]) || 0,
       hasType: (elem: unknown) => c.typeStab(toText(elem)) > 0,
+      stab: (elem: unknown) => c.typeStab(toText(elem)) + (Number(c.stabMods?.[toText(elem)]) || 0),
+      ability: (name: unknown) => {
+        const idx = ['力量', '敏捷', '体质', '智力', '感知', '魅力'].indexOf(toText(name))
+        if (idx < 0) return 0
+        return Number(c.abilityBase.get(idx) + c.abilityBaseD.get(idx)) || 0
+      },
       typeMdf: (elem: unknown) => c.typeMdf(toText(elem)),
       hasMove: (name: unknown) => Boolean(c.getMove(toText(name))),
+      isPrepared: (name: unknown) => c.getMove(toText(name))?.inMemory == '是',
       attr: (name: unknown) => c.getAttributeByName(toText(name)),
       mod: (name: unknown) => c.getModifierByName(toText(name)),
       save: (name: unknown) => c.skillSave(toText(name)),
@@ -1118,7 +1228,16 @@ class Runner {
           noFumble: bool('noFumble', '无视大失败'),
           ignoreMissPenalty: bool('ignoreMissPenalty', '命中减值无效'),
           linked: bool('linked', '附伤'),
-          noAttackRoll: bool('noAttackRoll', '无需攻击掷骰')
+          noAttackRoll: bool('noAttackRoll', '无需攻击掷骰'),
+          hpFirst: bool('hpFirst', '优先扣血'),
+          hpFloor: num('hpFloor', 'HP下限'),
+          tags: Array.isArray(pick('tags', '标签'))
+            ? (pick('tags', '标签') as unknown[]).map((t) => String(t ?? '').trim()).filter(Boolean)
+            : undefined,
+          naturalFloor: num('naturalFloor', '自然值保底'),
+          naturalBonus: num('naturalBonus', '自然值加值'),
+          critRollBonus: num('critRollBonus', '暴击掷骰加值'),
+          noPreAttackReactions: bool('noPreAttackReactions', '屏蔽受击前反应')
         }
         let dmgAmount = toNumber(amount)
         this.currentTarget = c
@@ -1163,7 +1282,8 @@ class Runner {
           linked: outcome.linked,
           prevented: outcome.prevented,
           redirected: outcome.redirected,
-          attackCanceled: outcome.attackCanceled
+          attackCanceled: outcome.attackCanceled,
+          tags: outcome.tags ?? []
         })
       },
       save: (target: unknown, skill: unknown, opts?: unknown) => {
@@ -1197,26 +1317,172 @@ class Runner {
         this.currentTarget = c
         return kernelHeal(this.env, c, toNumber(amount), healOptionsFromJs(opts))
       },
-      shield: (target: unknown, amount: unknown, stack?: unknown) => {
+      shield: (target: unknown, amount: unknown, stackOrOpts?: unknown) => {
         const c = this.resolveApiTarget(target)
         this.currentTarget = c
-        return kernelShield(this.env, c, toNumber(amount), Boolean(stack))
+        if (stackOrOpts && typeof stackOrOpts == 'object') {
+          const o = stackOrOpts as Record<string, unknown>
+          const opts: ShieldOptions = {
+            stack: o.stack !== undefined ? Boolean(o.stack) : undefined,
+            power: o.power !== undefined ? Boolean(o.power) : undefined,
+            type: o.type !== undefined ? String(o.type) : undefined,
+            aspect: o.aspect !== undefined ? String(o.aspect) : undefined,
+            attack: o.attack !== undefined ? String(o.attack) : undefined,
+            mod: o.mod !== undefined ? String(o.mod) : undefined,
+            modifier: o.modifier !== undefined ? Number(o.modifier) : undefined
+          }
+          return kernelShield(this.env, c, toNumber(amount), opts)
+        }
+        return kernelShield(this.env, c, toNumber(amount), Boolean(stackOrOpts))
       },
-      status: (target: unknown, name: unknown, stacks?: unknown) => {
+      removeShield: (target: unknown, amount?: unknown) => {
         const c = this.resolveApiTarget(target)
         this.currentTarget = c
+        return kernelRemoveShield(
+          this.env,
+          c,
+          amount === undefined ? undefined : toNumber(amount)
+        )
+      },
+      status: (target: unknown, name: unknown, stacks?: unknown, opts?: unknown) => {
+        const c = this.resolveApiTarget(target)
+        this.currentTarget = c
+        let source: StatusSource | undefined
+        if (opts && typeof opts == 'object') {
+          const o = opts as Record<string, unknown>
+          if (o.source && typeof o.source == 'object') {
+            const so = o.source as Record<string, unknown>
+            source = {
+              casterCode: so.casterCode !== undefined ? String(so.casterCode) : undefined,
+              moveName: so.moveName !== undefined ? String(so.moveName) : undefined,
+              ring: so.ring !== undefined ? Number(so.ring) : undefined
+            }
+          }
+        }
         const result = kernelStatus(
           this.env,
           c,
           String(name ?? ''),
-          stacks === undefined ? undefined : toNumber(stacks)
+          stacks === undefined ? undefined : toNumber(stacks),
+          source ? { source } : undefined
         )
         return result.after
       },
-      removeStatus: (target: unknown, name?: unknown) => {
+      statusDamage: (target: unknown, power: unknown, opts?: unknown) => {
         const c = this.resolveApiTarget(target)
         this.currentTarget = c
-        return kernelRemoveStatus(this.env, c, name === undefined ? undefined : String(name))
+        const o = (opts && typeof opts == 'object' ? opts : {}) as Record<string, unknown>
+        const sdOpts: StatusDamageOptions = {
+          type: o.type !== undefined ? String(o.type) : undefined,
+          def: o.def !== undefined ? String(o.def) : undefined,
+          aspect: o.aspect !== undefined ? String(o.aspect) : undefined,
+          modifier: o.modifier !== undefined ? Number(o.modifier) : undefined,
+          hpFirst: o.hpFirst !== undefined ? Boolean(o.hpFirst) : undefined,
+          hpFloor: o.hpFloor !== undefined ? Number(o.hpFloor) : undefined
+        }
+        return kernelStatusDamage(this.env, c, toNumber(power), sdOpts)
+      },
+      tickStatus: (target: unknown, name: unknown, opts?: unknown) => {
+        const c = this.resolveApiTarget(target)
+        this.currentTarget = c
+        const o = (opts && typeof opts == 'object' ? opts : {}) as Record<string, unknown>
+        return kernelTickStatus(this.env, c, String(name ?? ''), {
+          modifier: o.modifier !== undefined ? Number(o.modifier) : undefined
+        })
+      },
+      statusConvertCheck: (target: unknown, from: unknown, to?: unknown, opts?: unknown) => {
+        const c = this.resolveApiTarget(target)
+        this.currentTarget = c
+        const fromName = String(from ?? '').trim()
+        const curStacks = c.status.stackOfStatus(fromName)
+        if (curStacks <= 0) return plain({ ok: true, converted: false, natural: 0, total: 0, dc: 0 })
+        const tpl = getStatus(fromName)
+        if (!tpl) throw new ScriptError(`未知状态 “${fromName}”`)
+        const o = (opts && typeof opts == 'object' ? opts : {}) as Record<string, unknown>
+        const toName = (to !== undefined && to !== null && String(to).trim() ? String(to).trim() : tpl.parentName).trim()
+        if (!toName) throw new ScriptError(`状态「${fromName}」没有默认的进阶持续型状态，请显式传入目标状态名`)
+        const skill = o.skill !== undefined ? String(o.skill) : tpl.parentSave || '体质'
+        const dc = o.dc !== undefined ? Number(o.dc) : curStacks + 15
+        const res = this.performRoll('save', c, skill, dc, o.adv !== undefined ? Number(o.adv) : undefined, o.dis !== undefined ? Number(o.dis) : undefined)
+        if (!res.ok) {
+          kernelRemoveStatus(this.env, c, fromName)
+          const toTpl = getStatus(toName)
+          const toStacks =
+            o.stacks !== undefined
+              ? Number(o.stacks)
+              : toTpl && toTpl.stack > 0
+                ? undefined
+                : 1
+          kernelStatus(this.env, c, toName, toStacks)
+          this.trace.push(`[状态转化] ${c.name()}：${fromName}（${curStacks}层）转化为「${toName}」`)
+          return plain({ ok: false, converted: true, natural: res.natural, total: res.total, dc: res.dc })
+        }
+        return plain({ ok: true, converted: false, natural: res.natural, total: res.total, dc: res.dc })
+      },
+      statusMdfMod: (target: unknown, statusName: unknown, delta: unknown) => {
+        const c = this.resolveApiTarget(target)
+        return kernelStatusMdfMod(this.env, c, String(statusName ?? ''), toNumber(delta)).after
+      },
+      removeStatusBySource: (target: unknown, filter: unknown, stacks?: unknown) => {
+        const c = this.resolveApiTarget(target)
+        this.currentTarget = c
+        const o = (filter && typeof filter == 'object' ? filter : {}) as Record<string, unknown>
+        return kernelRemoveStatusBySource(
+          this.env,
+          c,
+          {
+            name: o.name !== undefined ? String(o.name) : undefined,
+            caster: o.caster !== undefined ? String(o.caster) : undefined,
+            move: o.move !== undefined ? String(o.move) : undefined,
+            ring: o.ring !== undefined ? Number(o.ring) : undefined
+          },
+          stacks === undefined ? undefined : toNumber(stacks)
+        )
+      },
+      removeStatusByTag: (target: unknown, tag: unknown) => {
+        const c = this.resolveApiTarget(target)
+        this.currentTarget = c
+        return kernelRemoveStatusByTag(this.env, c, String(tag ?? ''))
+      },
+      restore: (target: unknown, tier: unknown) => {
+        const c = this.resolveApiTarget(target)
+        this.currentTarget = c
+        const t = typeof tier == 'number' ? tier : String(tier ?? '次级')
+        return kernelRestore(this.env, c, t)
+      },
+      restoreableStatuses: (target: unknown, tier: unknown) => {
+        const c = this.resolveApiTarget(target)
+        const t = typeof tier == 'number' ? tier : String(tier ?? '次级')
+        return getRestoreableStatuses(c, t).map((x) => plain(x))
+      },
+      grapple: (target: unknown, by?: unknown) => {
+        const c = this.resolveApiTarget(target)
+        const grappler = by === undefined || by === null ? this.caster : this.resolveApiTarget(by)
+        this.currentTarget = c
+        return kernelGrapple(this.env, c, grappler).after
+      },
+      releaseGrapple: (target: unknown) => {
+        const c = this.resolveApiTarget(target)
+        this.currentTarget = c
+        return kernelReleaseGrapple(this.env, c)
+      },
+      grappledBy: (target: unknown) => {
+        const c = this.resolveApiTarget(target)
+        const s = c.status.findStatus('擒抱')
+        const code = s?.stack && s.source?.casterCode ? s.source.casterCode : ''
+        if (!code) return null
+        const found = this.world.creatures.find((x) => x.code() == code)
+        return found ? this.creatureProxy(found) : null
+      },
+      removeStatus: (target: unknown, name?: unknown, stacks?: unknown) => {
+        const c = this.resolveApiTarget(target)
+        this.currentTarget = c
+        return kernelRemoveStatus(
+          this.env,
+          c,
+          name === undefined ? undefined : String(name),
+          stacks === undefined ? undefined : toNumber(stacks)
+        )
       },
       cleanse: (target: unknown) => {
         const c = this.resolveApiTarget(target)
@@ -1228,6 +1494,191 @@ class Runner {
         this.currentTarget = c
         kernelResource(this.env, c, String(res ?? ''), toNumber(delta))
       },
+      grantMove: (target: unknown, opts: unknown) => {
+        const c = this.resolveApiTarget(target)
+        const o = (opts && typeof opts == 'object' ? opts : {}) as Record<string, unknown>
+        return kernelGrantMove(this.env, c, {
+          name: String(o.name ?? ''),
+          ring: o.ring !== undefined ? Number(o.ring) : undefined,
+          power: o.power !== undefined ? Number(o.power) : undefined,
+          elemType: o.elemType !== undefined ? String(o.elemType) : undefined,
+          psType: o.psType !== undefined ? String(o.psType) : undefined,
+          costPP: o.costPP !== undefined ? Number(o.costPP) : undefined,
+          cooldown: o.cooldown !== undefined ? Number(o.cooldown) : undefined,
+          maxCharge: o.maxCharge !== undefined ? Number(o.maxCharge) : undefined,
+          chargeAt: o.chargeAt !== undefined ? String(o.chargeAt) : undefined,
+          program: o.program as MoveProgram | undefined,
+          replace: o.replace !== undefined ? Boolean(o.replace) : undefined
+        })
+      },
+      revokeMove: (target: unknown, nameOrFilter: unknown) => {
+        const c = this.resolveApiTarget(target)
+        if (typeof nameOrFilter == 'string') return kernelRevokeMove(this.env, c, nameOrFilter)
+        const o = (nameOrFilter && typeof nameOrFilter == 'object' ? nameOrFilter : {}) as Record<string, unknown>
+        return kernelRevokeMove(this.env, c, {
+          name: o.name !== undefined ? String(o.name) : undefined,
+          grantedBy: o.grantedBy !== undefined ? String(o.grantedBy) : undefined
+        })
+      },
+      restrictMoves: (target: unknown, opts: unknown) => {
+        const c = this.resolveApiTarget(target)
+        const o = (opts && typeof opts == 'object' ? opts : {}) as Record<string, unknown>
+        kernelRestrictMoves(this.env, c, {
+          allow: Array.isArray(o.allow) ? o.allow.map((x) => String(x)) : undefined,
+          deny: o.deny == 'all' ? 'all' : Array.isArray(o.deny) ? o.deny.map((x) => String(x)) : undefined,
+          reason: o.reason !== undefined ? String(o.reason) : undefined,
+          turns: o.turns !== undefined ? Number(o.turns) : undefined
+        })
+      },
+      clearMoveRestriction: (target: unknown) => {
+        const c = this.resolveApiTarget(target)
+        kernelClearMoveRestriction(this.env, c)
+      },
+      zone: Object.assign(Object.create(null) as Record<string, unknown>, {
+        create: (opts: unknown) => {
+          const o = (opts && typeof opts == 'object' ? opts : {}) as Record<string, unknown>
+          const name = String(o.name ?? '').trim() || this.input.program.name
+          const owner =
+            o.owner !== undefined && o.owner !== null
+              ? this.resolveApiTarget(o.owner)
+              : this.caster
+          const radius = Math.max(0, Number(o.radius) || 0)
+          const list = (this.world.zones ??= [])
+          if (o.maxPerOwner !== undefined) {
+            const cap = Math.max(1, Math.floor(Number(o.maxPerOwner) || 1))
+            const owned = list.filter((z) => z.ownerCode == owner.code() && z.name == name)
+            while (owned.length >= cap) {
+              const oldest = owned.shift()!
+              const idx = list.indexOf(oldest)
+              if (idx >= 0) list.splice(idx, 1)
+            }
+          }
+          let x: number | undefined
+          let y: number | undefined
+          let followCode: string | undefined
+          if (o.center && typeof o.center == 'object') {
+            const proxied = this.proxyMap.get(o.center as object)
+            if (proxied) {
+              followCode = proxied.code()
+            } else {
+              const co = o.center as Record<string, unknown>
+              if (co.x !== undefined) x = Number(co.x) || 0
+              if (co.y !== undefined) y = Number(co.y) || 0
+            }
+          } else if (typeof o.center == 'string') {
+            followCode = this.resolveApiTarget(o.center).code()
+          }
+          const rec: ZoneEntity = {
+            id: `zone-${this.input.seed}-${list.length + 1}`,
+            name,
+            ownerCode: owner.code(),
+            moveName: this.input.moveName || this.input.program.name,
+            x,
+            y,
+            followCode,
+            radius,
+            remaining:
+              o.rounds !== undefined
+                ? Math.max(0, Math.floor(Number(o.rounds) || 0))
+                : o.remaining !== undefined
+                  ? Math.max(0, Math.floor(Number(o.remaining) || 0))
+                  : undefined,
+            data: o.data && typeof o.data == 'object' ? { ...(o.data as Record<string, unknown>) } : undefined
+          }
+          list.push(rec)
+          this.trace.push(`[区域] 创建「${name}」（半径 ${radius}m，来源：${owner.name()}）`)
+          return plain(rec)
+        },
+        list: (filter?: unknown) => {
+          const list = this.world.zones ?? []
+          const f = (filter && typeof filter == 'object' ? filter : {}) as Record<string, unknown>
+          const ownerCode =
+            f.owner !== undefined && f.owner !== null
+              ? this.resolveApiTarget(f.owner).code()
+              : undefined
+          const name = f.name !== undefined ? String(f.name) : undefined
+          return list
+            .filter((z) => (!ownerCode || z.ownerCode == ownerCode) && (!name || z.name == name))
+            .map((z) => plain(z))
+        },
+        get: (idOrName: unknown) => {
+          const key = String(idOrName ?? '')
+          const found = (this.world.zones ?? []).find((z) => z.id == key || z.name == key)
+          return found ? plain(found) : null
+        },
+        remove: (idOrName: unknown, filter?: unknown) => {
+          const key = String(idOrName ?? '')
+          const list = this.world.zones
+          if (!list || list.length == 0) return 0
+          const f = (filter && typeof filter == 'object' ? filter : {}) as Record<string, unknown>
+          const ownerCode =
+            f.owner !== undefined && f.owner !== null
+              ? this.resolveApiTarget(f.owner).code()
+              : undefined
+          let removed = 0
+          for (let i = list.length - 1; i >= 0; i--) {
+            const z = list[i]
+            if ((z.id == key || z.name == key) && (!ownerCode || z.ownerCode == ownerCode)) {
+              list.splice(i, 1)
+              removed++
+            }
+          }
+          if (removed > 0) this.trace.push(`[区域] 移除「${key}」×${removed}`)
+          return removed
+        },
+        inZone: (target: unknown, idOrName: unknown) => {
+          const c = this.resolveApiTarget(target)
+          const key = String(idOrName ?? '')
+          const matches = (this.world.zones ?? []).filter(
+            (item) => item.id == key || item.name == key
+          )
+          if (matches.length == 0) return false
+          const tTok = this.tokenOfCreature(c.code())
+          if (!tTok) return false
+          return matches.some((z) => {
+            let cx = z.x ?? 0
+            let cy = z.y ?? 0
+            if (z.followCode) {
+              const fTok = this.tokenOfCreature(z.followCode)
+              if (!fTok) return false
+              cx = fTok.x
+              cy = fTok.y
+            }
+            return Math.hypot(tTok.x - cx, tTok.y - cy) <= z.radius + 1e-6
+          })
+        },
+        creaturesIn: (idOrName: unknown, side?: unknown) => {
+          const key = String(idOrName ?? '')
+          const matches = (this.world.zones ?? []).filter(
+            (item) => item.id == key || item.name == key
+          )
+          if (matches.length == 0) return []
+          const centers: { x: number; y: number; r: number }[] = []
+          for (const z of matches) {
+            if (z.followCode) {
+              const fTok = this.tokenOfCreature(z.followCode)
+              if (!fTok) continue
+              centers.push({ x: fTok.x, y: fTok.y, r: z.radius })
+            } else {
+              centers.push({ x: z.x ?? 0, y: z.y ?? 0, r: z.radius })
+            }
+          }
+          if (centers.length == 0) return []
+          const sideStr = this.parseSide(side)
+          return this.world.creatures
+            .filter((c) => {
+              if (c.currentHP <= 0) return false
+              if (sideStr == 'enemy' && !isEnemyOf(this.caster, c)) return false
+              if (sideStr == 'ally' && !isAllyOf(this.caster, c)) return false
+              if (sideStr == 'other' && c.code() == this.caster.code()) return false
+              const tok = this.tokenOfCreature(c.code())
+              return Boolean(
+                tok && centers.some((ct) => Math.hypot(tok.x - ct.x, tok.y - ct.y) <= ct.r + 1e-6)
+              )
+            })
+            .map((c) => this.creatureProxy(c))
+        }
+      }),
       setCooldown: (target: unknown, moveName: unknown, turns: unknown) => {
         const c = this.resolveApiTarget(target)
         return kernelSetCooldown(this.env, c, String(moveName ?? ''), toNumber(turns)).after
@@ -1253,6 +1704,67 @@ class Runner {
         const c = this.resolveApiTarget(target)
         kernelAddType(this.env, c, String(elem ?? ''))
       },
+      nextAttackMod: (target: unknown, opts: unknown) => {
+        const c = this.resolveApiTarget(target)
+        const o = (opts && typeof opts == 'object' ? opts : {}) as Record<string, unknown>
+        const list = (c.nextAttackMods ??= [])
+        list.push({
+          adv: o.adv !== undefined ? Number(o.adv) : undefined,
+          dis: o.dis !== undefined ? Number(o.dis) : undefined,
+          ignoreDis: o.ignoreDis !== undefined ? Boolean(o.ignoreDis) : undefined,
+          modifier: o.modifier !== undefined ? Number(o.modifier) : undefined,
+          naturalFloor: o.naturalFloor !== undefined ? Number(o.naturalFloor) : undefined,
+          naturalBonus: o.naturalBonus !== undefined ? Number(o.naturalBonus) : undefined,
+          critThreshold: o.critThreshold !== undefined ? Number(o.critThreshold) : undefined,
+          critRollBonus: o.critRollBonus !== undefined ? Number(o.critRollBonus) : undefined,
+          noFumble: o.noFumble !== undefined ? Boolean(o.noFumble) : undefined,
+          ignoreMissPenalty: o.ignoreMissPenalty !== undefined ? Boolean(o.ignoreMissPenalty) : undefined,
+          noPreAttackReactions:
+            o.noPreAttackReactions !== undefined ? Boolean(o.noPreAttackReactions) : undefined,
+          tags: Array.isArray(o.tags) ? o.tags.map((t) => String(t)) : undefined,
+          uses: Math.max(1, Math.floor(Number(o.uses ?? 1) || 1)),
+          label: o.label !== undefined ? String(o.label) : this.input.program.name
+        })
+        this.trace.push(`[修正注入] ${c.name()} 获得下一次攻击修正（剩余 ${Math.max(1, Math.floor(Number(o.uses ?? 1) || 1))} 次）`)
+      },
+      clearNextAttackMod: (target: unknown) => {
+        const c = this.resolveApiTarget(target)
+        c.nextAttackMods = []
+      },
+      stabMod: (target: unknown, elem: unknown, delta: unknown) => {
+        const c = this.resolveApiTarget(target)
+        return kernelStabMod(this.env, c, String(elem ?? ''), toNumber(delta)).after
+      },
+      setNoOpportunity: (target: unknown, active: unknown) => {
+        const c = this.resolveApiTarget(target)
+        c.noOpportunityMove = Boolean(active)
+      },
+      fallDamage: (target: unknown, heightMeters: unknown, opts?: unknown) => {
+        const c = this.resolveApiTarget(target)
+        const h = Math.max(0, Number(heightMeters) || 0)
+        const o = (opts && typeof opts == 'object' ? opts : {}) as Record<string, unknown>
+        const power = Math.round(h * 10)
+        const dealt = kernelStatusDamage(this.env, c, power, {
+          type: '一般',
+          def: '物防',
+          aspect: '钝击',
+          modifier: o.modifier !== undefined ? Number(o.modifier) : 0
+        })
+        if (o.prone !== false && h > 0) {
+          kernelStatus(this.env, c, '倒地', 1)
+        }
+        return dealt
+      },
+      concentrationDC: (target: unknown, damage: unknown) => {
+        const c = this.resolveApiTarget(target)
+        return c.concentrationSaveFromDamage(Math.max(0, Math.floor(Number(damage) || 0)))
+      },
+      moveComponents: () =>
+        plain({
+          V: this.move.V || '',
+          S: this.move.S || '',
+          M: this.move.M || ''
+        }),
       typeMdfMod: (target: unknown, elem: unknown, delta: unknown) => {
         const c = this.resolveApiTarget(target)
         return kernelTypeMdfMod(this.env, c, String(elem ?? ''), toNumber(delta)).after
@@ -1265,6 +1777,10 @@ class Runner {
       levelOf: (target: unknown, stat: unknown) => {
         const c = this.resolveApiTarget(target)
         return getLevelValue(c, String(stat ?? ''))
+      },
+      levelBaseOf: (target: unknown, stat: unknown) => {
+        const c = this.resolveApiTarget(target)
+        return getLevelBaseValue(c, String(stat ?? ''))
       },
       endTurn: () => {
         this.doEndTurn()
@@ -1452,8 +1968,12 @@ class Runner {
           )
       }),
       concentrate: (target: unknown) => this.setConcentrate(this.resolveApiTarget(target), true),
-      endConcentrate: (target: unknown) =>
-        this.setConcentrate(this.resolveApiTarget(target), false),
+      endConcentrate: (target: unknown, reason?: unknown) =>
+        this.setConcentrate(
+          this.resolveApiTarget(target),
+          false,
+          reason === undefined ? 'voluntary' : String(reason)
+        ),
       concentrationSave: (target: unknown, damage: unknown, dc?: unknown) => {
         const c = this.resolveApiTarget(target)
         return this.doConcentrationSave(
@@ -1502,6 +2022,8 @@ class Runner {
       attackDis: (layers?: unknown) =>
         this.applyReact('attackDis', [layers === undefined ? 1 : toNumber(layers)]),
       ignoreDis: () => this.applyReact('ignoreDis', []),
+      attackModifier: (delta?: unknown) =>
+        this.applyReact('attackModifier', [delta === undefined ? 0 : toNumber(delta)]),
       dice: (expr: unknown) => this.rollDice(String(expr ?? '1d6')),
       d20: () => 1 + Math.floor(this.rng() * 20),
       randInt: (min: unknown, max: unknown) => {
@@ -1633,7 +2155,7 @@ class Runner {
           w.owner
         )
       } else if (w.before <= ENTER_REACH_DISTANCE + 1e-6 && after > ENTER_REACH_DISTANCE + 1e-6) {
-        if (noOpportunity) continue
+        if (noOpportunity || mover.noOpportunityMove || mover.grandStatus().noOpportunity) continue
         if (w.owner.opportunityMark) continue
         this.fireReactions(
           'onLeaveReach',

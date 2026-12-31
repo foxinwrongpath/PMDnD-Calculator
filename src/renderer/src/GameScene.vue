@@ -33,6 +33,12 @@ import ToastHost from './components/ToastHost.vue'
 import MapCastPreview from './components/map/MapCastPreview.vue'
 import { useMapCasting } from './gameScene/useMapCasting'
 import { drawMapCastOverlay } from './gameScene/mapCastRendering'
+import {
+  findOpportunityLeavingCreatures,
+  formatElevationBadge,
+  formatEnvSummary,
+  splitSegmentAtDistance
+} from './gameScene/mapOverlayHelpers'
 import ShortcutHelpDialog from './components/ShortcutHelpDialog.vue'
 import SaveManagerModal from './components/SaveManagerModal.vue'
 import CommandPalette from './components/CommandPalette.vue'
@@ -1907,6 +1913,49 @@ function renderCanvas(): void {
         }
       }
     }
+
+    // 静态截图角标：高度层（H+3m）与状态/专注数量
+    if (!fastMode) {
+      const vs = mm.viewScale || 1
+      const tokenRef = mm.tokens.find((x) => x.code == td.code)
+      const elevLabel = formatElevationBadge(tokenRef?.elevation)
+      const badgeFs = Math.max(6, cs * 0.068) * 1.8
+      const padX = Math.max(3 / vs, badgeFs * 0.28)
+      const padY = Math.max(1.5 / vs, badgeFs * 0.16)
+      ctx.font = `bold ${badgeFs}px -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif`
+      if (elevLabel) {
+        const bw = ctx.measureText(elevLabel).width + padX * 2
+        const bh = badgeFs + padY * 2
+        const bx = td.cx + td.half - bw
+        const by = td.cy - td.half
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.78)'
+        ctx.fillRect(bx, by, bw, bh)
+        ctx.fillStyle = '#93c5fd'
+        ctx.textAlign = 'left'
+        ctx.textBaseline = 'top'
+        ctx.fillText(elevLabel, bx + padX, by + padY)
+      }
+      const statusCount = c.status.status.filter((st) => st.stack > 0 || !st.type).length
+      const statusBadge = c.concentrating
+        ? statusCount > 0
+          ? `专·${statusCount}态`
+          : '专注'
+        : statusCount > 0
+          ? `${statusCount}态`
+          : ''
+      if (statusBadge) {
+        const sw = ctx.measureText(statusBadge).width + padX * 2
+        const sh = badgeFs + padY * 2
+        const sx = td.cx - td.half
+        const sy = barY - sh - 2 / vs
+        ctx.fillStyle = c.concentrating ? 'rgba(102, 82, 190, 0.86)' : 'rgba(15, 23, 42, 0.78)'
+        ctx.fillRect(sx, sy, sw, sh)
+        ctx.fillStyle = '#fef08a'
+        ctx.textAlign = 'left'
+        ctx.textBaseline = 'top'
+        ctx.fillText(statusBadge, sx + padX, sy + padY)
+      }
+    }
   }
 
   // 当前正在编辑的多边形预览（draw 模式）
@@ -2237,23 +2286,81 @@ function renderCanvas(): void {
       dy = snapPrecision((myWorld - dragOriginY) / cs)
     }
     if (dx != 0 || dy != 0) {
+      let oppNames: string[] = []
       if (dragMode == 'token') {
-        const [lineStart, lineEnd] = autoAttackTarget
-          ? autoAttackPoints(autoAttackTarget)
-          : [
-              { x: dragTokenStartX, y: dragTokenStartY },
-              { x: dragTokenStartX + dx, y: dragTokenStartY + dy }
-            ]
-        dashedLine(
-          ctx,
-          ox + lineStart.x * cs,
-          oy + lineStart.y * cs,
-          ox + lineEnd.x * cs,
-          oy + lineEnd.y * cs,
-          '#fff',
-          2 / s,
-          [6 / s, 4 / s]
-        )
+        if (autoAttackTarget) {
+          const [lineStart, lineEnd] = autoAttackPoints(autoAttackTarget)
+          dashedLine(
+            ctx,
+            ox + lineStart.x * cs,
+            oy + lineStart.y * cs,
+            ox + lineEnd.x * cs,
+            oy + lineEnd.y * cs,
+            '#fff',
+            2 / s,
+            [6 / s, 4 / s]
+          )
+        } else {
+          const segStart = { x: dragTokenStartX, y: dragTokenStartY }
+          const segEnd = { x: dragTokenStartX + dx, y: dragTokenStartY + dy }
+          if (dragMoveCost) {
+            const split = splitSegmentAtDistance(segStart, segEnd, dragMoveStartPoints)
+            dashedLine(
+              ctx,
+              ox + segStart.x * cs,
+              oy + segStart.y * cs,
+              ox + split.reachableEnd.x * cs,
+              oy + split.reachableEnd.y * cs,
+              '#fff',
+              2 / s,
+              [6 / s, 4 / s]
+            )
+            if (split.exceeded && split.excessStart && split.excessEnd) {
+              dashedLine(
+                ctx,
+                ox + split.excessStart.x * cs,
+                oy + split.excessStart.y * cs,
+                ox + split.excessEnd.x * cs,
+                oy + split.excessEnd.y * cs,
+                '#ef4444',
+                2.5 / s,
+                [6 / s, 4 / s]
+              )
+            }
+          } else {
+            dashedLine(
+              ctx,
+              ox + segStart.x * cs,
+              oy + segStart.y * cs,
+              ox + segEnd.x * cs,
+              oy + segEnd.y * cs,
+              '#fff',
+              2 / s,
+              [6 / s, 4 / s]
+            )
+          }
+          const mover = creatureByCode.value.get(dragCode)
+          if (mover) {
+            const oppList = findOpportunityLeavingCreatures(
+              dragCode,
+              mover,
+              segStart,
+              segEnd,
+              mm.tokens,
+              Creatures.value
+            )
+            oppNames = oppList.map((o) => o.name())
+            if (oppNames.length > 0) {
+              ctx.save()
+              ctx.strokeStyle = '#ef4444'
+              ctx.lineWidth = Math.max(1.5, (2.5 * rs) / s)
+              ctx.beginPath()
+              ctx.arc(ox + segStart.x * cs, oy + segStart.y * cs, cs * 0.45, 0, Math.PI * 2)
+              ctx.stroke()
+              ctx.restore()
+            }
+          }
+        }
       }
       const dist = dragMode == 'token' ? Math.ceil(Math.hypot(dx, dy) * 100) / 100 : 0
       let text: string
@@ -2265,6 +2372,11 @@ function renderCanvas(): void {
           textBold = true
           textWarn = true
         }
+        if (oppNames.length > 0) {
+          text += ` · ⚠ 借机：${oppNames.join('、')}`
+          textBold = true
+          textWarn = true
+        }
       } else if (dragMode == 'token') {
         if (autoAttackTarget) {
           const attackDistance = autoAttackDistance(autoAttackTarget)
@@ -2272,6 +2384,11 @@ function renderCanvas(): void {
           textBold = true
         } else {
           text = `移动距离: ${dist.toFixed(2)}m`
+          if (oppNames.length > 0) {
+            text += ` · ⚠ 借机：${oppNames.join('、')}`
+            textBold = true
+            textWarn = true
+          }
         }
       } else {
         text = `Δx: ${dx.toFixed(2)}m  Δy: ${dy.toFixed(2)}m`
@@ -2322,13 +2439,42 @@ function renderCanvas(): void {
       rs,
       viewScale: s,
       tokens: mm.tokens,
+      creatures: Creatures.value,
       casterCode: mapCast.casterCode.value,
       program: mapCast.program.value,
       selectedTargetCodes: mapCast.selectedTargetCodes.value,
       hoverTokenCode: mapCast.hoverTokenCode.value,
       hoverWorldPos: mapCast.hoverWorldPos.value,
+      aimDir: mapCast.aimDir.value,
+      aimPoint: mapCast.aimPoint.value,
+      aimLength: mapCast.aimLength.value,
       state: mapCast.state.value
     })
+  }
+
+  // 全局环境角标（天气 / 场地 / 地表，固定屏幕右上角，便于截图发给 PL）
+  const envParts = formatEnvSummary(envMemory.value)
+  if (envParts.length > 0 && canvasRef.value) {
+    const label = `环境：${envParts.join(' · ')}`
+    const efs = Math.max(12, Math.round(12 * rs))
+    ctx.save()
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.font = `bold ${efs}px -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif`
+    const tw = ctx.measureText(label).width
+    const padX = 10 * rs
+    const padY = 5 * rs
+    const bx = canvasRef.value.width - tw - padX * 2 - 12 * rs
+    const by = 12 * rs
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.78)'
+    ctx.fillRect(bx, by, tw + padX * 2, efs + padY * 2)
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)'
+    ctx.lineWidth = Math.max(1, rs)
+    ctx.strokeRect(bx, by, tw + padX * 2, efs + padY * 2)
+    ctx.fillStyle = '#f8fafc'
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'top'
+    ctx.fillText(label, bx + padX, by + padY)
+    ctx.restore()
   }
 }
 
@@ -3033,7 +3179,8 @@ function canvasMouseDown(e: MouseEvent): void {
     }
     if (e.button == 0) {
       const hit = findTokenAtWorld(wx, wy)
-      mapCast.confirmTarget(hit?.code ?? null)
+      const gridPt = { x: (wx - mm.offsetX) / mm.cellSize, y: (wy - mm.offsetY) / mm.cellSize }
+      mapCast.confirmTarget(hit?.code ?? null, gridPt)
       return
     }
   }

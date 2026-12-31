@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import VueNumberInput from '@chenfengyuan/vue-number-input'
 import { stringHP } from '@renderer/utils'
 import Creatures, { Creature } from '@renderer/model/Creature'
+import { fireRestEvent } from '@renderer/automation/triggers'
 
 const thisCreatures = ref<Creature[]>(Creatures.value)
 let refreshKey = ref<number>(0)
@@ -57,6 +58,8 @@ function applyRestResult(): void {
       if (lastSetRest.value >= 100) m.cooldownLeft = 0
     }
   }
+  if (lastSetRest.value >= 100) fireRestEvent('long')
+  else if (lastSetRest.value >= 50) fireRestEvent('short')
   lastSetRest.value = 0
   refreshKey.value += 1
 }

@@ -1,8 +1,14 @@
 /**
  * 战术地图施法瞄准/范围预览 Canvas 绘制层。
+ * 复用 automation/geometry.ts 与 mapOverlayHelpers.ts 支持圆/锥/直线/矩形/冲刺方向预览。
  */
-import type { MapToken } from '../model/GlobalMemory'
+import type { Creature } from '../model/Creature'
+import type { MapDrawing, MapToken } from '../model/GlobalMemory'
+import { coneTrianglePoints } from '../model/DrawingGeometry'
+import { creatureInDrawing } from '../automation/geometry'
+import { isAllyOf } from '../automation/targeting'
 import type { MoveProgram } from '../automation/ir'
+import { buildAimDrawing, calcAimAngleDeg } from './mapOverlayHelpers'
 
 export interface MapCastOverlayOptions {
   ctx: CanvasRenderingContext2D
@@ -12,12 +18,91 @@ export interface MapCastOverlayOptions {
   rs: number
   viewScale: number
   tokens: MapToken[]
+  creatures?: Creature[]
   casterCode: string
   program: MoveProgram | null
   selectedTargetCodes: string[]
   hoverTokenCode: string | null
   hoverWorldPos: { x: number; y: number } | null
+  aimDir?: number | null
+  aimPoint?: { x: number; y: number } | null
+  aimLength?: number | null
   state: 'idle' | 'aiming' | 'preview'
+}
+
+function drawPreviewShape(
+  ctx: CanvasRenderingContext2D,
+  drawing: MapDrawing,
+  ox: number,
+  oy: number,
+  cs: number,
+  lw: number,
+  dash: number[]
+): void {
+  ctx.save()
+  ctx.fillStyle = 'rgba(124, 92, 230, 0.16)'
+  ctx.strokeStyle = 'rgba(124, 92, 230, 0.85)'
+  ctx.lineWidth = lw
+  ctx.setLineDash(dash)
+  ctx.beginPath()
+  if (drawing.type == 'circle' && drawing.points.length >= 2) {
+    const cx = ox + drawing.points[0].x * cs
+    const cy = oy + drawing.points[0].y * cs
+    const r =
+      Math.hypot(drawing.points[1].x - drawing.points[0].x, drawing.points[1].y - drawing.points[0].y) * cs
+    ctx.arc(cx, cy, r, 0, Math.PI * 2)
+  } else if (drawing.type == 'cone') {
+    const tri = coneTrianglePoints(drawing)
+    if (tri) {
+      ctx.moveTo(ox + tri[0].x * cs, oy + tri[0].y * cs)
+      ctx.lineTo(ox + tri[1].x * cs, oy + tri[1].y * cs)
+      ctx.lineTo(ox + tri[2].x * cs, oy + tri[2].y * cs)
+      ctx.closePath()
+    }
+  } else if (drawing.type == 'rectangle' && drawing.points.length >= 2) {
+    const [p1, p2] = drawing.points
+    const x = Math.min(p1.x, p2.x)
+    const y = Math.min(p1.y, p2.y)
+    ctx.rect(ox + x * cs, oy + y * cs, Math.abs(p2.x - p1.x) * cs, Math.abs(p2.y - p1.y) * cs)
+  } else if (drawing.type == 'polygon' && drawing.points.length >= 3) {
+    ctx.moveTo(ox + drawing.points[0].x * cs, oy + drawing.points[0].y * cs)
+    for (let i = 1; i < drawing.points.length; i++) {
+      ctx.lineTo(ox + drawing.points[i].x * cs, oy + drawing.points[i].y * cs)
+    }
+    ctx.closePath()
+  }
+  ctx.fill()
+  ctx.stroke()
+  ctx.setLineDash([])
+  ctx.restore()
+}
+
+function drawDashArrow(
+  ctx: CanvasRenderingContext2D,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  lw: number
+): void {
+  const angle = Math.atan2(y2 - y1, x2 - x1)
+  const head = Math.max(8, lw * 4.2)
+  ctx.save()
+  ctx.strokeStyle = '#7c5ce6'
+  ctx.fillStyle = '#7c5ce6'
+  ctx.lineWidth = lw * 1.15
+  ctx.beginPath()
+  ctx.moveTo(x1, y1)
+  ctx.lineTo(x2, y2)
+  ctx.stroke()
+
+  ctx.beginPath()
+  ctx.moveTo(x2, y2)
+  ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6))
+  ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6))
+  ctx.closePath()
+  ctx.fill()
+  ctx.restore()
 }
 
 export function drawMapCastOverlay(opts: MapCastOverlayOptions): void {
@@ -29,6 +114,7 @@ export function drawMapCastOverlay(opts: MapCastOverlayOptions): void {
   const cx = ox + casterToken.x * cs
   const cy = oy + casterToken.y * cs
   const lw = Math.max(1.5, (2.5 * rs) / viewScale)
+  const dash = [(8 * rs) / viewScale, (6 * rs) / viewScale]
 
   ctx.save()
 
@@ -39,14 +125,20 @@ export function drawMapCastOverlay(opts: MapCastOverlayOptions): void {
   ctx.arc(cx, cy, cs * 0.62, 0, Math.PI * 2)
   ctx.stroke()
 
-  // inRange 招式范围圆
+  const aim = opts.program?.aim
   const spec = opts.program?.target
+  const hoverGrid = opts.hoverWorldPos
+    ? { x: (opts.hoverWorldPos.x - ox) / cs, y: (opts.hoverWorldPos.y - oy) / cs }
+    : null
+  const activeTargetGrid = opts.state == 'preview' && opts.aimPoint ? opts.aimPoint : hoverGrid
+
+  // inRange 招式范围圆
   if (spec?.mode == 'inRange' && spec.range > 0) {
     const r = spec.range * cs
     ctx.fillStyle = 'rgba(124, 92, 230, 0.12)'
     ctx.strokeStyle = 'rgba(124, 92, 230, 0.72)'
     ctx.lineWidth = lw * 0.85
-    ctx.setLineDash([(8 * rs) / viewScale, (6 * rs) / viewScale])
+    ctx.setLineDash(dash)
     ctx.beginPath()
     ctx.arc(cx, cy, r, 0, Math.PI * 2)
     ctx.fill()
@@ -54,8 +146,30 @@ export function drawMapCastOverlay(opts: MapCastOverlayOptions): void {
     ctx.setLineDash([])
   }
 
-  // 瞄准态连线
-  if (opts.state == 'aiming') {
+  // 声明式 AoE / 方向 / 冲刺预览形状（瞄准态与预览态都保留，方便截图）
+  let previewDrawing: MapDrawing | null = null
+  if (aim) {
+    const dir =
+      opts.state == 'preview' && opts.aimDir !== undefined && opts.aimDir !== null
+        ? opts.aimDir
+        : activeTargetGrid
+          ? calcAimAngleDeg(casterToken, activeTargetGrid)
+          : 0
+    previewDrawing = buildAimDrawing(aim, casterToken, activeTargetGrid, dir, opts.aimLength)
+    if (previewDrawing) {
+      drawPreviewShape(ctx, previewDrawing, ox, oy, cs, lw * 0.95, dash)
+      if (aim.shape == 'dash') {
+        const len = opts.aimLength && opts.aimLength > 0 ? opts.aimLength : aim.range ?? 6
+        const rad = (dir * Math.PI) / 180
+        const ex = ox + (casterToken.x + Math.cos(rad) * len) * cs
+        const ey = oy + (casterToken.y + Math.sin(rad) * len) * cs
+        drawDashArrow(ctx, cx, cy, ex, ey, lw)
+      }
+    }
+  }
+
+  // 无 aim 声明时的普通瞄准连线
+  if (opts.state == 'aiming' && !aim) {
     let tx: number | null = null
     let ty: number | null = null
     if (opts.hoverTokenCode) {
@@ -80,16 +194,30 @@ export function drawMapCastOverlay(opts: MapCastOverlayOptions): void {
     }
   }
 
-  // 悬停/已选中目标高亮环
+  // 悬停/已选中/范围内目标高亮环（区分敌我）
   const highlightCodes = new Set<string>(opts.selectedTargetCodes)
-  if (opts.state == 'aiming' && opts.hoverTokenCode) highlightCodes.add(opts.hoverTokenCode)
+  if (opts.state == 'aiming' && opts.hoverTokenCode && !aim) highlightCodes.add(opts.hoverTokenCode)
+  const casterCreature = opts.creatures?.find((c) => c.code() == opts.casterCode) ?? null
+  if (previewDrawing && opts.creatures) {
+    for (const t of tokens) {
+      if (t.code == opts.casterCode) continue
+      const c = opts.creatures.find((x) => x.code() == t.code)
+      if (!c || c.currentHP <= 0) continue
+      if (creatureInDrawing(t, c, previewDrawing)) {
+        highlightCodes.add(t.code)
+      }
+    }
+  }
+
   for (const code of highlightCodes) {
     const t = tokens.find((x) => x.code == code)
     if (!t) continue
+    const c = opts.creatures?.find((x) => x.code() == code) ?? null
+    const isAlly = Boolean(casterCreature && c && isAllyOf(casterCreature, c))
     const tx = ox + t.x * cs
     const ty = oy + t.y * cs
-    ctx.strokeStyle = '#e5484d'
-    ctx.fillStyle = 'rgba(229, 72, 77, 0.14)'
+    ctx.strokeStyle = isAlly ? '#2ea043' : '#e5484d'
+    ctx.fillStyle = isAlly ? 'rgba(46, 160, 67, 0.14)' : 'rgba(229, 72, 77, 0.14)'
     ctx.lineWidth = lw * 1.1
     ctx.beginPath()
     ctx.arc(tx, ty, cs * 0.62, 0, Math.PI * 2)

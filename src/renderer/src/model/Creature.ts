@@ -79,6 +79,44 @@ export class Creature {
   /** 招式程序自定义变量（key → 数值），由「自动招式」运行时读写 */
   vars: Record<string, number | boolean | string> = {}
 
+  /** 临时状态修正/易伤（statusName → delta；负=抗性，正=易伤） */
+  statusMdfMap?: Record<string, number>
+
+  /** 招式使用限制（由 restrictMoves 写入） */
+  moveRestrictions?: {
+    allow?: string[]
+    deny?: 'all' | string[]
+    reason?: string
+    turns?: number
+  }
+
+  /** 近期施法记录（最多保留最近 20 条） */
+  recentMovesList?: { name: string; ring: number; moveKey?: string }[]
+
+  /** D25: 跨招式「下一次攻击」修正队列 */
+  nextAttackMods?: {
+    adv?: number
+    dis?: number
+    ignoreDis?: boolean
+    modifier?: number
+    naturalFloor?: number
+    naturalBonus?: number
+    critThreshold?: number
+    critRollBonus?: number
+    noFumble?: boolean
+    ignoreMissPenalty?: boolean
+    noPreAttackReactions?: boolean
+    tags?: string[]
+    uses: number
+    label?: string
+  }[]
+
+  /** D11: 临时属性一致加成（STAB）修正（elem → delta） */
+  stabMods?: Record<string, number>
+
+  /** D32: 移动不招致借机攻击标记 */
+  noOpportunityMove?: boolean
+
   /** 借机攻击标记：已触发/已使用借机攻击，回合重置前不再触发 onLeaveReach 被动 */
   opportunityMark: boolean = false
 

@@ -47,6 +47,12 @@ export interface ExecInput {
   pendingFnArgs?: unknown[]
   /** 延迟效果标签（写入溯源） */
   pendingLabel?: string
+  /** 地图鼠标瞄准传入的方向角（度，0 = 向右，顺时针为正） */
+  aimDir?: number
+  /** 地图鼠标瞄准传入的落点/圆心网格坐标（米） */
+  aimPoint?: { x: number; y: number }
+  /** 地图鼠标瞄准传入的长度/距离（米） */
+  aimLength?: number
 }
 
 export interface ExecResult {

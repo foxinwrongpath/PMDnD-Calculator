@@ -5,9 +5,12 @@
 import { computed, ref } from 'vue'
 import Creatures from '../model/Creature'
 import { autoMemory, mapMemory } from '../model/GlobalMemory'
+import { creatureInDrawing } from '../automation/geometry'
 import type { MoveProgram } from '../automation/ir'
 import { commitPlan, newSeed, previewPlan, type Plan, type PlanRequest } from '../automation/plan'
 import { defaultParams, resolveAutoTargets } from '../automation/runtime'
+import { isAllyOf, isEnemyOf } from '../automation/targeting'
+import { buildAimDrawing, calcAimAngleDeg } from './mapOverlayHelpers'
 
 export type MapCastState = 'idle' | 'aiming' | 'preview'
 
@@ -26,6 +29,9 @@ export function useMapCasting(opts: MapCastOptions = {}) {
   const selectedTargetCodes = ref<string[]>([])
   const hoverWorldPos = ref<{ x: number; y: number } | null>(null)
   const hoverTokenCode = ref<string | null>(null)
+  const aimDir = ref<number | null>(null)
+  const aimPoint = ref<{ x: number; y: number } | null>(null)
+  const aimLength = ref<number | null>(null)
   const paramValues = ref<Record<string, number | boolean | string>>({})
   const seed = ref<number>(0)
   const plan = ref<Plan | null>(null)
@@ -51,7 +57,10 @@ export function useMapCasting(opts: MapCastOptions = {}) {
       powerIdx: 0,
       mapControl: autoMemory.value.mapControl,
       baseRing: mv ? mv.ring : program.value.meta?.ring ?? 1,
-      ring: mv ? mv.ring : program.value.meta?.ring ?? 1
+      ring: mv ? mv.ring : program.value.meta?.ring ?? 1,
+      aimDir: aimDir.value ?? undefined,
+      aimPoint: aimPoint.value ? { ...aimPoint.value } : undefined,
+      aimLength: aimLength.value ?? undefined
     }
   }
 
@@ -77,8 +86,24 @@ export function useMapCasting(opts: MapCastOptions = {}) {
     paramValues.value = defaultParams(program.value)
     hoverTokenCode.value = null
     hoverWorldPos.value = null
+    aimDir.value = null
+    aimPoint.value = null
+    aimLength.value = null
     seed.value = newSeed()
     rangeNote.value = ''
+
+    // 带声明式 aim（圆/锥/线/矩形/冲刺）时优先进入地图瞄准态
+    if (program.value.aim) {
+      selectedTargetCodes.value = []
+      state.value = 'aiming'
+      const hint =
+        program.value.aim.shape == 'circle' || program.value.aim.shape == 'rect'
+          ? '左键点击目标位置'
+          : '移动鼠标指定方向，左键确认'
+      opts.onToast?.(`瞄准「${name}」：${hint}，右键或 Esc 取消`, 'info')
+      opts.onRedraw?.()
+      return true
+    }
 
     const resolved = resolveAutoTargets(
       program.value.target,
@@ -110,8 +135,57 @@ export function useMapCasting(opts: MapCastOptions = {}) {
     opts.onRedraw?.()
   }
 
-  function confirmTarget(clickedTokenCode: string | null): void {
+  function confirmTarget(clickedTokenCode: string | null, gridPoint?: { x: number; y: number }): void {
     if (state.value != 'aiming' || !program.value || !caster.value) return
+    const aim = program.value.aim
+    if (aim) {
+      const casterToken = mapMemory.value.tokens.find((t) => t.code == casterCode.value)
+      if (!casterToken) {
+        opts.onToast?.('施法者不在地图上，无法指定方向/落点', 'error')
+        return
+      }
+      const pt = gridPoint ?? (clickedTokenCode ? mapMemory.value.tokens.find((t) => t.code == clickedTokenCode) ?? null : null)
+      if (!pt) return
+      const targetPos = { x: pt.x, y: pt.y }
+      const dir = calcAimAngleDeg(casterToken, targetPos)
+      const dist = Math.hypot(targetPos.x - casterToken.x, targetPos.y - casterToken.y)
+      const len = aim.range && aim.range > 0 ? aim.range : Math.max(1, dist)
+      aimDir.value = dir
+      aimPoint.value = targetPos
+      aimLength.value = len
+      if (aim.directionParam && aim.directionParam in paramValues.value) {
+        paramValues.value[aim.directionParam] = dir
+      }
+      const drawing = buildAimDrawing(aim, casterToken, targetPos, dir, len)
+      const side = aim.side ?? 'enemy'
+      const hits: string[] = []
+      if (drawing) {
+        for (const t of mapMemory.value.tokens) {
+          if (t.code == casterCode.value && side != 'ally') continue
+          const c = Creatures.value.find((x) => x.code() == t.code)
+          if (!c || c.currentHP <= 0) continue
+          if (side == 'enemy' && !isEnemyOf(caster.value, c)) continue
+          if (side == 'ally' && !isAllyOf(caster.value, c)) continue
+          if (creatureInDrawing(t, c, drawing)) hits.push(t.code)
+        }
+      }
+      selectedTargetCodes.value = hits
+      const shapeLabel =
+        aim.shape == 'dash'
+          ? `方向 ${dir.toFixed(0)}°`
+          : aim.shape == 'cone'
+            ? `锥形 ${dir.toFixed(0)}°`
+            : aim.shape == 'line'
+              ? `直线 ${dir.toFixed(0)}°`
+              : aim.shape == 'rect'
+                ? '矩形范围'
+                : '圆形范围'
+      rangeNote.value = `${shapeLabel} · 命中 ${hits.length} 个`
+      state.value = 'preview'
+      runPreview()
+      opts.onRedraw?.()
+      return
+    }
     if (program.value.target.mode == 'inRange') {
       const resolved = resolveAutoTargets(
         program.value.target,
@@ -187,6 +261,9 @@ export function useMapCasting(opts: MapCastOptions = {}) {
     selectedTargetCodes.value = []
     hoverWorldPos.value = null
     hoverTokenCode.value = null
+    aimDir.value = null
+    aimPoint.value = null
+    aimLength.value = null
     plan.value = null
     rangeNote.value = ''
     opts.onRedraw?.()
@@ -204,6 +281,9 @@ export function useMapCasting(opts: MapCastOptions = {}) {
     selectedTargetCodes,
     hoverWorldPos,
     hoverTokenCode,
+    aimDir,
+    aimPoint,
+    aimLength,
     paramValues,
     seed,
     plan,

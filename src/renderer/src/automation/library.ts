@@ -7,6 +7,7 @@ import { BUILTIN_PROGRAMS } from './presets'
 import { CATALOG_PROGRAMS } from './catalog/commonMoves'
 import { validateProgram } from './validate'
 import { registerProgramStatuses } from './customStatus'
+import { resolveMaxCharge } from './kernel/stats'
 import { migrateProgram } from './migrate'
 import { IR_SCHEMA, type MoveMeta, type MoveProgram } from './ir'
 import { Move, MovePower, damageTypeList } from '../model/DataType'
@@ -370,9 +371,9 @@ function syncStructuredMeta(move: Move, meta: MoveMeta): string[] {
       notes.push(`冷却 ${cd} 回合`)
     }
   }
-  if (meta.maxCharge !== undefined || meta.chargeAt !== undefined) {
-    if (meta.maxCharge !== undefined) {
-      const maxCharge = Math.max(0, Math.floor(Number(meta.maxCharge) || 0))
+  if (meta.maxCharge !== undefined || meta.maxChargeByRing !== undefined || meta.chargeAt !== undefined) {
+    if (meta.maxCharge !== undefined || meta.maxChargeByRing !== undefined) {
+      const maxCharge = resolveMaxCharge(meta, move.ring)
       if (move.maxCharge !== maxCharge) {
         move.maxCharge = maxCharge
         move.charge = maxCharge
@@ -383,6 +384,13 @@ function syncStructuredMeta(move: Move, meta: MoveMeta): string[] {
     if (move.chargeAt !== chargeAt) {
       move.chargeAt = chargeAt
       notes.push(chargeAt ? `恢复时机 ${chargeAt}` : '恢复时机：不自动恢复')
+    }
+  }
+  if (meta.chargeGroup !== undefined) {
+    const group = String(meta.chargeGroup || '').trim() || undefined
+    if (move.chargeGroup !== group) {
+      move.chargeGroup = group
+      notes.push(group ? `共享次数池 ${group}` : '取消共享次数池')
     }
   }
   return notes
@@ -421,8 +429,9 @@ export function attachProgramToCreature(
   const power = Math.max(0, Math.floor(Number(meta.power ?? 50)) || 0)
   const costPP = Math.max(0, Math.floor(Number(meta.costPP ?? 0)) || 0)
   const cooldownTurns = Math.max(0, Math.floor(Number(meta.cooldown ?? 0)) || 0)
-  const maxCharge = Math.max(0, Math.floor(Number(meta.maxCharge ?? 0)) || 0)
+  const maxCharge = resolveMaxCharge(meta, ring)
   const chargeAt = meta.chargeAt == '每短休' || meta.chargeAt == '每长休' ? meta.chargeAt : ''
+  const chargeGroup = meta.chargeGroup ? String(meta.chargeGroup).trim() || undefined : undefined
   const move = new Move(
     '是',
     ring,
@@ -450,6 +459,7 @@ export function attachProgramToCreature(
   )
   move.auto = embedded
   move.cooldownTurns = cooldownTurns
+  move.chargeGroup = chargeGroup
   creature.moves.push(move)
   const chargeNote = maxCharge > 0 ? `，${chargeAt ? chargeAt + ' ' : ''}${maxCharge} 次` : ''
   return {

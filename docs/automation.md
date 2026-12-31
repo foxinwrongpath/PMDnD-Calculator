@@ -44,6 +44,7 @@
 - `params`：施放时填写的参数。参数名会成为处理器里的顶层变量（如 `治疗量`），也可用 `params.治疗量` 读取。参数名必须是合法 JS 标识符，且不能与内置函数/上下文变量重名。
 - `vars`：跨回合保存的状态。`initial` 可为数字、开关（`true/false`）或文本（`"..."`），变量类型由 `initial` 推断，**读写都按该类型强制转换**（如开关变量赋 `1` 会得到 `true`，文本变量赋数字会转成文本；文本变量 `+=` 为拼接）；`min` / `max` 仅对数字变量生效，非数字变量设置会在校验时报错。`scope` 为 `caster` / `target` / `battle` / `move`；`lifetime` 为 `cast`（单次施放结束清除）/ `turn` / `round` / `encounter` / `permanent`。代码里用 `vars.变量名` 读写（自动按作用域归属并夹在 min/max 内），也可用 `getVar / setVar / addVar` 或 `目标.var('变量名')`。
 - `target`：`manual` / `self` / `allEnemies` / `allAllies` / `all` / `inRange`（`side`: `enemy|ally|any`，`range`: 米）。
+- `aim`（可选）：地图瞄准与范围预览声明 `{ shape: "circle" | "cone" | "line" | "rect" | "dash", range?, width?, angle?, side?, directionParam? }`；不填时保持旧行为。确认瞄准后，方向角/落点/距离会通过 `ctx.aimDir`、`ctx.aimPoint`、`ctx.aimLength` 注入（若指定 `directionParam`，同时写入对应参数）。
 - `handlers`：`{ on, code }`。`code` 是一段 JS 函数体（可 `return`，不要写外层 `function`）。只写一个函数表达式（如 `() => { ... }`）或只声明函数不调用不会执行任何逻辑，保存/校验时会报错提示。
 - `statuses`：招式包携带的自定义状态定义（保存/施放时注册；不可与内置状态同名）。
 - `functions`：自定义函数 `{ name, params, code }`，`code` 是函数体；在处理器中按函数名直接调用。
@@ -55,7 +56,7 @@
 | 名称 | 含义 |
 |---|---|
 | `api` | 内置函数对象（`api.damage(...)` 等价于 `damage(...)`） |
-| `ctx` | 当前执行上下文：`ctx.event`、`ctx.target`、`ctx.attacker`、`ctx.amount`、`ctx.moveName`、`ctx.distance`、`ctx.statusName`、`ctx.hit / ctx.crit / ctx.dealt / ctx.rawRoll`、`ctx.totalDamage`、`ctx.lastDamage`、`ctx.lastCheck / ctx.checkOk / ctx.checkNatural / ctx.checkTotal / ctx.checkDC / ctx.checkAdvance / ctx.checkBonus`、`ctx.canceled`、`ctx.params`、`ctx.caster` |
+| `ctx` | 当前执行上下文：`ctx.event`、`ctx.target`、`ctx.attacker`、`ctx.amount`、`ctx.moveName`、`ctx.distance`、`ctx.statusName`、`ctx.hit / ctx.crit / ctx.dealt / ctx.rawRoll`、`ctx.totalDamage`、`ctx.lastDamage`、`ctx.lastCheck / ctx.checkOk / ctx.checkNatural / ctx.checkTotal / ctx.checkDC / ctx.checkAdvance / ctx.checkBonus`、`ctx.canceled`、`ctx.params`、`ctx.caster`、`ctx.aimDir / ctx.aimPoint / ctx.aimLength`（地图瞄准注入，未通过地图瞄准时为 `null`） |
 | `caster` | 施法者（反应事件中为被动招式持有者） |
 | `targets` | 本次施放选中的目标数组（反应/回合事件为空数组） |
 | `target` | 事件涉及的目标生物（`cast` 中为 `null`，请遍历 `targets`；`onHit` 等为受伤者；反应事件见 §4.3） |

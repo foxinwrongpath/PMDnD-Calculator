@@ -469,6 +469,80 @@ export function fireTurnEvent(event: TurnEvent, creatureCode?: string | null): T
       }
       cleanupProgramVars(creature, program, makeMoveKey(creature.code(), move.name), event)
     }
+    // D21: 跨生物 onAnyTurnStart 反应（任意生物回合开始时，通知场上所有存活持有者）
+    if (event == 'onTurnStart') {
+      for (const observer of Creatures.value) {
+        if (observer.currentHP <= 0) continue
+        for (const move of [...(observer.moves ?? [])]) {
+          const program = move.auto
+          if (!program) continue
+          if (!(program.handlers ?? []).some((h) => h.on == 'onAnyTurnStart')) continue
+          ensureLabel(`自动招式：${EVENT_LABELS.onAnyTurnStart}`)
+          const res = runProgram({
+            program,
+            world: buildLiveWorld(),
+            casterCode: observer.code(),
+            targetCodes: [],
+            params: defaultParams(program),
+            moveName: move.name,
+            powerIdx: 0,
+            moveKey: makeMoveKey(observer.code(), move.name),
+            seed: nextSeed(),
+            mapControl: autoMemory.value.mapControl,
+            event: 'onAnyTurnStart',
+            mode: 'live',
+            reaction: {
+              event: 'onAnyTurnStart',
+              target: creature,
+              attacker: creature,
+              canceled: false,
+              hpFirst: false
+            }
+          })
+          mergeRun(result, res, program.name)
+        }
+      }
+    }
+  }
+  return result
+}
+
+/** D30: 休息结算时触发所有存活角色已挂载招式的 onRest 反应 */
+export function fireRestEvent(kind: 'short' | 'long'): TriggerResult {
+  const result = emptyResult()
+  const baseSeed = newSeed()
+  let seed = baseSeed
+  const nextSeed = (): number => seed++
+  for (const creature of Creatures.value) {
+    if (creature.currentHP <= 0) continue
+    for (const move of [...(creature.moves ?? [])]) {
+      const program = move.auto
+      if (!program) continue
+      if (!(program.handlers ?? []).some((h) => h.on == 'onRest')) continue
+      const res = runProgram({
+        program,
+        world: buildLiveWorld(),
+        casterCode: creature.code(),
+        targetCodes: [],
+        params: defaultParams(program),
+        moveName: move.name,
+        powerIdx: 0,
+        moveKey: makeMoveKey(creature.code(), move.name),
+        seed: nextSeed(),
+        mapControl: autoMemory.value.mapControl,
+        event: 'onRest',
+        mode: 'live',
+        reaction: {
+          event: 'onRest',
+          target: creature,
+          attacker: creature,
+          reason: kind,
+          canceled: false,
+          hpFirst: false
+        }
+      })
+      mergeRun(result, res, program.name)
+    }
   }
   return result
 }

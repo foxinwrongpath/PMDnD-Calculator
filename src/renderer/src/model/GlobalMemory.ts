@@ -1739,8 +1739,17 @@ export function currentMove(): Move {
 }
 
 export function moveUseCharge(): void {
-  if (battleMemory.value.attacker == null) return
+  const attacker = battleMemory.value.attacker
+  if (attacker == null) return
   const mv = currentMove()
-  if (mv.maxCharge > 0) mv.charge = Math.max(0, mv.charge - 1)
+  const group = (mv.chargeGroup || mv.auto?.meta?.chargeGroup || '').trim()
+  if (group) {
+    for (const m of attacker.moves ?? []) {
+      const mGroup = (m.chargeGroup || m.auto?.meta?.chargeGroup || '').trim()
+      if (mGroup == group && m.maxCharge > 0) m.charge = Math.max(0, m.charge - 1)
+    }
+  } else if (mv.maxCharge > 0) {
+    mv.charge = Math.max(0, mv.charge - 1)
+  }
   if (mv.cooldownTurns > 0) mv.cooldownLeft = mv.cooldownTurns
 }

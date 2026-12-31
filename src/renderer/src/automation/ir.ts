@@ -37,6 +37,23 @@ export type TargetSpec =
   | { mode: 'all' }
   | { mode: 'inRange'; side: 'enemy' | 'ally' | 'any'; range: number }
 
+export type AimShape = 'circle' | 'cone' | 'line' | 'rect' | 'dash'
+
+/** 可选的地图瞄准元数据：用于地图上绘制圆/锥/线/矩形预览并把鼠标方向/落点注入 ctx */
+export interface AimSpec {
+  shape: AimShape
+  /** 射程或形状长度/半径（米） */
+  range?: number
+  /** 直线或冲刺宽度（米，默认 1） */
+  width?: number
+  /** 锥形总夹角（度，1–179，默认 45） */
+  angle?: number
+  /** 阵营过滤（默认 enemy） */
+  side?: 'enemy' | 'ally' | 'any'
+  /** 若指定，确认瞄准时把方向角（度）写入该参数 */
+  directionParam?: string
+}
+
 /** 招式内事件（cast / afterDamage / onHit / onCrit / onMiss）与回合/轮事件（由先攻面板推进触发） */
 export type EventName =
   | 'cast'
@@ -59,6 +76,10 @@ export type EventName =
   | 'onStatusExpire'
   | 'onDeath'
   | 'onRevive'
+  | 'onConcentrationEnd'
+  | 'onAnyTurnStart'
+  | 'onRest'
+  | 'onStatusApplied'
 
 export const EVENT_LABELS: Record<EventName, string> = {
   cast: '施放时',
@@ -80,7 +101,11 @@ export const EVENT_LABELS: Record<EventName, string> = {
   onLeaveReach: '离开触及范围',
   onStatusExpire: '状态到期时',
   onDeath: '死亡时',
-  onRevive: '复活时'
+  onRevive: '复活时',
+  onConcentrationEnd: '专注结束时',
+  onAnyTurnStart: '任意生物回合开始时',
+  onRest: '休息结束时',
+  onStatusApplied: '获得状态时'
 }
 
 export const TURN_EVENTS: EventName[] = ['onTurnStart', 'onTurnEnd', 'onRoundStart', 'onRoundEnd']
@@ -98,6 +123,10 @@ export type ReactionEvent =
   | 'onStatusExpire'
   | 'onDeath'
   | 'onRevive'
+  | 'onConcentrationEnd'
+  | 'onAnyTurnStart'
+  | 'onRest'
+  | 'onStatusApplied'
 
 export const REACTION_EVENTS: ReactionEvent[] = [
   'onBeforeAttack',
@@ -110,7 +139,11 @@ export const REACTION_EVENTS: ReactionEvent[] = [
   'onLeaveReach',
   'onStatusExpire',
   'onDeath',
-  'onRevive'
+  'onRevive',
+  'onConcentrationEnd',
+  'onAnyTurnStart',
+  'onRest',
+  'onStatusApplied'
 ]
 
 export type AbilityName = '力量' | '敏捷' | '体质' | '智力' | '感知' | '魅力'
@@ -156,6 +189,20 @@ export interface StatusDef {
   opposite?: string
   /** 防御锁定：状态生效期间，物防与特防无法被降低（levelMod 负向、负向属性修正均被拦截） */
   lockDefense?: boolean
+  /** 状态标签（如 ["诅咒", "疾病", "负面"]） */
+  tags?: string[]
+  /** 无法主动移动（D36） */
+  cannotMove?: boolean
+  /** 受击自动暴击（D51） */
+  autoCrit?: boolean
+  /** 移动不招致借机攻击（D32） */
+  noOpportunity?: boolean
+  /** 锁定不可被降低的属性列表（D38，如 ["物攻", "物防"]） */
+  lockStats?: string[]
+  /** 无法进入专注（D41） */
+  cannotConcentrate?: boolean
+  /** 禁止回复 HP / 禁疗（D56） */
+  noHeal?: boolean
 }
 
 export type AssignOp = '=' | '+=' | '-=' | '*='
@@ -191,6 +238,10 @@ export interface MoveMeta {
   cooldown?: number
   /** 最大使用次数（0 = 不限；挂载到角色时写入 Move.maxCharge 与初始 Move.charge） */
   maxCharge?: number
+  /** 按环位缩放的最大使用次数（键为环位字符串 "0"–"12"，缺省回退至不大于当前环位的最高已定义环位或 maxCharge） */
+  maxChargeByRing?: Record<string, number>
+  /** 共享次数池名称：同池招式在施放时共同检查并扣减剩余次数 */
+  chargeGroup?: string
   /** 次数恢复时机（'' | '每短休' | '每长休'；挂载到角色时写入 Move.chargeAt） */
   chargeAt?: string
 }
@@ -204,6 +255,8 @@ export interface MoveProgram {
   params: ParamDef[]
   vars: VarDef[]
   target: TargetSpec
+  /** 可选的地图瞄准与范围预览声明（不影响无此字段的旧招式包） */
+  aim?: AimSpec
   handlers: Handler[]
   /** 招式包携带的自定义状态定义（可选） */
   statuses?: StatusDef[]

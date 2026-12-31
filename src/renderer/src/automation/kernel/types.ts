@@ -80,6 +80,20 @@ export interface ReactionContext {
   attackDis?: number
   /** onBeforeAttack / onAttacked 阶段标记免疫本次攻击的所有劣势（ignoreDis） */
   ignoreDis?: boolean
+  /** onBeforeAttack / onAttacked 阶段追加的伤害修正 x（attackModifier） */
+  attackModifier?: number
+  /** 本次攻击标签（如 ["普通攻击", "近战", "武器"]） */
+  attackTags?: string[]
+  /** 反应附加原因（如 onConcentrationEnd 的 "voluntary" / "broken" / "timeout"；onRest 的 "short" / "long"） */
+  reason?: string
+  /** 本次伤害/施放所用招式名（D15） */
+  activeMoveName?: string
+  /** 伤害类型元数据（D40） */
+  damageType?: string
+  damageAspect?: string
+  damageDef?: string
+  damageAttack?: string
+  isStatusDamage?: boolean
 }
 
 export interface PowerMeta {
@@ -99,6 +113,21 @@ export interface MapShape {
   field?: unknown
 }
 
+export interface ZoneEntity {
+  id: string
+  name: string
+  ownerCode: string
+  moveName?: string
+  /** 固定圆心坐标，或跟随生物 code */
+  x?: number
+  y?: number
+  followCode?: string
+  radius: number
+  remaining?: number
+  /** 任意附加数据（如难度、威力、属性、隐形标记等） */
+  data?: Record<string, unknown>
+}
+
 export interface RuntimeWorld {
   creatures: Creature[]
   battleVars: Record<string, VarValue>
@@ -110,6 +139,8 @@ export interface RuntimeWorld {
   env?: EnvMemory
   /** 延迟效果队列：推演时为克隆副本，提交/真实执行为 autoMemory.pendingEffects 本体 */
   pendingEffects?: PendingEffectRecord[]
+  /** 持久区域 / 光环实体列表 */
+  zones?: ZoneEntity[]
 }
 
 /** 把推演/提交世界的棋子与图形包装成环境计算所需的 MapMemory 视图（只读用途） */
@@ -178,6 +209,8 @@ export interface DamageOutcome {
   attackCanceled: boolean
   /** 本次攻击/伤害被反应转移到其他目标 */
   redirected: boolean
+  /** 本次攻击的标签 */
+  tags?: string[]
 }
 
 export interface DamageOptions {
@@ -208,6 +241,37 @@ export interface DamageOptions {
    * 固定按原始掷骰 10 + 攻击掷骰加值 d（施法属性调整值 + 状态攻击修正）计算掷骰倍率。
    */
   noAttackRoll?: boolean
+  /** 优先扣血（先扣 HP 再扣护盾） */
+  hpFirst?: boolean
+  /** HP 下限（伤害不会使 HP 低于该值） */
+  hpFloor?: number
+  /** 攻击标签（如 ["普通攻击", "近战", "武器"]），透传至反应上下文 ctx.attackTags */
+  tags?: string[]
+  /** 原始 d20 掷骰保底（adv/dis 取值后、暴击/大失败判定前生效，范围 1–20） */
+  naturalFloor?: number
+  /** 原始 d20 掷骰加值（adv/dis 取值后、暴击/大失败判定前生效，结果钳制在 1–20） */
+  naturalBonus?: number
+  /** 暴击时额外加到攻击掷骰合计上的值（D31） */
+  critRollBonus?: number
+  /** 跳过攻击前目标反应 onAttacked（D34） */
+  noPreAttackReactions?: boolean
+}
+
+export interface ShieldOptions {
+  /** 是否与现有护盾叠加（默认 false） */
+  stack?: boolean
+  /** 将 amount 视为威力，按治疗/护盾公式计算 */
+  power?: boolean
+  /** 属性（默认招式属性） */
+  type?: string
+  /** 性相（默认无性相） */
+  aspect?: string
+  /** 攻击属性（缺省特防） */
+  attack?: string
+  /** 施法关键属性（缺省无加成） */
+  mod?: string
+  /** 护盾修正 x */
+  modifier?: number
 }
 
 export interface HealOptions {

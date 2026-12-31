@@ -414,6 +414,8 @@ export class Move {
   charge: number
   maxCharge: number
   chargeAt: string
+  /** 共享次数池名称（如 "protect"；同池招式共用次数） */
+  chargeGroup?: string
 
   cooldown: string
   /** 结构化冷却：冷却回合数（0 = 无冷却） */
@@ -431,6 +433,10 @@ export class Move {
   auto?: MoveProgram | null
   /** 若该招式来自自动卡「自定义法表」且填写了「招式原名」，保留原名以便匹配内置自动招式 */
   originName?: string
+  /** 是否由 grantMove 动态授予的派生招式 */
+  granted?: boolean
+  /** 授予该派生招式的来源招式名 */
+  grantedBy?: string
 
   constructor(
     inMemory: string = '',
@@ -576,6 +582,9 @@ export class Move {
     this.charge = Math.max(0, Number(this.charge) || 0)
     this.maxCharge = Math.max(0, Number(this.maxCharge) || 0)
     this.chargeAt = String(this.chargeAt || '')
+    if (this.chargeGroup !== undefined) {
+      this.chargeGroup = String(this.chargeGroup || '').trim() || undefined
+    }
 
     this.cooldown = String(this.cooldown || '')
     this.cooldownTurns = Math.max(0, Math.floor(Number(this.cooldownTurns) || 0))
@@ -696,6 +705,12 @@ export class ElemType {
   }
 }
 
+export interface StatusSource {
+  casterCode?: string
+  moveName?: string
+  ring?: number
+}
+
 export class Status {
   type: boolean // false: 持续型状态；true: 累积型状态
   name: string
@@ -737,6 +752,18 @@ export class Status {
   autoCrit: boolean = false
   /** 防御锁定：生效期间物防与特防无法被降低 */
   lockDefense: boolean = false
+  /** 状态来源元数据（施法者、招式名、环位） */
+  source?: StatusSource
+  /** 状态标签（如 "诅咒" / "疾病" / "负面"） */
+  tags?: string[]
+  /** 移动不招致借机攻击（D32） */
+  noOpportunity?: boolean
+  /** 锁定不可被降低的属性列表（D38） */
+  lockStats?: string[]
+  /** 无法进入专注（D41） */
+  cannotConcentrate?: boolean
+  /** 禁止回复 HP / 禁疗（D56） */
+  noHeal?: boolean
 
   constructor(
     type: boolean,
@@ -832,7 +859,7 @@ export class Status {
   }
 
   duplicate(): Status {
-    return new Status(
+    const copy = new Status(
       this.type,
       this.name,
       this.stack,
@@ -865,6 +892,13 @@ export class Status {
       this.autoCrit,
       this.lockDefense
     )
+    if (this.source) copy.source = { ...this.source }
+    if (this.tags) copy.tags = [...this.tags]
+    if (this.noOpportunity) copy.noOpportunity = true
+    if (this.lockStats) copy.lockStats = [...this.lockStats]
+    if (this.cannotConcentrate) copy.cannotConcentrate = true
+    if (this.noHeal) copy.noHeal = true
+    return copy
   }
 }
 

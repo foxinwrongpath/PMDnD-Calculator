@@ -32,6 +32,12 @@ export interface PlanRequest {
   ring?: number
   /** 基础环位覆盖（试算台等无载体招式场景） */
   baseRing?: number
+  /** 地图鼠标瞄准传入的方向角（度，0 = 向右，顺时针为正） */
+  aimDir?: number
+  /** 地图鼠标瞄准传入的落点/圆心网格坐标（米） */
+  aimPoint?: { x: number; y: number }
+  /** 地图鼠标瞄准传入的长度/距离（米） */
+  aimLength?: number
 }
 
 export interface Plan {
@@ -104,6 +110,9 @@ function executeOn(world: RuntimeWorld, req: PlanRequest, seed: number, mode: 'd
     mapControl: req.mapControl,
     ring: req.ring,
     baseRing: req.baseRing,
+    aimDir: req.aimDir,
+    aimPoint: req.aimPoint,
+    aimLength: req.aimLength,
     mode
   })
   return result

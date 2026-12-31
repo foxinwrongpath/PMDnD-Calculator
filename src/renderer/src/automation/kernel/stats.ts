@@ -1,9 +1,37 @@
 import type { Creature } from '../../model/Creature'
-import { ElemType } from '../../model/DataType'
+import { ElemType, Move, MovePower } from '../../model/DataType'
 import { showHP } from '../../model/Damage'
+import type { MoveMeta, MoveProgram } from '../ir'
 import { ScriptError } from '../values'
 import { fireHpTransition } from './damage'
 import type { KernelEnv } from './types'
+
+/** 根据 meta.maxChargeByRing 与当前环位解析最大使用次数（未命中时回退至不大于当前环位的最高已定义档位或 maxCharge） */
+export function resolveMaxCharge(meta: MoveMeta | undefined, ring: number): number {
+  if (!meta) return 0
+  const byRing = meta.maxChargeByRing
+  if (byRing && typeof byRing == 'object') {
+    const r = Math.max(0, Math.floor(Number(ring) || 0))
+    const exact = byRing[String(r)]
+    if (typeof exact == 'number' && isFinite(exact)) {
+      return Math.max(0, Math.floor(exact))
+    }
+    let bestRing = -1
+    let bestVal: number | undefined
+    for (const k of Object.keys(byRing)) {
+      const kr = Number(k)
+      const val = byRing[k]
+      if (!Number.isInteger(kr) || kr < 0 || kr > r) continue
+      if (typeof val != 'number' || !isFinite(val)) continue
+      if (kr > bestRing) {
+        bestRing = kr
+        bestVal = val
+      }
+    }
+    if (bestVal !== undefined) return Math.max(0, Math.floor(bestVal))
+  }
+  return Math.max(0, Math.floor(Number(meta.maxCharge ?? 0)) || 0)
+}
 
 // ── 属性与能力变化原语 ──
 
@@ -28,6 +56,13 @@ export function getLevelValue(creature: Creature, stat: string): number {
   return Number((creature.attributeChange as unknown as Record<string, number>)[field]) || 0
 }
 
+/** 读取能力变化等级基准值（attributeChangeBase，百分比） */
+export function getLevelBaseValue(creature: Creature, stat: string): number {
+  const field = LEVEL_STAT_FIELDS[stat]
+  if (!field) return 0
+  return Number((creature.attributeChangeBase as unknown as Record<string, number>)[field]) || 0
+}
+
 /** 修改能力变化等级（物防 -20 等；每轮由 newRound 的 attributeChangeFade 回归基准） */
 export function kernelLevelMod(
   env: KernelEnv,
@@ -44,13 +79,15 @@ export function kernelLevelMod(
   const d = Number(delta) || 0
   const holder = target.attributeChange as unknown as Record<string, number>
   const before = Number(holder[field]) || 0
-  if (
-    d < 0 &&
-    (stat == '物防' || stat == '特防') &&
-    target.grandStatus().lockDefense
-  ) {
-    env.hooks.trace(`[守护] ${target.name()}：${stat}无法被降低（存在防御锁定状态）`)
-    return { before, after: before }
+  if (d < 0) {
+    const g = target.grandStatus()
+    if (
+      ((stat == '物防' || stat == '特防') && g.lockDefense) ||
+      (g.lockStats ?? []).includes(stat)
+    ) {
+      env.hooks.trace(`[守护] ${target.name()}：${stat}无法被降低（存在属性锁定状态）`)
+      return { before, after: before }
+    }
   }
   const after = before + d
   holder[field] = after
@@ -270,7 +307,7 @@ export function kernelAddCooldown(
   return kernelSetCooldown(env, target, moveName, before + (Number(delta) || 0))
 }
 
-/** 设置或增减指定招式的剩余使用次数 */
+/** 设置或增减指定招式的剩余使用次数（若该招式属于共享次数池 chargeGroup，则同步同池全部招式） */
 export function kernelSetCharge(
   env: KernelEnv,
   target: Creature,
@@ -282,6 +319,32 @@ export function kernelSetCharge(
   const before = Math.max(0, Math.floor(Number(move.charge) || 0))
   const cap = move.maxCharge > 0 ? move.maxCharge : Infinity
   const after = Math.max(0, Math.min(cap, Math.floor(Number(value) || 0)))
+  const group = (move.chargeGroup || move.auto?.meta?.chargeGroup || '').trim()
+  if (group) {
+    for (const m of target.moves ?? []) {
+      const mGroup = (m.chargeGroup || m.auto?.meta?.chargeGroup || '').trim()
+      if (mGroup != group) continue
+      const mBefore = Math.max(0, Math.floor(Number(m.charge) || 0))
+      const mCap = m.maxCharge > 0 ? m.maxCharge : Infinity
+      const mAfter = Math.max(0, Math.min(mCap, after))
+      m.charge = mAfter
+      if (mAfter != mBefore) {
+        env.hooks.diff({
+          kind: 'charge',
+          code: target.code(),
+          owner: target.name(),
+          label: `${m.name} 次数`,
+          before: String(mBefore),
+          after: String(mAfter),
+          reason: `共享次数池（${group}）`
+        })
+      }
+    }
+    if (after != before) {
+      env.hooks.trace(`[次数] ${target.name()} 的共享次数池「${group}」次数 ${before} → ${after}`)
+    }
+    return { before, after }
+  }
   move.charge = after
   if (after != before) {
     env.hooks.diff({
@@ -474,12 +537,41 @@ export function kernelResource(
 
 /** 招式本身的消耗：PP 与使用次数（与手动模式的 applyCasterCost / moveUseCharge 对齐）
  *  临时升环时 PP 按环位比例计算：costPP × ring / baseRing（基础环位 ≥ 1 时） */
-/** 施放前检查招式是否可用（冷却中 / 使用次数用尽）：不满足时抛错，避免先结算效果再报错 */
-export function kernelCheckMoveCost(env: KernelEnv): void {
+/** 施放前检查招式是否可用（冷却中 / 使用次数用尽 / 共享次数池用尽 / 使用限制）：不满足时抛错，避免先结算效果再报错 */
+export function kernelCheckMoveCost(env: KernelEnv, opts: { skipRestriction?: boolean } = {}): void {
   const move = env.move
   const name = move.name || env.program.name
+  if (!opts.skipRestriction) {
+    const restriction = env.caster.moveRestrictions
+    if (restriction) {
+      const allow = Array.isArray(restriction.allow) ? restriction.allow : []
+      const blocked =
+        restriction.deny == 'all'
+          ? !allow.includes(name)
+          : Array.isArray(restriction.deny) && restriction.deny.includes(name)
+      if (blocked) {
+        throw new ScriptError(
+          `招式「${name}」当前被限制使用${restriction.reason ? `（${restriction.reason}）` : ''}`
+        )
+      }
+    }
+  }
   if (move.cooldownLeft > 0) {
     throw new ScriptError(`招式「${name}」冷却中（剩余 ${move.cooldownLeft} 回合）`)
+  }
+  const group = (move.chargeGroup || env.program.meta?.chargeGroup || '').trim()
+  if (group) {
+    const pooled = (env.caster.moves ?? []).filter((m) => {
+      const mGroup = (m.chargeGroup || m.auto?.meta?.chargeGroup || '').trim()
+      return mGroup == group && m.maxCharge > 0
+    })
+    const exhausted = pooled.find((m) => m.charge <= 0)
+    if (exhausted) {
+      throw new ScriptError(
+        `招式「${name}」共享次数池「${group}」已用尽（0 / ${exhausted.maxCharge}）`
+      )
+    }
+    return
   }
   if (move.maxCharge > 0 && move.charge <= 0) {
     throw new ScriptError(`招式「${name}」使用次数已用尽（0 / ${move.maxCharge}）`)
@@ -489,7 +581,7 @@ export function kernelCheckMoveCost(env: KernelEnv): void {
 export function kernelApplyMoveCost(env: KernelEnv, opts: { waive?: boolean } = {}): void {
   const caster = env.caster
   const move = env.move
-  kernelCheckMoveCost(env)
+  kernelCheckMoveCost(env, { skipRestriction: true })
   if (opts.waive) {
     env.hooks.trace(
       `[消耗] 本次攻击被取消（掷骰前），不消耗招式资源（PP / 使用次数 / 冷却）：${move.name || env.program.name}`
@@ -515,7 +607,27 @@ export function kernelApplyMoveCost(env: KernelEnv, opts: { waive?: boolean } = 
       })
     }
   }
-  if (move.maxCharge > 0) {
+  const group = (move.chargeGroup || env.program.meta?.chargeGroup || '').trim()
+  if (group) {
+    for (const m of caster.moves ?? []) {
+      const mGroup = (m.chargeGroup || m.auto?.meta?.chargeGroup || '').trim()
+      if (mGroup != group || m.maxCharge <= 0) continue
+      const before = m.charge
+      const after = Math.max(0, before - 1)
+      if (after != before) {
+        m.charge = after
+        env.hooks.diff({
+          kind: 'charge',
+          code: caster.code(),
+          owner: caster.name(),
+          label: `${m.name} 使用次数`,
+          before: String(before),
+          after: String(after),
+          reason: `共享次数池（${group}）`
+        })
+      }
+    }
+  } else if (move.maxCharge > 0) {
     const before = move.charge
     const after = Math.max(0, before - 1)
     if (after != before) {
@@ -548,5 +660,172 @@ export function kernelApplyMoveCost(env: KernelEnv, opts: { waive?: boolean } = 
       env.hooks.trace(`[冷却] ${caster.name()} 的「${move.name}」进入冷却：${after} 回合`)
     }
   }
+  const usedName = move.name || env.program.name
+  if (usedName) {
+    const list = (caster.recentMovesList ??= [])
+    list.push({ name: usedName, ring: env.ring, moveKey: env.moveKey })
+    if (list.length > 20) list.splice(0, list.length - 20)
+  }
+}
+
+export interface GrantMoveOptions {
+  name: string
+  ring?: number
+  power?: number
+  elemType?: string
+  psType?: string
+  costPP?: number
+  cooldown?: number
+  maxCharge?: number
+  chargeAt?: string
+  program?: MoveProgram
+  replace?: boolean
+}
+
+/** 动态授予临时/派生招式（标记 granted=true、grantedBy=当前招式） */
+export function kernelGrantMove(
+  env: KernelEnv,
+  target: Creature,
+  opts: GrantMoveOptions
+): boolean {
+  const name = String(opts.name ?? '').trim()
+  if (!name) throw new ScriptError('grantMove 需要提供招式名称 name')
+  const existing = target.getMove(name)
+  if (existing && opts.replace === false) return false
+  const ringRaw = opts.ring !== undefined ? Number(opts.ring) : env.ring
+  const ring = isFinite(ringRaw) ? Math.max(0, Math.min(12, Math.floor(ringRaw))) : 1
+  const elemType = opts.elemType || env.powerMeta?.elemType || '无属性'
+  const psType = opts.psType == '特殊' ? '特殊' : '物理'
+  const power = Math.max(0, Math.floor(Number(opts.power ?? 0)) || 0)
+  const costPP = Math.max(0, Math.floor(Number(opts.costPP ?? 0)) || 0)
+  const maxCharge = Math.max(0, Math.floor(Number(opts.maxCharge ?? 0)) || 0)
+  const chargeAt = opts.chargeAt || ''
+  const grantedBy = env.move.name || env.program.name
+  const mv = new Move(
+    '是',
+    ring,
+    name,
+    elemType,
+    '无加成',
+    [new MovePower(0, power, elemType, psType, '无性相', false, '')],
+    '',
+    '',
+    '',
+    '',
+    costPP,
+    '',
+    '',
+    '',
+    '',
+    maxCharge,
+    maxCharge,
+    chargeAt
+  )
+  mv.cooldownTurns = Math.max(0, Math.floor(Number(opts.cooldown ?? 0)) || 0)
+  mv.granted = true
+  mv.grantedBy = grantedBy
+  if (opts.program) mv.auto = JSON.parse(JSON.stringify(opts.program))
+  if (existing) {
+    const idx = target.moves.indexOf(existing)
+    if (idx >= 0) target.moves[idx] = mv
+  } else {
+    target.moves.push(mv)
+  }
+  env.hooks.diff({
+    kind: 'stat',
+    code: target.code(),
+    owner: target.name(),
+    label: `招式 ${name}`,
+    before: existing ? '已存在' : '无',
+    after: `已授予（${ring}环）`,
+    reason: `由「${grantedBy}」授予`
+  })
+  env.hooks.trace(`[招式] ${target.name()} 获得派生招式「${name}」（${ring}环，来源：${grantedBy}）`)
+  return true
+}
+
+/** 移除动态授予或指定名称的招式 */
+export function kernelRevokeMove(
+  env: KernelEnv,
+  target: Creature,
+  nameOrFilter: string | { name?: string; grantedBy?: string }
+): number {
+  const filter = typeof nameOrFilter == 'string' ? { name: nameOrFilter } : nameOrFilter
+  const beforeLen = target.moves.length
+  const kept: Move[] = []
+  const removedNames: string[] = []
+  for (const m of target.moves) {
+    const matchName = !filter.name || m.name == filter.name
+    const matchBy = !filter.grantedBy || m.grantedBy == filter.grantedBy
+    if (matchName && matchBy) {
+      removedNames.push(m.name)
+    } else {
+      kept.push(m)
+    }
+  }
+  target.moves = kept
+  const removed = beforeLen - kept.length
+  for (const name of removedNames) {
+    env.hooks.diff({
+      kind: 'stat',
+      code: target.code(),
+      owner: target.name(),
+      label: `招式 ${name}`,
+      before: '已存在',
+      after: '已移除',
+      reason: '移除派生招式'
+    })
+    env.hooks.trace(`[招式] ${target.name()} 移除招式「${name}」`)
+  }
+  return removed
+}
+
+/** 设置招式使用限制 */
+export function kernelRestrictMoves(
+  env: KernelEnv,
+  target: Creature,
+  opts: { allow?: string[]; deny?: 'all' | string[]; reason?: string; turns?: number }
+): void {
+  target.moveRestrictions = {
+    allow: Array.isArray(opts.allow) ? opts.allow.map((x) => String(x)) : undefined,
+    deny:
+      opts.deny == 'all'
+        ? 'all'
+        : Array.isArray(opts.deny)
+          ? opts.deny.map((x) => String(x))
+          : 'all',
+    reason: opts.reason ? String(opts.reason) : undefined,
+    turns: opts.turns !== undefined ? Math.max(0, Math.floor(Number(opts.turns) || 0)) : undefined
+  }
+  env.hooks.trace(
+    `[限制] ${target.name()}：已设置招式使用限制${opts.reason ? `（${opts.reason}）` : ''}`
+  )
+}
+
+/** D11: 临时调整目标对某属性的属性一致加成（STAB） */
+export function kernelStabMod(
+  env: KernelEnv,
+  target: Creature,
+  elem: string,
+  delta: number
+): { before: number; after: number } {
+  const key = elem.trim()
+  if (!key) throw new ScriptError('stabMod 需要提供属性名')
+  if (!target.stabMods) target.stabMods = {}
+  const d = Number(delta) || 0
+  const before = target.typeStab(key) + (Number(target.stabMods[key]) || 0)
+  target.stabMods[key] = (Number(target.stabMods[key]) || 0) + d
+  const after = target.typeStab(key) + (Number(target.stabMods[key]) || 0)
+  if (after != before) {
+    env.hooks.trace(`[STAB] ${target.name()} 的「${key}」STAB ${before} → ${after}`)
+  }
+  return { before, after }
+}
+
+/** 清除招式使用限制 */
+export function kernelClearMoveRestriction(env: KernelEnv, target: Creature): void {
+  if (!target.moveRestrictions) return
+  target.moveRestrictions = undefined
+  env.hooks.trace(`[限制] ${target.name()}：已解除招式使用限制`)
 }
 

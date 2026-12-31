@@ -3,7 +3,7 @@ import { damageAspectList, damageTypeList } from '../../model/DataType'
 import { damageCalcRaw, showHP } from '../../model/Damage'
 import { envTypeMdfTotal } from '../../model/GlobalMemory'
 import { ScriptError } from '../values'
-import { worldMapView, type DamageOptions, type DamageOutcome, type HealOptions, type KernelEnv, type ReactionContext } from './types'
+import { worldMapView, type DamageOptions, type DamageOutcome, type HealOptions, type KernelEnv, type ReactionContext, type ShieldOptions } from './types'
 
 export function fireHpTransition(
   env: KernelEnv,
@@ -41,9 +41,42 @@ export function kernelDamage(
   env: KernelEnv,
   target: Creature,
   amount: number,
-  opts: DamageOptions = {}
+  rawOpts: DamageOptions = {}
 ): DamageOutcome {
   const caster = env.caster
+  const linked = Boolean(rawOpts.linked)
+  // D25: 消费跨招式「下一次攻击」修正队列
+  let opts: DamageOptions = { ...rawOpts }
+  if (!linked && caster.nextAttackMods && caster.nextAttackMods.length > 0) {
+    const remaining: NonNullable<Creature['nextAttackMods']> = []
+    for (const m of caster.nextAttackMods) {
+      if (m.uses <= 0) continue
+      if (m.adv) opts.adv = (opts.adv ?? 0) + m.adv
+      if (m.dis) opts.dis = (opts.dis ?? 0) + m.dis
+      if (m.modifier) opts.modifier = (opts.modifier ?? 0) + m.modifier
+      if (m.naturalFloor !== undefined) {
+        opts.naturalFloor = Math.max(opts.naturalFloor ?? 1, m.naturalFloor)
+      }
+      if (m.naturalBonus) opts.naturalBonus = (opts.naturalBonus ?? 0) + m.naturalBonus
+      if (m.critThreshold !== undefined) {
+        opts.critThreshold = Math.min(opts.critThreshold ?? 20, m.critThreshold)
+      }
+      if (m.critRollBonus) opts.critRollBonus = (opts.critRollBonus ?? 0) + m.critRollBonus
+      if (m.noFumble) opts.noFumble = true
+      if (m.ignoreMissPenalty) opts.ignoreMissPenalty = true
+      if (m.noPreAttackReactions) opts.noPreAttackReactions = true
+      if (m.tags && m.tags.length > 0) {
+        opts.tags = [...new Set([...(opts.tags ?? []), ...m.tags])]
+      }
+      if (m.ignoreDis) {
+        opts.dis = 0
+      }
+      env.hooks.trace(`[修正注入] ${caster.name()} 触发下一次攻击修正${m.label ? `（${m.label}）` : ''}`)
+      if (m.uses > 1) remaining.push({ ...m, uses: m.uses - 1 })
+    }
+    caster.nextAttackMods = remaining
+  }
+  const activeMoveName = env.move.name || env.program.name
   const type = opts.type || env.powerMeta?.elemType || env.move.elemType || '无属性'
   if (!damageTypeList.includes(type)) {
     throw new ScriptError(`未知伤害属性 “${type}”`)
@@ -56,7 +89,6 @@ export function kernelDamage(
   }
   const mod = opts.mod || '无加成'
 
-  const linked = Boolean(opts.linked)
   const last = env.state.lastAttack
   if (linked && !last) {
     throw new ScriptError('附伤/反伤（linked）之前必须有一次普通伤害结算')
@@ -64,13 +96,20 @@ export function kernelDamage(
 
   let victim = target
   let powerAmount = Math.max(0, Number(amount) || 0)
-  let hpFloor: number | undefined
-  let hpFirst = false
+  let hpFloor: number | undefined =
+    opts.hpFloor !== undefined && isFinite(Number(opts.hpFloor))
+      ? Math.max(0, Math.floor(Number(opts.hpFloor)))
+      : undefined
+  let hpFirst = Boolean(opts.hpFirst)
   let prevented = false
   let attackCanceled = false
   let reactionAdv = 0
   let reactionDis = 0
   let reactionIgnoreDis = false
+  let reactionModifier = 0
+  const attackTags = Array.isArray(opts.tags)
+    ? opts.tags.map((t) => String(t).trim()).filter(Boolean)
+    : []
 
   // ── 反应：即将发起攻击（攻击方视角，掷骰前，可给予优势/劣势/改威力/取消）──
   if (!linked && env.hooks.reaction) {
@@ -80,7 +119,14 @@ export function kernelDamage(
       attacker: caster,
       amount: powerAmount,
       canceled: false,
-      hpFirst: false
+      hpFirst: false,
+      attackTags,
+      activeMoveName,
+      damageType: type,
+      damageAspect: aspect,
+      damageDef: def,
+      damageAttack: attack,
+      isStatusDamage: false
     }
     env.hooks.reaction('onBeforeAttack', atkCtx)
     if (atkCtx.canceled) {
@@ -112,17 +158,28 @@ export function kernelDamage(
     reactionAdv += Math.max(0, Math.min(20, Math.round(Number(atkCtx.attackAdv) || 0)))
     reactionDis += Math.max(0, Math.min(20, Math.round(Number(atkCtx.attackDis) || 0)))
     if (atkCtx.ignoreDis) reactionIgnoreDis = true
+    if (atkCtx.attackModifier !== undefined && isFinite(Number(atkCtx.attackModifier))) {
+      reactionModifier += Number(atkCtx.attackModifier)
+    }
   }
 
   // ── 反应：即将被攻击（掷骰前，可取消 / 改威力 / 转移目标 / 设 HP 下限 / 本次攻击劣势）──
-  if (!linked && env.hooks.reaction) {
+  if (!linked && !opts.noPreAttackReactions && env.hooks.reaction) {
     const ctx: ReactionContext = {
       event: 'onAttacked',
       target: victim,
       attacker: caster,
       amount: powerAmount,
       canceled: false,
-      hpFirst: false
+      hpFirst,
+      hpFloor,
+      attackTags,
+      activeMoveName,
+      damageType: type,
+      damageAspect: aspect,
+      damageDef: def,
+      damageAttack: attack,
+      isStatusDamage: false
     }
     env.hooks.reaction('onAttacked', ctx)
     if (ctx.canceled) {
@@ -160,6 +217,9 @@ export function kernelDamage(
     reactionAdv += Math.max(0, Math.min(20, Math.round(Number(ctx.attackAdv) || 0)))
     reactionDis += Math.max(0, Math.min(20, Math.round(Number(ctx.attackDis) || 0)))
     if (ctx.ignoreDis) reactionIgnoreDis = true
+    if (ctx.attackModifier !== undefined && isFinite(Number(ctx.attackModifier))) {
+      reactionModifier += Number(ctx.attackModifier)
+    }
   }
 
   const defValue = Math.max(1, Math.floor(victim.getAttributeByName(def)))
@@ -169,9 +229,9 @@ export function kernelDamage(
     victim.grandStatus().grandMdf +
     envTypeMdfTotal([type, aspect], caster, victim, env.world.env, worldMapView(env.world))
   const modifierRaw = opts.modifier !== undefined ? Number(opts.modifier) : linked ? last!.modifier : 0
-  const modifier = isFinite(modifierRaw) ? modifierRaw : 0
+  const modifier = (isFinite(modifierRaw) ? modifierRaw : 0) + (linked ? 0 : reactionModifier)
   const totalMdf = baseMdf + modifier
-  const stab = Math.floor(caster.typeStab(type))
+  const stab = Math.floor(caster.typeStab(type) + (Number(caster.stabMods?.[type]) || 0))
   const cr = caster.battleLv()
   const atk = Math.max(1, Math.floor(caster.getAttackAttributeByName(attack)))
   const modValue = Math.floor(caster.getModifierByName(mod))
@@ -217,6 +277,23 @@ export function kernelDamage(
     }
     natural =
       netAdv > 0 ? Math.max(...diceList) : netAdv < 0 ? Math.min(...diceList) : diceList[0]
+    if (opts.naturalBonus !== undefined && isFinite(Number(opts.naturalBonus))) {
+      const bonus = Math.round(Number(opts.naturalBonus))
+      if (bonus !== 0) {
+        const prevNat = natural
+        natural = Math.max(1, Math.min(20, natural + bonus))
+        env.hooks.trace(
+          `[掷骰] 原始掷骰加值 ${bonus >= 0 ? '+' : ''}${bonus}：${prevNat} → ${natural}`
+        )
+      }
+    }
+    if (opts.naturalFloor !== undefined && isFinite(Number(opts.naturalFloor))) {
+      const floor = Math.max(1, Math.min(20, Math.round(Number(opts.naturalFloor))))
+      if (natural < floor) {
+        env.hooks.trace(`[掷骰] 原始掷骰保底 ${floor}：${natural} → ${floor}`)
+        natural = floor
+      }
+    }
     a = caster.accuracy() - victim.evasion()
     if (opts.ignoreMissPenalty) a = Math.max(0, a)
     d = modValue + statusAdv
@@ -224,12 +301,16 @@ export function kernelDamage(
       opts.critThreshold !== undefined
         ? Math.max(1, Math.min(20, Math.round(Number(opts.critThreshold) || 20)))
         : 20
-    crit = opts.canCrit !== false && natural >= ctLimit
+    crit = opts.canCrit !== false && (natural >= ctLimit || Boolean(victim.grandStatus().autoCrit))
     fumble = opts.noFumble ? false : natural <= 1
+    const critRollBonus =
+      opts.critRollBonus !== undefined && isFinite(Number(opts.critRollBonus))
+        ? Math.round(Number(opts.critRollBonus))
+        : 0
     if (fumble) {
       rollPct = 0
     } else if (crit) {
-      rollPct = Math.max(0, (natural + d + Math.max(0, a) + 10) * 5)
+      rollPct = Math.max(0, (natural + d + Math.max(0, a) + 10 + critRollBonus) * 5)
     } else {
       rollPct = Math.max(0, (natural + d + a) * 5)
     }
@@ -249,7 +330,14 @@ export function kernelDamage(
       amount: final,
       canceled: false,
       hpFirst,
-      hpFloor
+      hpFloor,
+      attackTags,
+      activeMoveName,
+      damageType: type,
+      damageAspect: aspect,
+      damageDef: def,
+      damageAttack: attack,
+      isStatusDamage: false
     }
     env.hooks.reaction('onDamageIncoming', ctx)
     if (ctx.canceled) {
@@ -273,8 +361,8 @@ export function kernelDamage(
     }
   }
 
-  // HP 下限（挺住/守住）：限制最终伤害，使 HP 不会低于 floor
-  if (!linked && final > 0 && hpFloor !== undefined) {
+  // HP 下限（挺住/守住，或主动调用 opts.hpFloor）：限制最终伤害，使 HP 不会低于 floor
+  if (final > 0 && hpFloor !== undefined) {
     const floor = Math.max(0, Math.floor(Number(hpFloor) || 0))
     const shieldCap = !hpFirst && victim.tempHP > 0 ? Math.ceil(victim.tempHP / shieldRatio) : 0
     const cap = Math.max(0, victim.currentHP - floor) + shieldCap
@@ -358,7 +446,14 @@ export function kernelDamage(
       attacker: caster,
       amount: final,
       canceled: false,
-      hpFirst: false
+      hpFirst: false,
+      attackTags,
+      activeMoveName,
+      damageType: type,
+      damageAspect: aspect,
+      damageDef: def,
+      damageAttack: attack,
+      isStatusDamage: false
     }
     env.hooks.reaction('onDamaged', ctx)
   }
@@ -371,7 +466,14 @@ export function kernelDamage(
       attacker: caster,
       amount: final,
       canceled: false,
-      hpFirst: false
+      hpFirst: false,
+      attackTags,
+      activeMoveName,
+      damageType: type,
+      damageAspect: aspect,
+      damageDef: def,
+      damageAttack: attack,
+      isStatusDamage: false
     }
     env.hooks.reaction('onDealtCrit', critCtx)
   }
@@ -396,7 +498,8 @@ export function kernelDamage(
     linked,
     prevented,
     attackCanceled,
-    redirected: victim !== target
+    redirected: victim !== target,
+    tags: attackTags
   }
 }
 
@@ -406,6 +509,10 @@ export function kernelHeal(
   amount: number,
   opts: HealOptions = {}
 ): number {
+  if (target.grandStatus().noHeal) {
+    env.hooks.trace(`[禁疗] ${target.name()} 处于禁疗状态，本次治疗被拦截（0 HP）`)
+    return 0
+  }
   let value = Math.max(0, Math.floor(Number(amount) || 0))
   let formulaDetail = ''
   if (opts.power) {
@@ -467,13 +574,127 @@ export function kernelHeal(
   return healed
 }
 
+export interface StatusDamageOptions {
+  type?: string
+  def?: string
+  aspect?: string
+  modifier?: number
+  hpFirst?: boolean
+  hpFloor?: number
+}
+
+/** 按状态面板同一公式结算一次「状态伤害」：damageCalcRaw(power, cr, cr*2, defValue, 0, totalMdf, 50) */
+export function kernelStatusDamage(
+  env: KernelEnv,
+  target: Creature,
+  power: number,
+  opts: StatusDamageOptions = {}
+): number {
+  const type = opts.type || '无属性'
+  if (!damageTypeList.includes(type)) {
+    throw new ScriptError(`未知状态伤害属性 “${type}”`)
+  }
+  const aspect = opts.aspect || '无性相'
+  if (!damageAspectList.includes(aspect)) {
+    throw new ScriptError(`未知性相 “${aspect}”`)
+  }
+  const def = opts.def || '特防'
+  const defValue = Math.max(1, Math.floor(target.getAttributeByName(def)))
+  const cr = target.battleLv()
+  const baseMdf =
+    target.typeMdf(type) +
+    target.typeMdf(aspect) +
+    target.grandStatus().grandMdf +
+    envTypeMdfTotal([type, aspect], env.caster, target, env.world.env, worldMapView(env.world))
+  const modifierRaw = opts.modifier !== undefined ? Number(opts.modifier) : 0
+  const modifier = isFinite(modifierRaw) ? modifierRaw : 0
+  const totalMdf = baseMdf + modifier
+  const raw = damageCalcRaw(Math.max(0, Number(power) || 0), cr, Math.max(1, cr * 2), defValue, 0, totalMdf, 50)
+  let final = target.attackDamageAfterToughness(raw)
+  const hpFirst = Boolean(opts.hpFirst)
+  if (final > 0 && opts.hpFloor !== undefined && isFinite(Number(opts.hpFloor))) {
+    const floor = Math.max(0, Math.floor(Number(opts.hpFloor)))
+    const shieldCap = !hpFirst && target.tempHP > 0 ? target.tempHP : 0
+    const cap = Math.max(0, target.currentHP - floor) + shieldCap
+    if (cap < final) final = cap
+  }
+  const hpBefore = [target.currentHP, target.tempHP]
+  const victimHpBefore = target.currentHP
+  if (final > 0) {
+    if (hpFirst) {
+      const hpLoss = Math.min(final, Math.max(0, target.currentHP))
+      target.currentHP -= hpLoss
+      const rest = final - hpLoss
+      if (rest > 0 && target.tempHP > 0) {
+        target.tempHP = Math.max(0, target.tempHP - rest)
+      }
+    } else {
+      target.takeHP([-final, 0])
+    }
+  }
+  const hpAfter = [target.currentHP, target.tempHP]
+  if (showHP(hpBefore) != showHP(hpAfter)) {
+    env.hooks.diff({
+      kind: 'hp',
+      code: target.code(),
+      owner: target.name(),
+      label: 'HP',
+      before: showHP(hpBefore),
+      after: showHP(hpAfter),
+      reason: `${type}状态伤害`
+    })
+  }
+  env.hooks.trace(
+    `[状态伤害] ${target.name()}：威力 ${Math.round(Number(power) * 100) / 100} × 修正(${totalMdf}) ÷ ${def} ${defValue} = ${final}（${type}${aspect == '无性相' ? '' : aspect}）`
+  )
+  fireHpTransition(env, target, victimHpBefore, env.caster)
+  return final
+}
+
 export function kernelShield(
   env: KernelEnv,
   target: Creature,
   amount: number,
-  stack: boolean = false
+  stackOrOpts: boolean | ShieldOptions = false
 ): number {
-  const value = Math.max(0, Math.floor(Number(amount) || 0))
+  const opts: ShieldOptions =
+    typeof stackOrOpts == 'boolean' ? { stack: stackOrOpts } : stackOrOpts ?? {}
+  const stack = Boolean(opts.stack)
+  let value = Math.max(0, Math.floor(Number(amount) || 0))
+  let formulaDetail = ''
+  if (opts.power) {
+    const caster = env.caster
+    const type = opts.type || env.powerMeta?.elemType || env.move.elemType || '无属性'
+    if (!damageTypeList.includes(type)) {
+      throw new ScriptError(`未知护盾属性 “${type}”`)
+    }
+    const aspect = opts.aspect || env.powerMeta?.aspect || '无性相'
+    if (!damageAspectList.includes(aspect)) {
+      throw new ScriptError(`未知性相 “${aspect}”`)
+    }
+    const attack = opts.attack || '特防'
+    const mod = opts.mod || '无加成'
+    const modifierRaw = opts.modifier !== undefined ? Number(opts.modifier) : 0
+    const modifier = isFinite(modifierRaw) ? modifierRaw : 0
+    const cr = 100
+    const atk = Math.max(1, Math.floor(caster.getAttackAttributeByName(attack)))
+    const stab = Math.floor(caster.typeStab(type))
+    const baseMdf = envTypeMdfTotal(
+      [type, aspect],
+      caster,
+      target,
+      env.world.env,
+      worldMapView(env.world)
+    )
+    const totalMdf = baseMdf + modifier
+    const modValue = Math.floor(caster.getModifierByName(mod))
+    const rollPct = Math.max(0, (10 + modValue) * 5)
+    const power = Math.max(0, Number(amount) || 0)
+    value = damageCalcRaw(power, cr, atk, 200, stab, totalMdf, rollPct)
+    formulaDetail =
+      `；威力公式：威力 ${Math.round(power * 100) / 100} × 战斗等级 ${cr} × 攻击属性 ${atk} / 200` +
+      ` × STAB ${stab}% × 修正 ${totalMdf} × 倍率 ${rollPct}%（关键属性 ${mod} 调整值 ${modValue}）`
+  }
   const before = target.tempHP
   if (value > 0) target.takeHP([0, value], 1, stack)
   const after = target.tempHP
@@ -489,7 +710,37 @@ export function kernelShield(
       reason: '获得护盾'
     })
   }
-  env.hooks.trace(`[护盾] ${env.caster.name()} → ${target.name()}：获得 ${gained} 护盾（${before} → ${after}）`)
+  env.hooks.trace(
+    `[护盾] ${env.caster.name()} → ${target.name()}：获得 ${gained} 护盾（${before} → ${after}${formulaDetail}）`
+  )
   return gained
+}
+
+/** 移除护盾：amount 省略时清空全部护盾，否则扣除指定量（返回实际移除量） */
+export function kernelRemoveShield(
+  env: KernelEnv,
+  target: Creature,
+  amount?: number
+): number {
+  const before = Math.max(0, Math.floor(Number(target.tempHP) || 0))
+  if (before <= 0) return 0
+  const take = amount === undefined ? before : Math.max(0, Math.floor(Number(amount) || 0))
+  const removed = Math.min(before, take)
+  if (removed <= 0) return 0
+  const after = before - removed
+  target.tempHP = after
+  env.hooks.diff({
+    kind: 'shield',
+    code: target.code(),
+    owner: target.name(),
+    label: '护盾',
+    before: String(before),
+    after: String(after),
+    reason: amount === undefined ? '清空护盾' : '移除护盾'
+  })
+  env.hooks.trace(
+    `[护盾] ${env.caster.name()} → ${target.name()}：移除 ${removed} 护盾（${before} → ${after}）`
+  )
+  return removed
 }
 

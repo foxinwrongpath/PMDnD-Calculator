@@ -80,9 +80,14 @@ export class StatusManager {
   refreshList(): void {
     const newStatus: Status[] = []
     const stackByName = new Map<string, number>()
+    const sourceByName = new Map<string, Status['source']>()
+    const tagsByName = new Map<string, string[]>()
 
     for (const status of this.status) {
       stackByName.set(status.name, (stackByName.get(status.name) ?? 0) + status.stack)
+      if (status.stack > 0 && status.source) sourceByName.set(status.name, { ...status.source })
+      if (status.tags && status.tags.length > 0) tagsByName.set(status.name, [...status.tags])
+      // Also preserve boolean/array custom flags across refreshList via existing ss.duplicate()
     }
 
     const stackOf = (name: string): number => stackByName.get(name) ?? 0
@@ -100,10 +105,14 @@ export class StatusManager {
         if (stk >= 0) {
           const x = ss.duplicate()
           x.stack = stk
+          if (stk > 0 && sourceByName.has(x.name)) x.source = sourceByName.get(x.name)
+          if (tagsByName.has(x.name)) x.tags = tagsByName.get(x.name)
           newStatus.push(x)
         } else if (stk < 0) {
           const x = getStatus(ss.oppositeName)!.duplicate()
           x.stack = -stk
+          if (sourceByName.has(x.name)) x.source = sourceByName.get(x.name)
+          if (tagsByName.has(x.name)) x.tags = tagsByName.get(x.name)
           newStatus.push(x)
         }
         collected.add(ss.name)
@@ -111,6 +120,8 @@ export class StatusManager {
       } else {
         const x = ss.duplicate()
         x.stack = Math.max(0, stackOf(ss.name))
+        if (x.stack > 0 && sourceByName.has(x.name)) x.source = sourceByName.get(x.name)
+        if (tagsByName.has(x.name)) x.tags = tagsByName.get(x.name)
         newStatus.push(x)
       }
     }
@@ -201,6 +212,17 @@ export class StatusManager {
       res.cannotMove = res.cannotMove || s.cannotMove
       res.autoCrit = res.autoCrit || s.autoCrit
       res.lockDefense = res.lockDefense || Boolean(s.lockDefense)
+    }
+
+    for (const s of this.status) {
+      if (s.stack <= 0) continue
+      if (s.noOpportunity) res.noOpportunity = true
+      if (s.cannotConcentrate) res.cannotConcentrate = true
+      if (s.noHeal) res.noHeal = true
+      if (s.lockStats && s.lockStats.length > 0) {
+        const merged = new Set([...(res.lockStats ?? []), ...s.lockStats])
+        res.lockStats = [...merged]
+      }
     }
 
     res.abilityMoveMdf.trim()

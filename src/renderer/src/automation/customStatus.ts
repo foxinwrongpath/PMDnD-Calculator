@@ -86,7 +86,7 @@ export function buildStatusFromDef(def: StatusDef): Status {
   for (const key of Object.keys(def.abilitySaveMdf ?? {})) {
     setAbilityValue(abilitySaveMdf, key, Number(def.abilitySaveMdf?.[key]) || 0)
   }
-  return new Status(
+  const built = new Status(
     Boolean(def.accumulate),
     String(def.name),
     Math.max(0, Math.floor(Number(def.stack) || 0)),
@@ -115,10 +115,20 @@ export function buildStatusFromDef(def: StatusDef): Status {
     false,
     damageOnTurn,
     0,
-    false,
-    false,
+    Boolean(def.cannotMove),
+    Boolean(def.autoCrit),
     Boolean(def.lockDefense)
   )
+  if (Array.isArray(def.tags) && def.tags.length > 0) {
+    built.tags = def.tags.map((t) => String(t).trim()).filter(Boolean)
+  }
+  if (def.noOpportunity) built.noOpportunity = true
+  if (Array.isArray(def.lockStats) && def.lockStats.length > 0) {
+    built.lockStats = def.lockStats.map((s) => String(s).trim()).filter(Boolean)
+  }
+  if (def.cannotConcentrate) built.cannotConcentrate = true
+  if (def.noHeal) built.noHeal = true
+  return built
 }
 
 export function isStatusNameTaken(name: string): boolean {
