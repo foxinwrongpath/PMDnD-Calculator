@@ -5,7 +5,8 @@
  * 走的是同一个 runProgram。
  */
 import type { Creature } from '../model/Creature'
-import { Move, Skill, damageTypeList, type StatusSource } from '../model/DataType'
+import { Move } from '../model/DataType'
+import type { StatusSource } from '../model/DataType'
 import { getStatus } from '../model/Status'
 import {
   EnvMemory,
@@ -20,6 +21,9 @@ import {
   resolveEnvState,
   writeEnvState as writeEnvStateToStore
 } from './runtimeEnv'
+import { createCreatureProxy } from './creatureProxy'
+import { buildZoneApi } from './runtimeZone'
+import { performSkillRoll, rollDiceExpr } from './runtimeChecks'
 import { creatureTokenDistance } from '../model/CreatureDistance'
 import { ScriptError, isCreatureRef, toBool, toNumber, toText, type CreatureRef, type Value } from './values'
 import {
@@ -91,7 +95,6 @@ import {
   type RuntimeWorld,
   type ShieldOptions,
   type StatusDamageOptions,
-  type ZoneEntity,
   worldMapView
 } from './kernel'
 import { circleDrawing, coneDrawing, creatureInDrawing, lineDrawing, rectDrawing } from './geometry'
@@ -1030,129 +1033,14 @@ class Runner {
   }
 
   private creatureProxy(c: Creature): Record<string, unknown> {
-    const cached = this.proxyCache.get(c.code())
-    if (cached) return cached
-    const proxy: Record<string, unknown> = Object.create(null)
-    // 动态属性：脚本里调用 api 修改状态后再次读取能拿到最新值
-    const def = (key: string, getter: () => unknown): void => {
-      Object.defineProperty(proxy, key, { enumerable: true, configurable: true, get: getter })
-    }
-    def('code', () => c.code())
-    def('name', () => c.name())
-    def('hp', () => c.currentHP)
-    def('currentHP', () => c.currentHP)
-    def('tempHP', () => c.tempHP)
-    def('maxHp', () => c.maxHP())
-    def('maxHP', () => c.maxHP())
-    def('pp', () => c.currentPP)
-    def('currentPP', () => c.currentPP)
-    def('maxPP', () => c.maxPP())
-    def('lv', () => c.battleLv())
-    def('raceLevel', () =>
-      Math.floor(
-        c.contributingRaces().reduce((sum, r) => sum + (r.type == '种族' ? Number(r.lv) || 0 : 0), 0)
-      )
-    )
-    def('faction', () => c.faction)
-    def('species', () => c.profile?.species ?? '')
-    def('gender', () => c.profile?.gender ?? '')
-    def('size', () => c.sizeAbility?.size ?? 1)
-    def('weight', () => Number(c.sizeAbility?.weight) || 0)
-    def('totalWeight', () => c.totalWeight())
-    def('concentrating', () => Boolean(c.concentrating))
-    def('dead', () => c.currentHP <= 0)
-    def('types', () => damageTypeList.filter((t) => c.typeStab(t) > 0))
-    def('statuses', () =>
-      (c.status?.status ?? [])
-        .filter((s) => s.stack > 0)
-        .map((s) =>
-          plain({
-            name: s.name,
-            stacks: s.stack,
-            tags: s.tags ? [...s.tags] : [],
-            source: s.source ? { ...s.source } : undefined
-          })
-        )
-    )
-    def('moves', () => (c.moves ?? []).map((m) => m.name))
-    def('preparedMoves', () =>
-      (c.moves ?? [])
-        .filter((m) => m.inMemory == '是')
-        .map((m) =>
-          plain({
-            name: m.name,
-            ring: m.ring,
-            elemType: m.elemType,
-            granted: Boolean(m.granted),
-            grantedBy: m.grantedBy ?? ''
-          })
-        )
-    )
-    def('recentMoves', () =>
-      (c.recentMovesList ?? []).map((r) => plain({ name: r.name, ring: r.ring }))
-    )
-    def('hpRatio', () => (c.maxHP() > 0 ? c.currentHP / c.maxHP() : 0))
-    def('x', () => this.tokenOfCreature(c.code())?.x)
-    def('y', () => this.tokenOfCreature(c.code())?.y)
-    def('elevation', () => this.tokenElevation(this.tokenOfCreature(c.code())))
-    def('opportunity', () => Boolean(c.opportunityMark))
-    def('action', () => c.action ?? 0)
-    def('currentAction', () => c.currentAction ?? 0)
-    def('bonusAction', () => c.bonusAction ?? 0)
-    def('currentBonusAction', () => c.currentBonusAction ?? 0)
-    def('reaction', () => c.reaction ?? 0)
-    def('currentReaction', () => c.currentReaction ?? 0)
-    def('mov', () => c.sizeAbility?.mov ?? 0)
-    def('currentMov', () => c.currentMov ?? 0)
-    const methods: Record<string, unknown> = {
-      var: (key: unknown) => {
-        const k = toText(key)
-        this.requireVar(k)
-        return getVarValue(this.env, c, k)
-      },
-      status: (name: unknown) => c.status.stackOfStatus(toText(name)),
-      hasStatus: (name: unknown) => c.status.stackOfStatus(toText(name)) > 0,
-      hasStatusFrom: (name: unknown, moveOrCaster: unknown) => {
-        const s = c.status.findStatus(toText(name))
-        if (!s || s.stack <= 0 || !s.source) return false
-        const k = toText(moveOrCaster)
-        return s.source.moveName == k || s.source.casterCode == k
-      },
-      statusMdf: (name: unknown) => Number(c.statusMdfMap?.[toText(name)]) || 0,
-      hasType: (elem: unknown) => c.typeStab(toText(elem)) > 0,
-      stab: (elem: unknown) => c.typeStab(toText(elem)) + (Number(c.stabMods?.[toText(elem)]) || 0),
-      ability: (name: unknown) => {
-        const idx = ['力量', '敏捷', '体质', '智力', '感知', '魅力'].indexOf(toText(name))
-        if (idx < 0) return 0
-        return Number(c.abilityBase.get(idx) + c.abilityBaseD.get(idx)) || 0
-      },
-      typeMdf: (elem: unknown) => c.typeMdf(toText(elem)),
-      hasMove: (name: unknown) => Boolean(c.getMove(toText(name))),
-      isPrepared: (name: unknown) => c.getMove(toText(name))?.inMemory == '是',
-      attr: (name: unknown) => c.getAttributeByName(toText(name)),
-      mod: (name: unknown) => c.getModifierByName(toText(name)),
-      save: (name: unknown) => c.skillSave(toText(name)),
-      check: (name: unknown) => c.skillMod(toText(name)),
-      saveAdvance: (name: unknown) => c.skillSaveAdvanceWithStatus(toText(name)),
-      checkAdvance: (name: unknown) => c.skillCheckAdvanceWithStatus(toText(name)),
-      level: (name: unknown) => getLevelValue(c, toText(name)),
-      acc: () => c.accuracy(),
-      eva: () => c.evasion(),
-      maxAction: () => c.maxAction(),
-      maxBonusAction: () => c.maxBonusAction(),
-      maxReaction: () => c.maxReaction(),
-      maxMov: () => c.maxMov()
-    }
-    for (const key of Object.keys(methods)) {
-      Object.defineProperty(proxy, key, {
-        enumerable: true,
-        configurable: true,
-        value: methods[key]
-      })
-    }
-    this.proxyCache.set(c.code(), proxy)
-    this.proxyMap.set(proxy, c)
-    return proxy
+    return createCreatureProxy(c, {
+      env: this.env,
+      proxyCache: this.proxyCache,
+      proxyMap: this.proxyMap,
+      requireVar: (k) => this.requireVar(k),
+      tokenOfCreature: (code) => this.tokenOfCreature(code),
+      tokenElevation: (tok) => this.tokenElevation(tok)
+    })
   }
 
   private toJsValue(v: Value): unknown {
@@ -1534,150 +1422,18 @@ class Runner {
         const c = this.resolveApiTarget(target)
         kernelClearMoveRestriction(this.env, c)
       },
-      zone: Object.assign(Object.create(null) as Record<string, unknown>, {
-        create: (opts: unknown) => {
-          const o = (opts && typeof opts == 'object' ? opts : {}) as Record<string, unknown>
-          const name = String(o.name ?? '').trim() || this.input.program.name
-          const owner =
-            o.owner !== undefined && o.owner !== null
-              ? this.resolveApiTarget(o.owner)
-              : this.caster
-          const radius = Math.max(0, Number(o.radius) || 0)
-          const list = (this.world.zones ??= [])
-          if (o.maxPerOwner !== undefined) {
-            const cap = Math.max(1, Math.floor(Number(o.maxPerOwner) || 1))
-            const owned = list.filter((z) => z.ownerCode == owner.code() && z.name == name)
-            while (owned.length >= cap) {
-              const oldest = owned.shift()!
-              const idx = list.indexOf(oldest)
-              if (idx >= 0) list.splice(idx, 1)
-            }
-          }
-          let x: number | undefined
-          let y: number | undefined
-          let followCode: string | undefined
-          if (o.center && typeof o.center == 'object') {
-            const proxied = this.proxyMap.get(o.center as object)
-            if (proxied) {
-              followCode = proxied.code()
-            } else {
-              const co = o.center as Record<string, unknown>
-              if (co.x !== undefined) x = Number(co.x) || 0
-              if (co.y !== undefined) y = Number(co.y) || 0
-            }
-          } else if (typeof o.center == 'string') {
-            followCode = this.resolveApiTarget(o.center).code()
-          }
-          const rec: ZoneEntity = {
-            id: `zone-${this.input.seed}-${list.length + 1}`,
-            name,
-            ownerCode: owner.code(),
-            moveName: this.input.moveName || this.input.program.name,
-            x,
-            y,
-            followCode,
-            radius,
-            remaining:
-              o.rounds !== undefined
-                ? Math.max(0, Math.floor(Number(o.rounds) || 0))
-                : o.remaining !== undefined
-                  ? Math.max(0, Math.floor(Number(o.remaining) || 0))
-                  : undefined,
-            data: o.data && typeof o.data == 'object' ? { ...(o.data as Record<string, unknown>) } : undefined
-          }
-          list.push(rec)
-          this.trace.push(`[区域] 创建「${name}」（半径 ${radius}m，来源：${owner.name()}）`)
-          return plain(rec)
-        },
-        list: (filter?: unknown) => {
-          const list = this.world.zones ?? []
-          const f = (filter && typeof filter == 'object' ? filter : {}) as Record<string, unknown>
-          const ownerCode =
-            f.owner !== undefined && f.owner !== null
-              ? this.resolveApiTarget(f.owner).code()
-              : undefined
-          const name = f.name !== undefined ? String(f.name) : undefined
-          return list
-            .filter((z) => (!ownerCode || z.ownerCode == ownerCode) && (!name || z.name == name))
-            .map((z) => plain(z))
-        },
-        get: (idOrName: unknown) => {
-          const key = String(idOrName ?? '')
-          const found = (this.world.zones ?? []).find((z) => z.id == key || z.name == key)
-          return found ? plain(found) : null
-        },
-        remove: (idOrName: unknown, filter?: unknown) => {
-          const key = String(idOrName ?? '')
-          const list = this.world.zones
-          if (!list || list.length == 0) return 0
-          const f = (filter && typeof filter == 'object' ? filter : {}) as Record<string, unknown>
-          const ownerCode =
-            f.owner !== undefined && f.owner !== null
-              ? this.resolveApiTarget(f.owner).code()
-              : undefined
-          let removed = 0
-          for (let i = list.length - 1; i >= 0; i--) {
-            const z = list[i]
-            if ((z.id == key || z.name == key) && (!ownerCode || z.ownerCode == ownerCode)) {
-              list.splice(i, 1)
-              removed++
-            }
-          }
-          if (removed > 0) this.trace.push(`[区域] 移除「${key}」×${removed}`)
-          return removed
-        },
-        inZone: (target: unknown, idOrName: unknown) => {
-          const c = this.resolveApiTarget(target)
-          const key = String(idOrName ?? '')
-          const matches = (this.world.zones ?? []).filter(
-            (item) => item.id == key || item.name == key
-          )
-          if (matches.length == 0) return false
-          const tTok = this.tokenOfCreature(c.code())
-          if (!tTok) return false
-          return matches.some((z) => {
-            let cx = z.x ?? 0
-            let cy = z.y ?? 0
-            if (z.followCode) {
-              const fTok = this.tokenOfCreature(z.followCode)
-              if (!fTok) return false
-              cx = fTok.x
-              cy = fTok.y
-            }
-            return Math.hypot(tTok.x - cx, tTok.y - cy) <= z.radius + 1e-6
-          })
-        },
-        creaturesIn: (idOrName: unknown, side?: unknown) => {
-          const key = String(idOrName ?? '')
-          const matches = (this.world.zones ?? []).filter(
-            (item) => item.id == key || item.name == key
-          )
-          if (matches.length == 0) return []
-          const centers: { x: number; y: number; r: number }[] = []
-          for (const z of matches) {
-            if (z.followCode) {
-              const fTok = this.tokenOfCreature(z.followCode)
-              if (!fTok) continue
-              centers.push({ x: fTok.x, y: fTok.y, r: z.radius })
-            } else {
-              centers.push({ x: z.x ?? 0, y: z.y ?? 0, r: z.radius })
-            }
-          }
-          if (centers.length == 0) return []
-          const sideStr = this.parseSide(side)
-          return this.world.creatures
-            .filter((c) => {
-              if (c.currentHP <= 0) return false
-              if (sideStr == 'enemy' && !isEnemyOf(this.caster, c)) return false
-              if (sideStr == 'ally' && !isAllyOf(this.caster, c)) return false
-              if (sideStr == 'other' && c.code() == this.caster.code()) return false
-              const tok = this.tokenOfCreature(c.code())
-              return Boolean(
-                tok && centers.some((ct) => Math.hypot(tok.x - ct.x, tok.y - ct.y) <= ct.r + 1e-6)
-              )
-            })
-            .map((c) => this.creatureProxy(c))
-        }
+      zone: buildZoneApi({
+        world: this.world,
+        caster: this.caster,
+        defaultName: this.input.program.name,
+        moveName: this.input.moveName || this.input.program.name,
+        seed: this.input.seed,
+        proxyMap: this.proxyMap,
+        trace: this.trace,
+        resolveApiTarget: (t) => this.resolveApiTarget(t),
+        tokenOfCreature: (code) => this.tokenOfCreature(code),
+        parseSide: (raw) => this.parseSide(raw),
+        creatureProxy: (c) => this.creatureProxy(c)
       }),
       setCooldown: (target: unknown, moveName: unknown, turns: unknown) => {
         const c = this.resolveApiTarget(target)
@@ -2559,75 +2315,32 @@ class Runner {
     dcOpt?: number,
     advOpt?: number,
     disOpt?: number
-  ): {
-    ok: boolean
-    natural: number
-    total: number
-    dc: number
-    advance: number
-    bonus: number
-    skill: string
-    kind: 'save' | 'check'
-    dice: number[]
-    auto: boolean
-  } {
-    const validSkills = ['力量', '敏捷', '体质', '智力', '感知', '魅力', ...Skill.nameList]
-    if (!validSkills.includes(skill)) {
-      throw new ScriptError(
-        `未知的${kind == 'save' ? '豁免' : '检定'}项目 “${skill}”（可用：六属性或技能名）`
-      )
-    }
-    const dc = dcOpt !== undefined && isFinite(dcOpt) ? dcOpt : this.defaultDC()
-    const bonusRaw = kind == 'save' ? target.skillSave(skill) : target.skillMod(skill)
-    const bonus = isFinite(bonusRaw) ? bonusRaw : 0
-    const baseAdvanceRaw =
-      kind == 'save' ? target.skillSaveAdvanceWithStatus(skill) : target.skillCheckAdvanceWithStatus(skill)
-    const baseAdvance = isFinite(baseAdvanceRaw) ? baseAdvanceRaw : 0
-    const advance = Math.max(-99, Math.min(99, Math.round(baseAdvance + (advOpt ?? 0) - (disOpt ?? 0))))
-    const advText = advance > 0 ? `（优势 ${advance} 层）` : advance < 0 ? `（劣势 ${Math.abs(advance)} 层）` : ''
-    let ok = false
-    let natural = 20
-    let total = 20 + bonus
-    let dice: number[] = []
-    let auto = false
-
-    if (advance >= 99) {
-      ok = true
-      auto = true
-    } else if (advance <= -99) {
-      ok = false
-      auto = true
-      natural = 1
-      total = 1 + bonus
-    } else {
-      const diceCount = Math.min(20, Math.abs(advance) + 1)
-      const minRollRaw = Math.floor(Number(target.skillMin.get(skill)) || 0)
-      const minRoll = Math.max(1, Math.min(20, minRollRaw))
-      let successCount = 0
-      for (let i = 0; i < diceCount; i++) {
-        const raw = 1 + Math.floor(this.rng() * 20)
-        const nat = Math.min(20, Math.max(raw, minRoll))
-        dice.push(nat)
-        const tot = nat + bonus
-        if (nat == 20 || (nat != 1 && tot >= dc)) successCount += 1
-      }
-      natural = advance > 0 ? Math.max(...dice) : advance < 0 ? Math.min(...dice) : dice[0]
-      total = natural + bonus
-      ok = advance > 0 ? successCount > 0 : advance < 0 ? successCount == diceCount : successCount > 0
-    }
-
-    this.lastCheck = { ok, natural, total, dc, advance, bonus, skill, kind }
-    this.rolls.push({
-      label: `${kind == 'save' ? '豁免' : '检定'} → ${target.name()}（${skill}）`,
-      detail: auto
-        ? `自动${ok ? '成功' : '失败'}（${advance >= 99 ? '优势' : '劣势'} ${Math.abs(advance)} 层）`
-        : `D20=${dice.join('/')}→${natural} ${bonus >= 0 ? '+' : ''}${bonus} = ${total} / DC ${round2(dc)}${advText} → ${ok ? '通过' : '未通过'}`,
-      value: natural
-    })
-    this.trace.push(
-      `[${kind == 'save' ? '豁免' : '检定'}] ${target.name()} ${skill}：D20(${auto ? '自动' : dice.join('/')}) → ${natural} ${bonus >= 0 ? '+' : ''}${bonus} = ${total} vs DC ${round2(dc)}${advText} → ${ok ? '通过' : '未通过'}`
+  ) {
+    const res = performSkillRoll(
+      {
+        rng: this.rng,
+        defaultDC: () => this.defaultDC(),
+        rolls: this.rolls,
+        trace: this.trace
+      },
+      kind,
+      target,
+      skill,
+      dcOpt,
+      advOpt,
+      disOpt
     )
-    return { ok, natural, total, dc, advance, bonus, skill, kind, dice, auto }
+    this.lastCheck = {
+      ok: res.ok,
+      natural: res.natural,
+      total: res.total,
+      dc: res.dc,
+      advance: res.advance,
+      bonus: res.bonus,
+      skill: res.skill,
+      kind: res.kind
+    }
+    return res
   }
 
   private dispatch(event: EventName, target: Creature): void {
@@ -2663,25 +2376,7 @@ class Runner {
   }
 
   private rollDice(expr: string): number {
-    const m = /^(\d*)[dD](\d+)([+-]\d+)?$/.exec(expr.replace(/\s+/g, ''))
-    if (!m) throw new ScriptError(`无法解析骰子表达式 “${expr}”（示例："2d6+3"）`)
-    const count = Math.max(1, Math.min(100, m[1] ? parseInt(m[1], 10) : 1))
-    const sides = Math.max(1, Math.min(1000, parseInt(m[2], 10)))
-    const mod = m[3] ? parseInt(m[3], 10) : 0
-    let total = 0
-    const parts: number[] = []
-    for (let i = 0; i < count; i++) {
-      const v = 1 + Math.floor(this.rng() * sides)
-      parts.push(v)
-      total += v
-    }
-    total += mod
-    this.rolls.push({
-      label: '掷骰',
-      detail: `${expr} = ${parts.join('+')}${mod ? (mod > 0 ? '+' : '') + mod : ''}`,
-      value: total
-    })
-    return total
+    return rollDiceExpr(expr, this.rng, this.rolls)
   }
 
   /** 供编辑器「函数测试」直接调用自定义函数（不执行事件处理器/不写世界） */
