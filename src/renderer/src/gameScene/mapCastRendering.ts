@@ -4,11 +4,74 @@
  */
 import type { Creature } from '../model/Creature'
 import type { MapDrawing, MapToken } from '../model/GlobalMemory'
+import type { ZoneRecord } from '../model/memory/autoMemory'
 import { coneTrianglePoints } from '../model/DrawingGeometry'
 import { creatureInDrawing } from '../automation/geometry'
 import { isAllyOf } from '../automation/targeting'
 import type { MoveProgram } from '../automation/ir'
 import { buildAimDrawing, calcAimAngleDeg } from './mapOverlayHelpers'
+
+export interface MapZonesOverlayOptions {
+  ctx: CanvasRenderingContext2D
+  ox: number
+  oy: number
+  cs: number
+  rs: number
+  viewScale: number
+  tokens: MapToken[]
+  zones: ZoneRecord[]
+}
+
+/** 在战术地图上绘制活跃的持久区域 / 光环实体（半透明圆圈 + 名称/剩余回合标签） */
+export function drawMapZones(opts: MapZonesOverlayOptions): void {
+  const { ctx, ox, oy, cs, rs, viewScale, tokens, zones } = opts
+  if (!zones || zones.length == 0) return
+  const lw = Math.max(1.2, (2 * rs) / viewScale)
+  const dash = [(6 * rs) / viewScale, (5 * rs) / viewScale]
+  const fontSize = Math.max(10, Math.min(20, (12 * rs) / viewScale))
+  for (const z of zones) {
+    let gx = z.x ?? 0
+    let gy = z.y ?? 0
+    if (z.followCode) {
+      const fTok = tokens.find((t) => t.code == z.followCode)
+      if (!fTok) continue
+      gx = fTok.x
+      gy = fTok.y
+    }
+    const cx = ox + gx * cs
+    const cy = oy + gy * cs
+    const r = Math.max(0.35, Number(z.radius) || 0.5) * cs
+    ctx.save()
+    ctx.fillStyle = z.followCode ? 'rgba(56, 189, 248, 0.13)' : 'rgba(245, 158, 11, 0.15)'
+    ctx.strokeStyle = z.followCode ? 'rgba(14, 165, 233, 0.85)' : 'rgba(245, 158, 11, 0.85)'
+    ctx.lineWidth = lw
+    ctx.setLineDash(dash)
+    ctx.beginPath()
+    ctx.arc(cx, cy, r, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
+    ctx.setLineDash([])
+
+    const parts = [z.name]
+    if (z.remaining !== undefined && z.remaining > 0) parts.push(`${z.remaining}轮`)
+    const label = parts.join(' · ')
+    ctx.font = `600 ${fontSize}px sans-serif`
+    const tw = ctx.measureText(label).width
+    const padX = fontSize * 0.45
+    const padY = fontSize * 0.25
+    const lx = cx
+    const ly = r >= cs * 0.8 ? cy - r + fontSize * 0.8 : cy
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.78)'
+    ctx.beginPath()
+    ctx.roundRect(lx - tw / 2 - padX, ly - fontSize / 2 - padY, tw + padX * 2, fontSize + padY * 2, 4)
+    ctx.fill()
+    ctx.fillStyle = z.followCode ? '#bae6fd' : '#fde68a'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(label, lx, ly)
+    ctx.restore()
+  }
+}
 
 export interface MapCastOverlayOptions {
   ctx: CanvasRenderingContext2D

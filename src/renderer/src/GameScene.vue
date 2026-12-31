@@ -32,7 +32,7 @@ import ContextMenu from './components/ContextMenu.vue'
 import ToastHost from './components/ToastHost.vue'
 import MapCastPreview from './components/map/MapCastPreview.vue'
 import { useMapCasting } from './gameScene/useMapCasting'
-import { drawMapCastOverlay } from './gameScene/mapCastRendering'
+import { drawMapCastOverlay, drawMapZones } from './gameScene/mapCastRendering'
 import {
   findOpportunityLeavingCreatures,
   formatElevationBadge,
@@ -2427,6 +2427,20 @@ function renderCanvas(): void {
     ctx.strokeStyle = '#000'
     ctx.stroke()
     dashedLine(ctx, ox, oy, ox + cs, oy, '#0ff', (4 * rs) / s, [(16 * rs) / s, (8 * rs) / s])
+  }
+
+  // 持久区域 / 光环实体绘制（zone）
+  if ((autoMemory.value.zones?.length ?? 0) > 0) {
+    drawMapZones({
+      ctx,
+      ox,
+      oy,
+      cs,
+      rs,
+      viewScale: s,
+      tokens: mm.tokens,
+      zones: autoMemory.value.zones
+    })
   }
 
   // 地图施法瞄准/范围预览层

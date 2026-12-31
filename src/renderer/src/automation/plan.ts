@@ -78,7 +78,8 @@ export function buildDryWorld(): RuntimeWorld {
     })),
     drawings: JSON.parse(JSON.stringify(mapMemory.value.drawings ?? [])) as MapShape[],
     env: cloneEnv(),
-    pendingEffects: JSON.parse(JSON.stringify(autoMemory.value.pendingEffects ?? []))
+    pendingEffects: JSON.parse(JSON.stringify(autoMemory.value.pendingEffects ?? [])),
+    zones: JSON.parse(JSON.stringify(autoMemory.value.zones ?? []))
   }
 }
 
@@ -90,7 +91,8 @@ export function buildLiveWorld(): RuntimeWorld {
     tokens: mapMemory.value.tokens,
     drawings: mapMemory.value.drawings as MapShape[],
     env: envMemory.value,
-    pendingEffects: (autoMemory.value.pendingEffects ??= [])
+    pendingEffects: (autoMemory.value.pendingEffects ??= []),
+    zones: (autoMemory.value.zones ??= [])
   }
 }
 

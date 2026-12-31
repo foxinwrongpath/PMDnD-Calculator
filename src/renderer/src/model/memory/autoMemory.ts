@@ -37,6 +37,20 @@ export interface PendingEffectRecord {
   state?: 'waiting' | 'ready' | 'expired'
 }
 
+/** 持久区域 / 光环实体（纯 JSON，随 AutoMemory 存档与推演克隆） */
+export interface ZoneRecord {
+  id: string
+  name: string
+  ownerCode: string
+  moveName?: string
+  x?: number
+  y?: number
+  followCode?: string
+  radius: number
+  remaining?: number
+  data?: Record<string, unknown>
+}
+
 /** 「自动招式」模块的跨生物/跨招式状态（随存档与历史快照一起保存） */
 export class AutoMemory {
   battleVars: Record<string, number | boolean | string> = {}
@@ -44,6 +58,7 @@ export class AutoMemory {
   mapControl: boolean = false
   lastProgramId: string = ''
   pendingEffects: PendingEffectRecord[] = []
+  zones: ZoneRecord[] = []
 }
 
 export const autoMemory = ref<AutoMemory>(new AutoMemory())
