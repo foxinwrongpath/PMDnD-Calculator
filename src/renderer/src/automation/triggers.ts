@@ -415,7 +415,53 @@ export function settleCreatureNewRound(creature: Creature): TriggerResult {
     if (stack > 0 && creature.status.stackOfStatus(name) <= 0) expired.push(name)
   }
   if (expired.length > 0) fireStatusExpireReactions(creature, expired, result)
+  // restrictMoves 自动递减：有 turns 计数的限制在角色回合开始时减 1，归零自动解除
+  const restriction = creature.moveRestrictions
+  if (restriction && restriction.turns !== undefined) {
+    const next = Math.max(0, Math.floor(Number(restriction.turns) || 0) - 1)
+    if (next <= 0) {
+      creature.moveRestrictions = undefined
+      result.logs.push(`${creature.name()} 的招式使用限制已自动解除`)
+    } else {
+      restriction.turns = next
+    }
+  }
   return result
+}
+
+/** 清理全部生命周期为 encounter 的自动招式变量（结束战斗时调用） */
+export function cleanupEncounterVars(): number {
+  let cleared = 0
+  for (const creature of Creatures.value) {
+    for (const move of creature.moves ?? []) {
+      const program = move.auto
+      if (!program) continue
+      const moveKey = makeMoveKey(creature.code(), move.name)
+      for (const def of program.vars ?? []) {
+        if (def.lifetime != 'encounter') continue
+        if (def.scope == 'battle') {
+          if (def.key in autoMemory.value.battleVars) {
+            delete autoMemory.value.battleVars[def.key]
+            cleared += 1
+          }
+          continue
+        }
+        if (def.scope == 'move') {
+          const store = autoMemory.value.moveVars[moveKey]
+          if (store && def.key in store) {
+            delete store[def.key]
+            cleared += 1
+          }
+          continue
+        }
+        if (creature.vars && def.key in creature.vars) {
+          delete creature.vars[def.key]
+          cleared += 1
+        }
+      }
+    }
+  }
+  return cleared
 }
 
 export function fireTurnEvent(event: TurnEvent, creatureCode?: string | null): TriggerResult {

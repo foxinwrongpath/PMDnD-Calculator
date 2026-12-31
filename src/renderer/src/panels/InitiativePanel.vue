@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { ref, computed, inject, onBeforeUnmount, onMounted, watch } from 'vue'
 import Creatures, { Creature } from '@renderer/model/Creature'
-import { mapMemory, statusMemory, StatusMemory } from '@renderer/model/GlobalMemory'
+import { autoMemory, mapMemory, statusMemory, StatusMemory } from '@renderer/model/GlobalMemory'
 import { advanceFieldRounds } from '@renderer/model/MapFields'
 import { assetUsesToken } from '@renderer/model/MapAssets'
 import { d10 } from '@renderer/utils'
 import { EVENT_LABELS } from '@renderer/automation/ir'
-import { fireTurnEvent, settleCreatureNewRound, type TurnEvent } from '@renderer/automation/triggers'
+import {
+  cleanupEncounterVars,
+  fireTurnEvent,
+  settleCreatureNewRound,
+  type TurnEvent
+} from '@renderer/automation/triggers'
 import {
   claimTurnEnd,
   claimTurnStart,
@@ -25,6 +30,33 @@ const mm = mapMemory.value
 const turnLedger = createTurnLedger()
 const requestSceneDraw = inject<() => void>('requestSceneDraw', () => {})
 const requestHistoryUndo = inject<() => void>('historyUndo', () => {})
+const openPanel = inject<
+  ((component: string, id: string, title: string, params: Record<string, unknown>) => void) | undefined
+>('openPanel', undefined)
+
+const pendingReadyCount = computed(
+  () =>
+    (autoMemory.value.pendingEffects ?? []).filter(
+      (r) => r.state == 'ready' || r.state == 'expired'
+    ).length
+)
+
+function openPendingPanel(): void {
+  openPanel?.('PendingEffectsPanel', 'panel-pending', '后续效果', {})
+}
+
+function endEncounter(): void {
+  if (!window.confirm('结束当前战斗？\n将回收所有 encounter 生命周期的招式变量，并重置本轮回合计数。')) {
+    return
+  }
+  setNextHistoryLabel('先攻：结束战斗（回收 encounter 变量）')
+  const cleared = cleanupEncounterVars()
+  resetTurnLedger(turnLedger)
+  for (const c of thisCreatures.value) {
+    c.endTurnMarked = false
+  }
+  showToast(`战斗已结束：已回收 ${cleared} 个 encounter 变量`, 'info', 4000)
+}
 const activeCodes = ref<Set<string>>(new Set())
 const initiativeRollText = ref('')
 const initiativeCopyState = ref<'idle' | 'copied' | 'failed'>('idle')
@@ -639,6 +671,21 @@ function getTokenImg(code: string, name: string): string | null {
             下一位
           </button>
           <button
+            v-if="pendingReadyCount > 0"
+            class="init-turn-button init-pending-badge"
+            title="有已到期或已过期的延迟效果 / 提醒卡片，点击打开「后续效果」面板处理"
+            @click="openPendingPanel"
+          >
+            待处理效果 {{ pendingReadyCount }}
+          </button>
+          <button
+            class="init-turn-button init-undo-button"
+            title="结束当前战斗：回收所有 encounter 生命周期的招式变量并重置本轮回合计数"
+            @click="endEncounter"
+          >
+            结束战斗
+          </button>
+          <button
             class="init-turn-button init-undo-button"
             title="撤销最近一步操作（Ctrl+Z）：若刚点了「下一位」，会一并撤回本次回合推进的自动结算、场地推进与触发的回合事件；可再点一次继续撤销上一步（如刚才用错的招式），之后用 Ctrl+Shift+Z / Ctrl+Y 重做"
             @click="requestHistoryUndo()"
@@ -652,6 +699,15 @@ function getTokenImg(code: string, name: string): string | null {
 </template>
 
 <style scoped>
+.init-pending-badge {
+  background: #f59e0b;
+  color: #1f2937;
+  border-color: #d97706;
+  font-weight: 600;
+}
+.init-pending-badge:hover {
+  background: #fbbf24;
+}
 .initiative-panel {
   height: 100%;
   min-height: 0;

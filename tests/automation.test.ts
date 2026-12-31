@@ -47,7 +47,14 @@ import {
   turnGroupKey
 } from '../src/renderer/src/automation/turnLedger'
 import { defaultStatusDef, isBuiltinStatusName, registerProgramStatuses } from '../src/renderer/src/automation/customStatus'
-import { addManualPendingNote, cancelPendingEffect, extendPendingEffect, updatePendingEffect } from '../src/renderer/src/automation/triggers'
+import {
+  addManualPendingNote,
+  cancelPendingEffect,
+  cleanupEncounterVars,
+  extendPendingEffect,
+  settleCreatureNewRound,
+  updatePendingEffect
+} from '../src/renderer/src/automation/triggers'
 import { formatPlanReport } from '../src/renderer/src/automation/plan'
 import { resolveEnvState, getEnvLayers, writeEnvState } from '../src/renderer/src/automation/runtimeEnv'
 import { parseCustomMoveOrigins } from '../src/renderer/src/model/CardReader'
@@ -2068,6 +2075,49 @@ test('D36/D38/D41/D56: StatusDef cannotMove / lockStats / cannotConcentrate / no
   assert.equal(res.ok, true, res.error)
   assert.deepEqual(res.logs, ['patk=0 h=0 conc=false'])
   assert.equal(caster.grandStatus().cannotMove, true)
+})
+
+test('restrictMoves turns 自动递减与 encounter 变量回收', () => {
+  const caster = makeTestCreature('A', '测试者', '玩家')
+  const prevCreatures = Creatures.value
+  const prevBattle = { ...autoMemory.value.battleVars }
+  Creatures.value = [caster]
+  try {
+    const prog: MoveProgram = {
+      schema: IR_SCHEMA,
+      id: 'test.encounter-cleanup',
+      name: '战斗计数',
+      params: [],
+      vars: [
+        { key: '本战计数', scope: 'caster', initial: 0, lifetime: 'encounter' },
+        { key: '永久计数', scope: 'caster', initial: 0, lifetime: 'permanent' },
+        { key: '战局开关', scope: 'battle', initial: false, lifetime: 'encounter' }
+      ],
+      target: { mode: 'self' },
+      handlers: [{ on: 'cast', code: 'vars.本战计数 += 1' }]
+    }
+    assert.equal(attachProgramToCreature(prog, caster).ok, true)
+    caster.vars['本战计数'] = 3
+    caster.vars['永久计数'] = 7
+    autoMemory.value.battleVars['战局开关'] = true
+    caster.moveRestrictions = { allow: ['斩击'], deny: 'all', turns: 2 }
+
+    const r1 = settleCreatureNewRound(caster)
+    assert.equal(caster.moveRestrictions?.turns, 1)
+    assert.equal(r1.logs.length, 0)
+    const r2 = settleCreatureNewRound(caster)
+    assert.equal(caster.moveRestrictions, undefined)
+    assert.ok(r2.logs.some((l) => l.includes('已自动解除')))
+
+    const cleared = cleanupEncounterVars()
+    assert.equal(cleared, 2)
+    assert.equal('本战计数' in caster.vars, false)
+    assert.equal(caster.vars['永久计数'], 7)
+    assert.equal('战局开关' in autoMemory.value.battleVars, false)
+  } finally {
+    Creatures.value = prevCreatures
+    autoMemory.value.battleVars = prevBattle
+  }
 })
 
 test('mapOverlayHelpers: 移动红线切分、借机离开检测与角标格式化', () => {
