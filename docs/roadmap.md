@@ -1,13 +1,20 @@
 # PMDnD Calculator 更新计划书（Roadmap）
 
-> 整理日期：2026-12-31  
+> 整理日期：2027-01-01  
 > 本文汇总截至 `feat/automation` 最新进展的**已完成里程碑**、**产品定位取舍**与**尚未实现 / 计划后续推进**的工作项，按优先级与主题分类。
 
 ---
 
 ## 一、已完成里程碑回顾
 
-- **自动招式引擎 v2**：纯 JS IR schema 2、Acorn AST 沙箱与全形态循环守卫、报错行列号定位、推演/提交同种子隔离、撤销标签、**38 项** headless 单元测试（`npm test`）及 GitHub Actions CI。
+- **自动招式引擎 v2**：纯 JS IR schema 2、Acorn AST 沙箱与全形态循环守卫、报错行列号定位、推演/提交同种子隔离、撤销标签、**46 项** headless 单元测试（`npm test`）及 GitHub Actions CI。
+- **971 招式全量缺口审计与内核 API 补齐（P0 + P1 全部清零）**：
+  - 在 `PMDnD-Move-Pack` 完成全部 **971** 个单招式文件（65 批）的自动化缺口审计，去重归纳出 **59 项**缺口（17 P1 + 42 P2）。
+  - 主仓库已落地全部 **P0 / P1（17/17）** 及 **17 项高频 P2**：
+    - 伤害与掷骰：`damage({ hpFirst, hpFloor, tags, naturalFloor, naturalBonus, critRollBonus, noPreAttackReactions })`、`onBeforeAttack/onAttacked` `attackModifier(delta)`、`nextAttackMod / clearNextAttackMod`、`stab / stabMod`、`fallDamage`、自动暴击 `autoCrit`。
+    - 状态与复原：`removeStatus(t, name, stacks?)`、内置状态补齐（`倒地 / 隐形 / 窒息 / 擒抱`）、`statusDamage / tickStatus / statusConvertCheck`、`source` 来源元数据与 `removeStatusBySource`、`restore / restoreableStatuses / removeStatusByTag`、`statusMdfMod`、`StatusDef` 扩展（`tags / cannotMove / autoCrit / noOpportunity / lockStats / cannotConcentrate / noHeal`）。
+    - 资源/区域/限制/事件：`meta.maxChargeByRing`、`meta.chargeGroup`、`zone` 持久区域/光环实体（支持多片同名区域匹配与 FIFO 上限）、`grantMove / revokeMove / preparedMoves`、`restrictMoves / clearMoveRestriction / recentMoves`、`onConcentrationEnd`、`onAnyTurnStart`、`onRest`（已接入 `RestPanel.vue`）、`onStatusApplied`、`setNoOpportunity`。
+    - 只读上下文与查询：`raceLevel`、`castStat`、`weight / totalWeight`、`levelBaseOf`、`concentrationDC`、`moveComponents`、`ability(name)`、反应上下文 `ctx.activeMoveName / damageType / damageAspect / damageDef / damageAttack / isStatusDamage / attackTags / reason`。
 - **编辑器体验**：CodeMirror 6（高亮/自动补全/lint）、参数化试算台（克隆隔离）、全局共享函数库（`.pfn.json`）、AI 编写手册自动生成（`npm run generate:move-prompt`），以及 `MoveLibraryPanel.vue` 一键复制 AI 编写提示词入口。
 - **规则扩展（三批全部落地）**：`attrMod` 完整战斗属性、`MoveMeta` 短休/长休次数、`bonusAction/bonus` 兼容与命名规范、`damage` 返回 `effectiveness/shieldAbsorbed`、冷却/次数/属性/抗性临时修改、攻击方反应钩子（`onBeforeAttack/onDealtCrit/attackAdv`）、生物只读扩展、`allCreatures/allies/enemies/getCreature`、`env.list()`、`randInt/pick/clamp/hint`。
 - **官方招式包与多环位工厂**：`catalog/factory.ts` 支持 `stacksByRing / pushByRing / hitsByRing / ringEffects / upcastBonus` 等多环位差异选项，`catalog/commonMoves.ts` 内置高频官方招式包；导入角色时自动按招式名或 `originName` 原名绑定。

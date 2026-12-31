@@ -1,6 +1,6 @@
 # 自动招式（Automation）代码参考
 
-> 适用版本：PMDnD-Calculator v3.0.4+（代码版，IR schema 2）
+> 适用版本：PMDnD-Calculator v3.0.4+（代码版，IR schema 2；已覆盖 971 招式审计全部 P1 与高频 P2 API）
 > 入口：施法面板「自动结算」；侧栏「工具 → 招式库 / 招式编辑器」；命令面板（Ctrl/⌘+K）搜索「招式」。
 
 ## 1. 概念
@@ -353,6 +353,8 @@ const ratio = 生命比例(t)
 - 自动施放成功后 `cooldownLeft = cooldownTurns`、`charge` 减 1（不小于 0，写差异与溯源）。
 - 手动施法：`moveUseCharge()` 同样扣减次数并设置剩余冷却；面板显示「冷却 剩余/总」「次数 剩余/总」。
 - 递减：角色进入自己回合或「本回合结算」时所有招式 `cooldownLeft` 递减 1；长休清零。
+
+- **最新新增 API 速查**：完整的顶层函数签名、上下文绑定与事件列表（含 `zone`、`grantMove / revokeMove`、`restrictMoves`、`nextAttackMod`、`statusDamage / tickStatus / statusConvertCheck`、`restore`、`grapple`、`onConcentrationEnd`、`onAnyTurnStart`、`onRest`、`onStatusApplied` 等）请以自动生成的 [ai-move-prompt.md](./ai-move-prompt.md) 为单一真相源。
 
 ## 5. 招式包（`.pmove.json`）与版本
 

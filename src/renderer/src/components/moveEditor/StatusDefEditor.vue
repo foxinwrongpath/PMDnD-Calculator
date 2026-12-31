@@ -98,6 +98,28 @@ function setStatusLockDefense(s: StatusDef, on: boolean): void {
   else delete s.lockDefense
 }
 
+function setStatusBoolFlag(
+  s: StatusDef,
+  key: 'cannotMove' | 'autoCrit' | 'noOpportunity' | 'cannotConcentrate' | 'noHeal',
+  on: boolean
+): void {
+  if (on) s[key] = true
+  else delete s[key]
+}
+
+function listToText(list: string[] | undefined): string {
+  return Array.isArray(list) ? list.join(', ') : ''
+}
+
+function setStatusListField(s: StatusDef, key: 'tags' | 'lockStats', raw: string): void {
+  const items = raw
+    .split(/[,，;；]+/)
+    .map((x) => x.trim())
+    .filter(Boolean)
+  if (items.length > 0) s[key] = [...new Set(items)]
+  else delete s[key]
+}
+
 function setStatusOpposite(s: StatusDef, raw: string): void {
   const text = raw.trim()
   if (text === '') delete s.opposite
@@ -229,7 +251,7 @@ function setStatusAbilityMap(s: StatusDef, field: 'abilitySaveMdf' | 'abilityChe
       </div>
       <p v-if="isBuiltinStatusName(s.name)" class="de-warn">与内置状态同名，不会生效（请改名）</p>
       <details class="de-status-more">
-        <summary>更多修正（属性%、抗性、豁免/检定优劣势、行动、层数上限、互斥、防御锁定）</summary>
+        <summary>更多修正（属性%、抗性、优劣势、行动、上限、互斥、标签与状态标志）</summary>
         <div class="de-row">
           <label
             v-for="it in STATUS_ATTR_ITEMS"
@@ -310,7 +332,69 @@ function setStatusAbilityMap(s: StatusDef, field: 'abilitySaveMdf' | 'abilityChe
               :checked="Boolean(s.lockDefense)"
               @change="setStatusLockDefense(s, ($event.target as HTMLInputElement).checked)"
             />
-            防御锁定（物防/特防无法被降低）
+            防御锁定
+          </label>
+          <label class="de-inline" title="状态生效期间无法主动移动">
+            <input
+              type="checkbox"
+              :checked="Boolean(s.cannotMove)"
+              @change="setStatusBoolFlag(s, 'cannotMove', ($event.target as HTMLInputElement).checked)"
+            />
+            无法移动
+          </label>
+          <label class="de-inline" title="状态生效期间受击自动暴击">
+            <input
+              type="checkbox"
+              :checked="Boolean(s.autoCrit)"
+              @change="setStatusBoolFlag(s, 'autoCrit', ($event.target as HTMLInputElement).checked)"
+            />
+            受击自动暴击
+          </label>
+          <label class="de-inline" title="状态生效期间移动不招致借机攻击">
+            <input
+              type="checkbox"
+              :checked="Boolean(s.noOpportunity)"
+              @change="setStatusBoolFlag(s, 'noOpportunity', ($event.target as HTMLInputElement).checked)"
+            />
+            免借机
+          </label>
+          <label class="de-inline" title="状态生效期间无法进入专注">
+            <input
+              type="checkbox"
+              :checked="Boolean(s.cannotConcentrate)"
+              @change="setStatusBoolFlag(s, 'cannotConcentrate', ($event.target as HTMLInputElement).checked)"
+            />
+            无法专注
+          </label>
+          <label class="de-inline" title="状态生效期间禁止回复 HP">
+            <input
+              type="checkbox"
+              :checked="Boolean(s.noHeal)"
+              @change="setStatusBoolFlag(s, 'noHeal', ($event.target as HTMLInputElement).checked)"
+            />
+            禁疗
+          </label>
+        </div>
+        <div class="de-row">
+          <label class="de-inline de-grow" title="状态标签，逗号分隔，如：诅咒, 负面">
+            状态标签
+            <input
+              type="text"
+              class="me-input de-str de-grow"
+              :value="listToText(s.tags)"
+              placeholder="诅咒, 负面"
+              @change="setStatusListField(s, 'tags', ($event.target as HTMLInputElement).value)"
+            />
+          </label>
+          <label class="de-inline de-grow" title="锁定不可被降低的能力变化等级，逗号分隔，如：物攻, 物防">
+            锁定属性
+            <input
+              type="text"
+              class="me-input de-str de-grow"
+              :value="listToText(s.lockStats)"
+              placeholder="物攻, 物防"
+              @change="setStatusListField(s, 'lockStats', ($event.target as HTMLInputElement).value)"
+            />
           </label>
         </div>
       </details>
