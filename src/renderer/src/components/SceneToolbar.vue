@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import type { MapMemory } from '../model/GlobalMemory'
 import {
   drawModeLabels,
@@ -34,6 +35,33 @@ function emitColor(event: Event): void {
 function emitHPDisplayLevel(faction: string, event: Event): void {
   emit('set-hp-display-level', faction, Number((event.target as HTMLSelectElement).value))
 }
+
+const factionMenuOpen = ref(false)
+const factionTriggerRef = ref<HTMLButtonElement | null>(null)
+const factionPanelStyle = ref<{ left: string; top: string }>({ left: '8px', top: '48px' })
+
+function toggleFactionMenu(): void {
+  if (factionMenuOpen.value) {
+    factionMenuOpen.value = false
+    return
+  }
+  const btn = factionTriggerRef.value
+  if (btn) {
+    const r = btn.getBoundingClientRect()
+    const panelW = 210
+    const left = Math.max(8, Math.min(r.right - panelW, window.innerWidth - panelW - 8))
+    const top = Math.min(r.bottom + 8, window.innerHeight - 200)
+    factionPanelStyle.value = { left: `${left}px`, top: `${top}px` }
+  }
+  factionMenuOpen.value = true
+}
+
+function onDocKeydown(e: KeyboardEvent): void {
+  if (e.key == 'Escape' && factionMenuOpen.value) factionMenuOpen.value = false
+}
+
+onMounted(() => window.addEventListener('keydown', onDocKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onDocKeydown))
 </script>
 
 <template>
@@ -111,9 +139,30 @@ function emitHPDisplayLevel(faction: string, event: Event): void {
     <div class="tool-section">
       <span class="tool-label">显示</span>
       <div class="tool-buttons">
-        <details class="tool-popover">
-          <summary class="tool-popover-trigger" title="设置各阵营 Token 上显示的数值">阵营数值 ▾</summary>
-          <div class="tool-popover-panel">
+        <button
+          ref="factionTriggerRef"
+          type="button"
+          class="tool-popover-trigger"
+          :class="{ active: factionMenuOpen }"
+          :aria-expanded="factionMenuOpen"
+          title="设置各阵营 Token 上显示的数值"
+          @click="toggleFactionMenu"
+        >
+          阵营数值 ▾
+        </button>
+        <Teleport to="body">
+          <div
+            v-if="factionMenuOpen"
+            class="tool-popover-backdrop"
+            @click="factionMenuOpen = false"
+            @contextmenu.prevent="factionMenuOpen = false"
+          />
+          <div
+            v-if="factionMenuOpen"
+            class="tool-popover-panel"
+            :style="factionPanelStyle"
+            @click.stop
+          >
             <div v-for="f in factions" :key="f" class="hp-display-row">
               <span class="hp-display-faction" :style="{ color: factionColor[f] }">
                 {{ factionShortLabel[f] }}
@@ -126,7 +175,7 @@ function emitHPDisplayLevel(faction: string, event: Event): void {
               </select>
             </div>
           </div>
-        </details>
+        </Teleport>
       </div>
     </div>
   </div>
@@ -249,18 +298,23 @@ function emitHPDisplayLevel(faction: string, event: Event): void {
   color: #1a5fb4;
 }
 
+.tool-popover-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+}
+
 .tool-popover-panel {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  z-index: 40;
+  position: fixed;
+  z-index: 1000;
   display: grid;
-  min-width: 200px;
+  min-width: 210px;
   gap: 6px;
   padding: 10px;
   border: 1px solid var(--theme-border);
   border-radius: 8px;
   background: var(--theme-surface-raised, var(--theme-surface));
+  color: var(--theme-text);
   box-shadow: 0 6px 20px var(--theme-shadow);
 }
 
@@ -279,10 +333,10 @@ function emitHPDisplayLevel(faction: string, event: Event): void {
 .tool-popover-panel select {
   min-width: 110px;
   padding: 3px 6px;
-  border: 1px solid rgba(0, 0, 0, 0.14);
+  border: 1px solid var(--theme-border, rgba(0, 0, 0, 0.14));
   border-radius: 5px;
-  background: #ffffff;
-  color: #444;
+  background: var(--theme-surface, #ffffff);
+  color: var(--theme-text, #444);
   font-size: 12px;
 }
 

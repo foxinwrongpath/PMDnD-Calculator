@@ -102,6 +102,8 @@ export function useMapCasting(opts: MapCastOptions = {}) {
   function buildRequest(): PlanRequest | null {
     if (!program.value || !casterCode.value) return null
     const mv = caster.value?.getMove(moveName.value)
+    const rawRing = Number(mv ? mv.ring : program.value.meta?.ring ?? 1)
+    const safeRing = isFinite(rawRing) ? Math.max(0, Math.min(12, Math.floor(rawRing))) : 1
     return {
       program: program.value,
       casterCode: casterCode.value,
@@ -110,8 +112,8 @@ export function useMapCasting(opts: MapCastOptions = {}) {
       moveName: moveName.value,
       powerIdx: 0,
       mapControl: autoMemory.value.mapControl,
-      baseRing: mv ? mv.ring : program.value.meta?.ring ?? 1,
-      ring: mv ? mv.ring : program.value.meta?.ring ?? 1,
+      baseRing: safeRing,
+      ring: safeRing,
       aimDir: aimDir.value ?? undefined,
       aimPoint: aimPoint.value ? { ...aimPoint.value } : undefined,
       aimLength: aimLength.value ?? undefined,
