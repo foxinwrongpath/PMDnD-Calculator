@@ -196,6 +196,7 @@ export interface MovePackFile {
 export interface MovePackImportResult {
   ok: boolean
   error?: string
+  details?: string[]
   needsScriptConfirm?: boolean
   packName?: string
   packVersion?: string
@@ -203,6 +204,39 @@ export interface MovePackImportResult {
   updated: number
   skipped: number
   failed: string[]
+}
+
+function formatJsonError(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e)
+  return msg ? `不是有效的 JSON 文件（${msg}）` : '不是有效的 JSON 文件'
+}
+
+/** 生成面向用户的字段级导入校验与修复提示 */
+function explainSanitizeFailure(item: unknown): string[] {
+  if (!item || typeof item != 'object' || Array.isArray(item)) {
+    return ['招式条目应为 JSON 对象（如 { "schema": 2, "name": "...", "target": { "mode": "manual" }, "handlers": [...] }）']
+  }
+  const obj = item as Record<string, unknown>
+  const migrated = migrateProgram(item)
+  if (!migrated.ok && migrated.error) {
+    return [migrated.error]
+  }
+  const hints: string[] = []
+  if (!('schema' in obj)) {
+    hints.push('缺少 schema 字段（请补上 "schema": 2）')
+  }
+  if (!obj.name || typeof obj.name != 'string' || !obj.name.trim()) {
+    hints.push('缺少或无效的 name 字段（请填非空招式名称）')
+  }
+  if (!obj.target || typeof obj.target != 'object') {
+    hints.push('缺少 target 字段（例如 "target": { "mode": "manual" }）')
+  }
+  if (!Array.isArray(obj.handlers)) {
+    hints.push('缺少 handlers 数组（例如 "handlers": [{ "on": "cast", "code": "..." }]）')
+  }
+  const errors = validateProgram(obj as unknown as MoveProgram)
+  const merged = [...new Set([...hints, ...errors])]
+  return merged.length > 0 ? merged : ['招式程序格式不正确或缺少必要字段（请对照 docs/ai-move-prompt.md）']
 }
 
 /** 导出整包 `.pmove-pack.json`（供多招式分享、备份或独立招式包仓库发布） */
@@ -236,8 +270,8 @@ export function importMovePackJson(
   let raw: unknown
   try {
     raw = JSON.parse(text)
-  } catch {
-    return { ...empty, error: '不是有效的 JSON 文件' }
+  } catch (e) {
+    return { ...empty, error: formatJsonError(e) }
   }
   let packName = '招式包'
   let packVersion: string | undefined
@@ -281,7 +315,8 @@ export function importMovePackJson(
         items[i] && typeof items[i] == 'object'
           ? String((items[i] as { name?: unknown }).name ?? `#${i + 1}`)
           : `#${i + 1}`
-      failed.push(maybeName)
+      const reasons = explainSanitizeFailure(items[i])
+      failed.push(`${maybeName}（${reasons.join('；')}）`)
       continue
     }
     registerProgramStatuses(clean)
@@ -308,7 +343,11 @@ export function importMovePackJson(
   if (changed) persist()
   return {
     ok: added + updated + skipped > 0,
-    error: added + updated + skipped == 0 ? '招式包中没有可通过校验的招式' : undefined,
+    error:
+      added + updated + skipped == 0
+        ? `招式包中没有可通过校验的招式${failed.length > 0 ? `：${failed[0]}` : ''}`
+        : undefined,
+    details: failed.length > 0 ? failed : undefined,
     packName,
     packVersion,
     added,
@@ -321,12 +360,18 @@ export function importMovePackJson(
 export function importProgramJson(
   text: string,
   options: { allowScript?: boolean } = {}
-): { ok: boolean; error?: string; program?: MoveProgram; needsScriptConfirm?: boolean } {
+): {
+  ok: boolean
+  error?: string
+  details?: string[]
+  program?: MoveProgram
+  needsScriptConfirm?: boolean
+} {
   let raw: unknown
   try {
     raw = JSON.parse(text)
-  } catch {
-    return { ok: false, error: '不是有效的 JSON 文件' }
+  } catch (e) {
+    return { ok: false, error: formatJsonError(e) }
   }
   const candidate =
     raw && typeof raw == 'object' && 'program' in (raw as Record<string, unknown>)
@@ -337,7 +382,14 @@ export function importProgramJson(
     return { ok: false, error: migrated.error ?? '招式程序格式不正确或缺少必要字段' }
   }
   const p = sanitize(candidate)
-  if (!p) return { ok: false, error: '招式程序格式不正确或缺少必要字段' }
+  if (!p) {
+    const details = explainSanitizeFailure(candidate)
+    return {
+      ok: false,
+      error: details.join('；'),
+      details
+    }
+  }
   if (!options.allowScript) {
     return {
       ok: false,

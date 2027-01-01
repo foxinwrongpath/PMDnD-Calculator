@@ -34,6 +34,7 @@ import {
   exportMovePackJson,
   findProgramForMove,
   importMovePackJson,
+  importProgramJson,
   userPrograms
 } from '../src/renderer/src/automation/library'
 import { CATALOG_PROGRAMS } from '../src/renderer/src/automation/catalog/commonMoves'
@@ -2118,6 +2119,30 @@ test('restrictMoves turns 自动递减与 encounter 变量回收', () => {
     Creatures.value = prevCreatures
     autoMemory.value.battleVars = prevBattle
   }
+})
+
+test('importProgramJson / importMovePackJson 返回字段级错误修复提示', () => {
+  const badSingle = importProgramJson(
+    JSON.stringify({ schema: 2, name: '', params: [], vars: [], handlers: [{ on: 'cast', code: '' }] }),
+    { allowScript: true }
+  )
+  assert.equal(badSingle.ok, false)
+  assert.match(badSingle.error ?? '', /招式名称|name/)
+  assert.match(badSingle.error ?? '', /target/)
+  assert.ok((badSingle.details?.length ?? 0) >= 2)
+
+  const badPack = importMovePackJson(
+    JSON.stringify({
+      format: 'pmdnd-move-pack',
+      version: 1,
+      packName: '损坏包',
+      programs: [{ schema: 2, name: '坏招式', target: { mode: 'bogus' }, handlers: [{ on: 'cast', code: '' }] }]
+    }),
+    { allowScript: true }
+  )
+  assert.equal(badPack.ok, false)
+  assert.equal(badPack.failed.length, 1)
+  assert.match(badPack.failed[0], /坏招式（.*目标规则无效.*）/)
 })
 
 test('mapOverlayHelpers: 移动红线切分、借机离开检测与角标格式化', () => {
