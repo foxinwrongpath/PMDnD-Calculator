@@ -123,7 +123,7 @@ export function useMapCasting(opts: MapCastOptions = {}) {
 
     selectedTargetCodes.value = []
     state.value = 'aiming'
-    opts.onToast?.(`瞄准「${name}」：左键点击目标棋子，右键或 Esc 取消`, 'info')
+    opts.onToast?.(`瞄准「${name}」：左键点击目标棋子（Shift+左键可多选），右键或 Esc 取消`, 'info')
     opts.onRedraw?.()
     return true
   }
@@ -135,7 +135,11 @@ export function useMapCasting(opts: MapCastOptions = {}) {
     opts.onRedraw?.()
   }
 
-  function confirmTarget(clickedTokenCode: string | null, gridPoint?: { x: number; y: number }): void {
+  function confirmTarget(
+    clickedTokenCode: string | null,
+    gridPoint?: { x: number; y: number },
+    confirmOpts?: { append?: boolean }
+  ): void {
     if (state.value != 'aiming' || !program.value || !caster.value) return
     const aim = program.value.aim
     if (aim) {
@@ -204,7 +208,27 @@ export function useMapCasting(opts: MapCastOptions = {}) {
     if (!clickedTokenCode) return
     const exists = Creatures.value.some((c) => c.code() == clickedTokenCode)
     if (!exists) return
-    selectedTargetCodes.value = [clickedTokenCode]
+    if (confirmOpts?.append) {
+      const idx = selectedTargetCodes.value.indexOf(clickedTokenCode)
+      if (idx >= 0) selectedTargetCodes.value.splice(idx, 1)
+      else selectedTargetCodes.value.push(clickedTokenCode)
+      rangeNote.value =
+        selectedTargetCodes.value.length > 0 ? `已选 ${selectedTargetCodes.value.length} 个目标` : ''
+      opts.onToast?.(
+        `已选 ${selectedTargetCodes.value.length} 个目标（继续 Shift+左键增减，普通左键确认并预览）`,
+        'info'
+      )
+      opts.onRedraw?.()
+      return
+    }
+    if (selectedTargetCodes.value.length > 0) {
+      if (!selectedTargetCodes.value.includes(clickedTokenCode)) {
+        selectedTargetCodes.value.push(clickedTokenCode)
+      }
+      rangeNote.value = `已选 ${selectedTargetCodes.value.length} 个目标`
+    } else {
+      selectedTargetCodes.value = [clickedTokenCode]
+    }
     state.value = 'preview'
     runPreview()
     opts.onRedraw?.()

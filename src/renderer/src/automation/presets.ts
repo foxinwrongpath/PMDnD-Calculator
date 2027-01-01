@@ -284,6 +284,7 @@ const BLIZZARD = preset(
   '演示范围几何选目标：以目标棋子为圆心用 inCircle 选出 3m 内全部敌人，逐一造成伤害并做体质豁免施加寒冷',
   {
     meta: { ring: 3, power: 70, elemType: '冰', psType: '特殊', costPP: 20 },
+    aim: { shape: 'circle', range: 3, side: 'enemy' },
     handlers: [
       {
         on: 'cast',
@@ -379,11 +380,13 @@ const FLAME_WHEEL = preset(
   {
     meta: { ring: 2, power: 60, elemType: '火', psType: '物理', costPP: 15 },
     target: { mode: 'self' },
+    aim: { shape: 'dash', range: 6, width: 1, side: 'enemy' },
     handlers: [
       {
         on: 'cast',
-        code: `const 路径 = inLine(caster.x, caster.y, 0, 6, 1, 'enemy')
-pathDash(caster, 0, 6)
+        code: `const 方向 = ctx.aimDir ?? 0
+const 路径 = inLine(caster.x, caster.y, 方向, 6, 1, 'enemy')
+pathDash(caster, 方向, 6)
 for (const t of 路径) {
   damage(t, power, { type: '火', def: '物防' })
 }
@@ -508,6 +511,7 @@ const FRONT_SWEEP = preset(
   {
     meta: { ring: 1, power: 60, elemType: '无属性', psType: '物理', costPP: 10 },
     target: { mode: 'self' },
+    aim: { shape: 'line', range: 6, width: 3, side: 'enemy', directionParam: '方向' },
     params: [
       { key: '方向', label: '方向', type: 'number', default: 0 },
       { key: '长度', label: '长度', type: 'number', default: 6 },

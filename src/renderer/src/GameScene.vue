@@ -3086,7 +3086,7 @@ function canvasMouseDown(e: MouseEvent): void {
     if (e.button == 0) {
       const hit = findTokenAtWorld(wx, wy)
       const gridPt = { x: (wx - mm.offsetX) / mm.cellSize, y: (wy - mm.offsetY) / mm.cellSize }
-      mapCast.confirmTarget(hit?.code ?? null, gridPt)
+      mapCast.confirmTarget(hit?.code ?? null, gridPt, { append: e.shiftKey })
       return
     }
   }
