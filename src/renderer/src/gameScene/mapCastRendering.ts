@@ -220,7 +220,37 @@ export function drawMapCastOverlay(opts: MapCastOverlayOptions): void {
           : 0
     previewDrawing = buildAimDrawing(aim, casterToken, activeTargetGrid, dir, opts.aimLength)
     if (previewDrawing) {
+      if (aim.shape == 'circle' && !aim.centered && aim.castRange && aim.castRange > 0) {
+        ctx.save()
+        ctx.strokeStyle = 'rgba(14, 165, 233, 0.5)'
+        ctx.lineWidth = lw * 0.75
+        ctx.setLineDash(dash)
+        ctx.beginPath()
+        ctx.arc(cx, cy, aim.castRange * cs, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.setLineDash([])
+        ctx.restore()
+      }
       drawPreviewShape(ctx, previewDrawing, ox, oy, cs, lw * 0.95, dash)
+      if (aim.shape == 'circle' && !aim.centered && activeTargetGrid) {
+        const tx = ox + activeTargetGrid.x * cs
+        const ty = oy + activeTargetGrid.y * cs
+        const distM = Math.hypot(activeTargetGrid.x - casterToken.x, activeTargetGrid.y - casterToken.y)
+        const outOfRange = Boolean(aim.castRange && aim.castRange > 0 && distM > aim.castRange + 1e-6)
+        drawArrowWithLabel(
+          ctx,
+          cx,
+          cy,
+          tx,
+          ty,
+          outOfRange ? 'rgba(239, 68, 68, 0.92)' : 'rgba(14, 165, 233, 0.85)',
+          lw * 0.85,
+          rs,
+          viewScale,
+          outOfRange ? `${Math.round(distM * 10) / 10}m（超出）` : `${Math.round(distM * 10) / 10}m`,
+          true
+        )
+      }
       if (aim.shape == 'dash') {
         const len = opts.aimLength && opts.aimLength > 0 ? opts.aimLength : aim.range ?? 6
         const rad = (dir * Math.PI) / 180
@@ -231,7 +261,62 @@ export function drawMapCastOverlay(opts: MapCastOverlayOptions): void {
     }
   }
 
-  // 无 aim 声明时的普通瞄准连线
+function drawArrowWithLabel(
+  ctx: CanvasRenderingContext2D,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  color: string,
+  lw: number,
+  rs: number,
+  viewScale: number,
+  label: string,
+  dashed = true
+): void {
+  const distPx = Math.hypot(x2 - x1, y2 - y1)
+  if (distPx < 4) return
+  const angle = Math.atan2(y2 - y1, x2 - x1)
+  const head = Math.max(8, lw * 4)
+  ctx.save()
+  ctx.strokeStyle = color
+  ctx.fillStyle = color
+  ctx.lineWidth = lw
+  if (dashed) ctx.setLineDash([(9 * rs) / viewScale, (6 * rs) / viewScale])
+  ctx.beginPath()
+  ctx.moveTo(x1, y1)
+  ctx.lineTo(x2, y2)
+  ctx.stroke()
+  ctx.setLineDash([])
+
+  ctx.beginPath()
+  ctx.moveTo(x2, y2)
+  ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6))
+  ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6))
+  ctx.closePath()
+  ctx.fill()
+
+  if (label) {
+    const fontSize = Math.max(10, Math.min(18, (12 * rs) / viewScale))
+    const mx = (x1 + x2) / 2
+    const my = (y1 + y2) / 2
+    ctx.font = `600 ${fontSize}px sans-serif`
+    const tw = ctx.measureText(label).width
+    const padX = fontSize * 0.4
+    const padY = fontSize * 0.2
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.82)'
+    ctx.beginPath()
+    ctx.roundRect(mx - tw / 2 - padX, my - fontSize / 2 - padY, tw + padX * 2, fontSize + padY * 2, 4)
+    ctx.fill()
+    ctx.fillStyle = '#f8fafc'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(label, mx, my)
+  }
+  ctx.restore()
+}
+
+  // 无 aim 声明时的普通瞄准箭头 + 距离标签
   if (opts.state == 'aiming' && !aim) {
     let tx: number | null = null
     let ty: number | null = null
@@ -246,14 +331,24 @@ export function drawMapCastOverlay(opts: MapCastOverlayOptions): void {
       ty = opts.hoverWorldPos.y
     }
     if (tx !== null && ty !== null) {
-      ctx.strokeStyle = 'rgba(229, 72, 77, 0.85)'
-      ctx.lineWidth = lw * 0.9
-      ctx.setLineDash([(10 * rs) / viewScale, (6 * rs) / viewScale])
-      ctx.beginPath()
-      ctx.moveTo(cx, cy)
-      ctx.lineTo(tx, ty)
-      ctx.stroke()
-      ctx.setLineDash([])
+      const distM = Math.hypot((tx - ox) / cs - casterToken.x, (ty - oy) / cs - casterToken.y)
+      const distLabel = `${Math.round(distM * 10) / 10}m`
+      const maxRange = spec?.mode == 'inRange' && spec.range > 0 ? spec.range : undefined
+      const outOfRange = maxRange !== undefined && distM > maxRange + 1e-6
+      const color = outOfRange ? 'rgba(239, 68, 68, 0.92)' : 'rgba(56, 189, 248, 0.9)'
+      drawArrowWithLabel(
+        ctx,
+        cx,
+        cy,
+        tx,
+        ty,
+        color,
+        lw * 0.95,
+        rs,
+        viewScale,
+        outOfRange ? `${distLabel}（超出）` : distLabel,
+        true
+      )
     }
   }
 

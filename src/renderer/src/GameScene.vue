@@ -882,6 +882,10 @@ function maybeAttachFieldToNewDrawing<T extends { type: string; field?: unknown 
 
 provide('openPanel', openPanel)
 provide('openStatusPanel', openStatusPanelForCode)
+provide('startMapCast', (casterCode: string, moveName: string): boolean => {
+  openPanel('TacticalMapPanel', 'panel-map', '战术地图', {})
+  return mapCast.startCast(casterCode, moveName)
+})
 
 function centerOnToken(code: string): void {
   const t = tokenByCode.value.get(code)

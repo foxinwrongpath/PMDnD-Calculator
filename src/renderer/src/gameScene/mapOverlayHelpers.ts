@@ -133,7 +133,7 @@ export function buildAimDrawing(
         : Math.max(1, distToTarget)
 
   if (aim.shape == 'circle') {
-    const center = targetPos ?? casterPos
+    const center = aim.centered ? casterPos : (targetPos ?? casterPos)
     const r = aim.range && aim.range > 0 ? aim.range : 3
     return circleDrawing(center.x, center.y, r)
   }
@@ -144,6 +144,11 @@ export function buildAimDrawing(
     return lineDrawing(casterPos.x, casterPos.y, dir, len, aim.width ?? 1)
   }
   if (aim.shape == 'rect') {
+    if (aim.centered) {
+      const halfW = (aim.width ?? aim.range ?? 3) / 2
+      const halfH = (aim.range ?? aim.width ?? 3) / 2
+      return rectDrawing(casterPos.x - halfW, casterPos.y - halfH, casterPos.x + halfW, casterPos.y + halfH)
+    }
     const end = targetPos ?? { x: casterPos.x + len, y: casterPos.y + (aim.width ?? 3) }
     return rectDrawing(casterPos.x, casterPos.y, end.x, end.y)
   }

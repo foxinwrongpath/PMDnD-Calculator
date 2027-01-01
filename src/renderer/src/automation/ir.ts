@@ -52,6 +52,10 @@ export interface AimSpec {
   side?: 'enemy' | 'ally' | 'any'
   /** 若指定，确认瞄准时把方向角（度）写入该参数 */
   directionParam?: string
+  /** circle / rect 形状时是否以施法者为中心（true = 以施法者为中心，false/省略 = 远程落点或角点拉至鼠标点） */
+  centered?: boolean
+  /** 远程圆形 AoE 的最大施法射程（米，用于在地图上绘制射程圈与距离超限提醒） */
+  castRange?: number
 }
 
 /** 招式内事件（cast / afterDamage / onHit / onCrit / onMiss）与回合/轮事件（由先攻面板推进触发） */

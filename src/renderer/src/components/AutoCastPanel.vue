@@ -12,6 +12,7 @@ import {
   userPrograms
 } from '@renderer/automation/library'
 import { resolveAutoTargets } from '@renderer/automation/runtime'
+import { isAllyOf, isEnemyOf } from '@renderer/automation/targeting'
 import {
   commitPlan,
   formatPlanReport,
@@ -33,7 +34,15 @@ type OpenPanelFn = (
 ) => void
 
 const openPanel = inject<OpenPanelFn>('openPanel')
+const startMapCast = inject<((casterCode: string, moveName: string) => boolean) | undefined>(
+  'startMapCast',
+  undefined
+)
 const EMBEDDED_ID = '__embedded__'
+
+/** 按角色+招式+程序记忆上次填写的参数值（避免切换目标/招式后反复重填） */
+const lastParamsMemory = new Map<string, Record<string, number | boolean | string>>()
+const hideDeadTargets = ref(true)
 
 const selectedProgramId = ref(EMBEDDED_ID)
 const paramValues = ref<Record<string, number | boolean | string>>({})
@@ -104,10 +113,76 @@ function isSelected(code: string): boolean {
   return moveMemory.value.targetCodes.includes(code)
 }
 
+function paramMemoryKey(): string {
+  return `${props.casterCode}::${props.moveName}::${selectedProgramId.value}`
+}
+
 function resetParams(): void {
   const values: Record<string, number | boolean | string> = {}
-  for (const p of program.value.params ?? []) values[p.key] = p.default
+  const saved = lastParamsMemory.get(paramMemoryKey())
+  for (const p of program.value.params ?? []) {
+    values[p.key] = saved && p.key in saved ? saved[p.key] : p.default
+  }
   paramValues.value = values
+}
+
+const estimatedCostPP = computed(() => {
+  const base = Math.max(0, Math.floor(Number(move.value?.costPP) || 0))
+  if (baseRing.value >= 1 && castRing.value > baseRing.value) {
+    return Math.round((base * castRing.value) / baseRing.value)
+  }
+  return base
+})
+
+const ppInsufficient = computed(() =>
+  Boolean(caster.value && estimatedCostPP.value > caster.value.currentPP)
+)
+
+const restrictionInfo = computed(() => {
+  const c = caster.value
+  const mv = move.value
+  if (!c?.moveRestrictions || !mv) return null
+  const r = c.moveRestrictions
+  const allow = Array.isArray(r.allow) ? r.allow : []
+  const blocked =
+    r.deny == 'all' ? !allow.includes(mv.name) : Array.isArray(r.deny) && r.deny.includes(mv.name)
+  if (!blocked) return null
+  return r.reason || '当前被限制使用'
+})
+
+const chargeGroupLabel = computed(() =>
+  (move.value?.chargeGroup || program.value.meta?.chargeGroup || '').trim()
+)
+
+const visibleCreatures = computed(() =>
+  Creatures.value.filter(
+    (c) => !hideDeadTargets.value || c.currentHP > 0 || isSelected(c.code())
+  )
+)
+
+function selectTargetsBySide(side: 'enemy' | 'ally' | 'clear'): void {
+  if (side == 'clear') {
+    moveMemory.value.targetCodes = []
+    targetNote.value = '已清空目标'
+    markStale()
+    return
+  }
+  const c = caster.value
+  if (!c) return
+  const list = Creatures.value.filter(
+    (x) => x.currentHP > 0 && (side == 'enemy' ? isEnemyOf(c, x) : isAllyOf(c, x))
+  )
+  moveMemory.value.targetCodes = list.map((x) => x.code())
+  targetNote.value = `已选 ${list.length} 名${side == 'enemy' ? '敌方' : '友方'}`
+  markStale()
+}
+
+function jumpToMapAim(): void {
+  if (!canRun.value) return
+  const ok = startMapCast?.(props.casterCode, props.moveName)
+  if (!ok) {
+    showToast('请先绑定自动招式程序后再使用地图瞄准', 'info', 3000)
+  }
 }
 
 function markStale(): void {
@@ -331,7 +406,16 @@ watch(
   }
 )
 
-watch(paramValues, () => markStale(), { deep: true })
+watch(
+  paramValues,
+  (val) => {
+    if (props.casterCode && props.moveName) {
+      lastParamsMemory.set(paramMemoryKey(), { ...val })
+    }
+    markStale()
+  },
+  { deep: true }
+)
 watch(
   () => [...moveMemory.value.targetCodes],
   () => markStale()
@@ -368,15 +452,25 @@ watch(
       </label>
       <label
         class="auto-map-toggle"
-        title="开启后招式程序可以读取棋子距离/范围来选目标（P1 阶段地图仅只读）；关闭时地图规则退化为按阵营选择"
+        title="开启后招式程序可读取距离/范围并执行击退、拉近、冲刺、传送与高度层修改；关闭时位移操作会被跳过并提示"
       >
         <input v-model="mapControl" type="checkbox" />
         <span>控制地图</span>
       </label>
       <span class="auto-map-hint">
-        {{ mapControl ? '开：可按距离/范围选目标' : '关：地图规则退化为按阵营' }}
+        {{ mapControl ? '开：允许读写距离与位移/高度' : '关：跳过位移，仅做只读查询' }}
       </span>
       <span class="auto-head-actions">
+        <button
+          v-if="startMapCast"
+          type="button"
+          class="auto-btn auto-btn-ghost"
+          :disabled="!canRun || !isEmbedded"
+          :title="isEmbedded ? '切换到战术地图并进入瞄准模式' : '请先将程序绑定到当前招式'"
+          @click="jumpToMapAim"
+        >
+          地图瞄准
+        </button>
         <button
           type="button"
           class="auto-btn auto-btn-ghost"
@@ -406,6 +500,29 @@ watch(
         >
           招式库
         </button>
+      </span>
+    </div>
+
+    <div v-if="move" class="auto-status-strip">
+      <span class="auto-pill" :class="{ 'auto-pill--warn': ppInsufficient }">
+        预计消耗 {{ estimatedCostPP }} PP<template v-if="ppInsufficient">（余额不足）</template>
+      </span>
+      <span
+        v-if="move.cooldownTurns > 0 || move.cooldownLeft > 0"
+        class="auto-pill"
+        :class="{ 'auto-pill--warn': move.cooldownLeft > 0 }"
+      >
+        冷却 {{ move.cooldownLeft }}/{{ move.cooldownTurns }}
+      </span>
+      <span
+        v-if="move.maxCharge > 0"
+        class="auto-pill"
+        :class="{ 'auto-pill--warn': move.charge <= 0 }"
+      >
+        次数 {{ move.charge }}/{{ move.maxCharge }}<template v-if="move.chargeAt"> · {{ move.chargeAt }}</template><template v-if="chargeGroupLabel"> · 池:{{ chargeGroupLabel }}</template>
+      </span>
+      <span v-if="restrictionInfo" class="auto-pill auto-pill--warn">
+        受限：{{ restrictionInfo }}
       </span>
     </div>
 
@@ -441,6 +558,19 @@ watch(
       <div class="auto-targets-head">
         <span class="auto-section-title">目标</span>
         <span class="auto-target-note">{{ targetNote || '请选择目标' }}</span>
+        <button type="button" class="auto-btn auto-btn-ghost" @click="selectTargetsBySide('enemy')">
+          全选敌方
+        </button>
+        <button type="button" class="auto-btn auto-btn-ghost" @click="selectTargetsBySide('ally')">
+          全选友方
+        </button>
+        <button type="button" class="auto-btn auto-btn-ghost" @click="selectTargetsBySide('clear')">
+          清空
+        </button>
+        <label class="auto-map-toggle" title="隐藏 HP ≤ 0 的角色（已选中的目标仍会保留显示）">
+          <input v-model="hideDeadTargets" type="checkbox" />
+          <span>隐藏已倒下</span>
+        </label>
         <button
           type="button"
           class="auto-btn auto-btn-ghost"
@@ -452,7 +582,7 @@ watch(
       </div>
       <div class="auto-target-list">
         <button
-          v-for="c in Creatures"
+          v-for="c in visibleCreatures"
           :key="c.code()"
           type="button"
           class="auto-target-chip"
@@ -804,6 +934,28 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.auto-status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.auto-pill {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--theme-border);
+  background: var(--theme-bg-soft);
+  color: var(--theme-text-muted);
+}
+
+.auto-pill--warn {
+  border-color: #d97706;
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  font-weight: 600;
 }
 
 .auto-report-text {
