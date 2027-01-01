@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import {
+  formatMoveDurationText,
+  formatMoveRangeText,
+  formatMoveTypeText,
+  isNoPowerPlaceholder
+} from '@renderer/composables/multiTargetHelpers'
 import { ref, computed, watch, onUpdated, nextTick, inject } from 'vue'
 import VueNumberInput from '@chenfengyuan/vue-number-input'
 import { autoResize, d20, valueToColor } from '@renderer/utils'
@@ -261,10 +267,6 @@ function customPowerEnabled(): boolean {
   return memory.value.customPowerEnabled != 0
 }
 
-function isNoPowerPlaceholder(power: MovePower | null): boolean {
-  return power != null && power.idx == 0 && power.power == 0 && power.extra.trim().length == 0
-}
-
 function hasPowerSelection(): boolean {
   if (customPowerEnabled() && memory.value.attacker != null && currentMove().name.length > 0) {
     return true
@@ -274,18 +276,15 @@ function hasPowerSelection(): boolean {
 }
 
 function currentMoveRangeText(): string {
-  const range = currentMove().castRange
-  return `${range}${range.includes('*') ? '（受威胁）' : ''}`
+  return formatMoveRangeText(currentMove())
 }
 
 function currentMoveDurationText(): string {
-  const move = currentMove()
-  return `${move.concentration.length > 0 ? '专注，至多 ' : ''}${move.duration.length > 0 ? move.duration : '立即'}`
+  return formatMoveDurationText(currentMove())
 }
 
 function currentMoveTypeText(): string {
-  const move = currentMove()
-  return move.ring < 0 ? '动作' : `${move.ring} 环`
+  return formatMoveTypeText(currentMove())
 }
 
 function currentSpellModName(): string {

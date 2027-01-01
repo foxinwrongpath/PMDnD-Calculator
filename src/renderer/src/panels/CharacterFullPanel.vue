@@ -1,11 +1,18 @@
 <script setup lang="ts">
 import {
+  calculateTotalWeight,
+  matchesEquipmentOrItemKeyword,
+  matchesFeatureKeyword,
+  overviewBattleChange,
+  overviewFeatureSource,
+  signedValue,
+  valueToColor
+} from '@renderer/composables/characterPanelHelpers'
+import {
   ElemType,
   Move,
   Skill,
   Feature,
-  Equipment,
-  Item,
   Race,
   Attribute,
   sizeString,
@@ -21,7 +28,7 @@ import {
   ToolsMemory,
   type MapAsset
 } from '@renderer/model/GlobalMemory'
-import Creatures, { type Creature } from '@renderer/model/Creature'
+import Creatures from '@renderer/model/Creature'
 import { valueToColorBinary } from '@renderer/utils'
 import { settleCreatureNewRound } from '@renderer/automation/triggers'
 import { showToast } from '@renderer/toast'
@@ -181,40 +188,6 @@ function movCal(): number {
   )
 }
 
-function valueToColor(val: number): string {
-  if (val == 0) return 'lightgray'
-  else if (val > 0) return 'crimson'
-  else return 'dodgerblue'
-}
-
-function signedValue(val: number): string {
-  return val > 0 ? `+${val}` : `${val}`
-}
-
-function overviewBattleChange(
-  cur: Creature,
-  index: 1 | 2 | 3 | 4 | 5
-): { text: string; color: string } {
-  const levelChange = cur.attributeChange.get(index)
-  const statusChange = cur.attributeDChange.get(index) + cur.grandStatus().attributeMdf.get(index)
-  const totalChange = levelChange + statusChange
-  const text =
-    statusChange == 0
-      ? signedValue(levelChange)
-      : `${signedValue(totalChange)}（状态 ${signedValue(statusChange)}）`
-  return {
-    text,
-    color: valueToColor(-totalChange)
-  }
-}
-
-function overviewFeatureSource(feature: Feature): string {
-  const parts = [feature.source, feature.sourceLevel].filter((part) => part.trim())
-  if (feature.innate) parts.push('固有')
-  if (!feature.known) parts.push('未知')
-  return parts.join(' / ')
-}
-
 function moveWheel(event: { preventDefault(): unknown; deltaY: number }): void {
   let movelist: string[] = memory.value.cur?.getMoveList() || []
   if (movelist.length > 0) {
@@ -234,54 +207,7 @@ function currentMove(): Move {
   return memory.value.cur?.getMove(memory.value.selectedMove) ?? new Move()
 }
 
-function matchesKeyword(feature: Feature, keyword: string): boolean {
-  if (!keyword) return true
-  const lowerKeyword = keyword.toLowerCase()
-  return (
-    feature.name.toLowerCase().includes(lowerKeyword) ||
-    feature.source.toLowerCase().includes(lowerKeyword) ||
-    feature.description.toLowerCase().includes(lowerKeyword)
-  )
-}
-
-function matchesEquipmentOrItemKeyword(obj: Equipment | Item, keyword: string): boolean {
-  if (!keyword) return true
-  const lowerKeyword = keyword.toLowerCase()
-  if ('slot' in obj) {
-    const equipment = obj as Equipment
-    return (
-      equipment.name.toLowerCase().includes(lowerKeyword) ||
-      equipment.slot.toLowerCase().includes(lowerKeyword) ||
-      equipment.category.toLowerCase().includes(lowerKeyword) ||
-      equipment.performance.toLowerCase().includes(lowerKeyword) ||
-      equipment.description.toLowerCase().includes(lowerKeyword) ||
-      tagList(equipment.tags).some((tag) => tag.toLowerCase().includes(lowerKeyword))
-    )
-  }
-  if ('unitWeight' in obj) {
-    const item = obj as Item
-    return (
-      item.name.toLowerCase().includes(lowerKeyword) ||
-      item.type.toLowerCase().includes(lowerKeyword) ||
-      item.effect.toLowerCase().includes(lowerKeyword) ||
-      item.description.toLowerCase().includes(lowerKeyword) ||
-      tagList(item.tags).some((tag) => tag.toLowerCase().includes(lowerKeyword))
-    )
-  }
-  return false
-}
-
-function calculateTotalWeight(items: (Equipment | Item)[]): number {
-  return items.reduce((total, item) => {
-    if ('weight' in item) {
-      return total + item.weight
-    }
-    if ('unitWeight' in item) {
-      return total + item.unitWeight * item.quantity
-    }
-    return total
-  }, 0)
-}
+const matchesKeyword = matchesFeatureKeyword
 
 function knownFeatureCount(features: Feature[]): number {
   return features.filter((feature) => feature.known).length
