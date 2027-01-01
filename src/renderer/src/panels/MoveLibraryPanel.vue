@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, ref } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { BUILTIN_PROGRAMS } from '@renderer/automation/presets'
 import { CATALOG_PROGRAMS } from '@renderer/automation/catalog/commonMoves'
 import aiMovePromptText from '../../../../docs/ai-move-prompt.md?raw'
@@ -142,6 +142,56 @@ const rows = computed<Row[]>(() => [
   ...BUILTIN_PROGRAMS.map((program) => ({ program, kind: 'builtin' as const, builtin: true })),
   ...CATALOG_PROGRAMS.map((program) => ({ program, kind: 'catalog' as const, builtin: true }))
 ])
+
+type CategoryFilter = 'all' | 'move' | 'spell' | 'ability' | 'class' | 'other'
+const PAGE_SIZE = 40
+const searchQuery = ref('')
+const categoryFilter = ref<CategoryFilter>('all')
+const currentPage = ref(1)
+
+function categoryOf(row: Row): CategoryFilter {
+  const id = row.program.id || ''
+  if (id.startsWith('official.spell.')) return 'spell'
+  if (id.startsWith('official.ability.')) return 'ability'
+  if (id.startsWith('official.class.')) return 'class'
+  if (id.startsWith('official.')) return 'move'
+  return 'other'
+}
+
+const filteredRows = computed<Row[]>(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  const cat = categoryFilter.value
+  return rows.value.filter((r) => {
+    if (cat !== 'all' && categoryOf(r) !== cat) return false
+    if (!q) return true
+    return (
+      r.program.name.toLowerCase().includes(q) ||
+      r.program.id.toLowerCase().includes(q) ||
+      (r.program.description ?? '').toLowerCase().includes(q)
+    )
+  })
+})
+
+const totalPages = computed(() => Math.max(1, Math.ceil(filteredRows.value.length / PAGE_SIZE)))
+const pagedRows = computed<Row[]>(() => {
+  const page = Math.min(currentPage.value, totalPages.value)
+  const start = (page - 1) * PAGE_SIZE
+  return filteredRows.value.slice(start, start + PAGE_SIZE)
+})
+
+const categoryCounts = computed(() => {
+  const c = { all: rows.value.length, move: 0, spell: 0, ability: 0, class: 0, other: 0 }
+  for (const r of rows.value) c[categoryOf(r)]++
+  return c
+})
+
+watch([searchQuery, categoryFilter], () => {
+  currentPage.value = 1
+})
+
+watch(totalPages, (tp) => {
+  if (currentPage.value > tp) currentPage.value = tp
+})
 
 async function copyAiPrompt(): Promise<void> {
   try {
@@ -321,11 +371,18 @@ function onImportFile(e: Event): void {
           <button type="button" class="ml-btn ml-btn-primary" @click="showTemplates = !showTemplates">
             {{ showTemplates ? '收起模板' : '+ 新建招式' }}
           </button>
-          <button type="button" class="ml-btn" @click="triggerImport">导入 .pmove.json</button>
           <button
             type="button"
             class="ml-btn"
-            title="导入 .pmove-pack.json 整包招式（按 id 自动新增/更新）"
+            title="导入单个招式（.pmove.json）"
+            @click="triggerImport"
+          >
+            导入单招
+          </button>
+          <button
+            type="button"
+            class="ml-btn"
+            title="导入整包招式（.pmove-pack.json，按 id 自动新增/更新）"
             @click="triggerPackImport"
           >
             导入招式包
@@ -433,8 +490,36 @@ function onImportFile(e: Event): void {
       </div>
     </section>
 
-    <ul class="ml-list">
-      <li v-for="row in rows" :key="row.program.id" class="ml-item">
+    <div class="ml-toolbar">
+      <input
+        v-model="searchQuery"
+        type="search"
+        class="ml-input ml-input-grow"
+        placeholder="搜索招式名、ID 或描述…"
+      />
+      <div class="ml-filter-chips">
+        <button
+          v-for="item in [
+            { key: 'all', label: '全部' },
+            { key: 'move', label: '招式' },
+            { key: 'spell', label: '法术' },
+            { key: 'ability', label: '特性' },
+            { key: 'class', label: '职业动作' },
+            { key: 'other', label: '内置/其他' }
+          ]"
+          :key="item.key"
+          type="button"
+          class="ml-chip"
+          :class="{ active: categoryFilter == item.key }"
+          @click="categoryFilter = item.key as CategoryFilter"
+        >
+          {{ item.label }}（{{ categoryCounts[item.key as CategoryFilter] }}）
+        </button>
+      </div>
+    </div>
+
+    <ul v-if="pagedRows.length > 0" class="ml-list">
+      <li v-for="row in pagedRows" :key="row.program.id" class="ml-item">
         <div class="ml-item-main">
           <div class="ml-item-title">
             <strong>{{ row.program.name }}</strong>
@@ -462,6 +547,29 @@ function onImportFile(e: Event): void {
         </div>
       </li>
     </ul>
+    <p v-else class="ml-tip">没有匹配的招式。</p>
+
+    <div v-if="filteredRows.length > PAGE_SIZE" class="ml-pager">
+      <button
+        type="button"
+        class="ml-btn"
+        :disabled="currentPage <= 1"
+        @click="currentPage--"
+      >
+        上一页
+      </button>
+      <span class="ml-pager-info">
+        第 {{ currentPage }} / {{ totalPages }} 页（共 {{ filteredRows.length }} 条，每页 {{ PAGE_SIZE }} 条）
+      </span>
+      <button
+        type="button"
+        class="ml-btn"
+        :disabled="currentPage >= totalPages"
+        @click="currentPage++"
+      >
+        下一页
+      </button>
+    </div>
 
     <p class="ml-tip">
       挂载方式：打开招式编辑器 → 在右侧「挂载到角色」选择角色并点击「挂载」。挂载后招式会设为已预备，
@@ -800,5 +908,48 @@ function onImportFile(e: Event): void {
 .ml-paren {
   color: var(--theme-text-muted);
   font-size: 12px;
+}
+
+.ml-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ml-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ml-chip {
+  border: 1px solid var(--theme-border);
+  background: var(--theme-surface);
+  color: var(--theme-text-muted);
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ml-chip.active {
+  border-color: var(--theme-accent);
+  background: var(--theme-accent-soft);
+  color: var(--theme-accent);
+  font-weight: 500;
+}
+
+.ml-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 4px 0;
+}
+
+.ml-pager-info {
+  font-size: 12px;
+  color: var(--theme-text-muted);
 }
 </style>

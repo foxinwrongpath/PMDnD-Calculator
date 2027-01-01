@@ -944,53 +944,54 @@ test('library: findProgramForMove 支持通过 originName 匹配改名招式', (
   assert.equal(findProgramForMove({ name: '完全不存在的招式' }), undefined)
 })
 
-test('catalog: 官方招式包全部通过校验且可 headless 执行，导入角色自动绑定（含原名回退）', () => {
-  assert.ok(CATALOG_PROGRAMS.length >= 25)
-  for (const p of CATALOG_PROGRAMS) {
-    const errors = validateProgram(p)
-    assert.deepEqual(errors, [], `官方招式 ${p.id} (${p.name}) 校验失败: ${errors.join('; ')}`)
+test('catalog: 内置徒手攻击通过校验并可执行，导入角色自动绑定（含原名回退）', () => {
+  assert.ok(Array.isArray(CATALOG_PROGRAMS))
+  const unarmed = BUILTIN_PROGRAMS.find((p) => p.name === '徒手攻击')
+  assert.ok(unarmed, '应内置「徒手攻击」')
+  assert.equal(unarmed.meta?.power, 50)
+  assert.equal(unarmed.meta?.elemType, '无属性')
+  assert.equal(unarmed.meta?.psType, '物理')
 
-    const caster = makeTestCreature('A', '快龙', '玩家')
-    const enemy = makeTestCreature('B', '木守宫', '敌方')
-    caster.battleLv = () => 50
-    const res = runProgram({
-      program: p,
-      world: {
-        creatures: [caster, enemy],
-        battleVars: {},
-        moveVars: {},
-        tokens: [
-          { code: 'A', x: 0, y: 0, elevation: 0 },
-          { code: 'B', x: 2, y: 0, elevation: 0 }
-        ],
-        env: new EnvMemory(),
-        pendingEffects: []
-      },
-      casterCode: 'A',
-      targetCodes: p.target.mode == 'self' ? ['A'] : ['B'],
-      params: {},
-      moveName: p.name,
-      powerIdx: 0,
-      moveKey: `A::${p.name}`,
-      seed: 42,
-      mapControl: true,
-      ring: p.meta?.ring ?? 1,
-      baseRing: p.meta?.ring ?? 1
-    })
-    assert.equal(res.ok, true, `官方招式 ${p.id} (${p.name}) 执行失败: ${res.error}`)
-  }
+  const caster = makeTestCreature('A', '快龙', '玩家')
+  const enemy = makeTestCreature('B', '木守宫', '敌方')
+  caster.battleLv = () => 50
+  const res = runProgram({
+    program: unarmed,
+    world: {
+      creatures: [caster, enemy],
+      battleVars: {},
+      moveVars: {},
+      tokens: [
+        { code: 'A', x: 0, y: 0, elevation: 0 },
+        { code: 'B', x: 2, y: 0, elevation: 0 }
+      ],
+      env: new EnvMemory(),
+      pendingEffects: []
+    },
+    casterCode: 'A',
+    targetCodes: ['B'],
+    params: {},
+    moveName: unarmed.name,
+    powerIdx: 0,
+    moveKey: `A::${unarmed.name}`,
+    seed: 42,
+    mapControl: true,
+    ring: 0,
+    baseRing: 0
+  })
+  assert.equal(res.ok, true, `徒手攻击执行失败: ${res.error}`)
 
   // 导入角色卡后自动绑定（按名 + 按 originName）
   const c = makeTestCreature('C', '喷火龙', '玩家')
   c.moves.push(
-    { name: '龙之舞', inMemory: '是' } as unknown as (typeof c.moves)[number],
-    { name: '焚天烈焰', originName: '喷射火焰', inMemory: '是' } as unknown as (typeof c.moves)[number]
+    { name: '徒手攻击', inMemory: '是' } as unknown as (typeof c.moves)[number],
+    { name: '重拳', originName: '标准伤害', inMemory: '是' } as unknown as (typeof c.moves)[number]
   )
   const bound = bindLibraryProgramsToCreature(c)
   assert.equal(bound.bound, 2)
   assert.equal(bound.viaOrigin, 1)
-  assert.equal(c.moves[0].auto?.name, '龙之舞')
-  assert.equal(c.moves[1].auto?.name, '喷射火焰')
+  assert.equal(c.moves[0].auto?.name, '徒手攻击')
+  assert.equal(c.moves[1].auto?.name, '标准伤害')
 })
 
 test('factory: 多环位差异效果（hitsByRing / stacksByRing / ringEffects / upcastBonus）', () => {

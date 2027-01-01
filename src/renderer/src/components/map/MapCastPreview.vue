@@ -57,7 +57,8 @@ const reportText = computed(() =>
     ? formatPlanReport(props.plan, {
         casterName: props.casterName,
         moveName: props.moveName,
-        targetNames: props.targetNames ?? []
+        targetNames: props.targetNames ?? [],
+        includeWarnings: false
       })
     : ''
 )

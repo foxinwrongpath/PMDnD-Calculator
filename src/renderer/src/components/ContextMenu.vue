@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, onMounted, ref, watch } from 'vue'
 
 export interface ContextMenuAction {
   label: string
@@ -23,38 +23,60 @@ const emit = defineEmits<{
 }>()
 
 const menuRef = ref<HTMLElement | null>(null)
+const submenuRef = ref<HTMLElement | null>(null)
 const openSubIndex = ref<number | null>(null)
-const subFlipLeft = ref(false)
-const subFlipTop = ref(false)
+const menuPos = ref<{ left: number; top: number }>({ left: props.x, top: props.y })
+const submenuStyle = ref<{ left: string; top: string }>({ left: '0px', top: '0px' })
 
 function adjustPosition(): void {
+  menuPos.value = { left: props.x, top: props.y }
   nextTick(() => {
     const el = menuRef.value
     if (!el) return
-    el.style.left = props.x + 'px'
-    el.style.top = props.y + 'px'
     const rect = el.getBoundingClientRect()
-    if (rect.right > window.innerWidth - 8) {
-      el.style.left = Math.max(8, props.x - rect.width) + 'px'
+    let left = props.x
+    let top = props.y
+    if (left + rect.width > window.innerWidth - 8) {
+      left = Math.max(8, Math.min(props.x - rect.width, window.innerWidth - rect.width - 8))
     }
-    if (rect.bottom > window.innerHeight - 8) {
-      el.style.top = Math.max(8, props.y - rect.height) + 'px'
+    if (top + rect.height > window.innerHeight - 8) {
+      top = Math.max(8, Math.min(props.y - rect.height, window.innerHeight - rect.height - 8))
     }
+    menuPos.value = { left, top }
   })
 }
 
-watch(() => [props.x, props.y, props.actions], () => {
-  openSubIndex.value = null
-  adjustPosition()
-})
+onMounted(adjustPosition)
+
+watch(
+  () => [props.x, props.y, props.actions],
+  () => {
+    openSubIndex.value = null
+    adjustPosition()
+  },
+  { immediate: true }
+)
 
 function openSubmenu(index: number, event: MouseEvent): void {
   openSubIndex.value = index
   const row = event.currentTarget as HTMLElement | null
   if (!row) return
-  const rect = row.getBoundingClientRect()
-  subFlipLeft.value = rect.right + 220 > window.innerWidth - 8
-  subFlipTop.value = rect.top + 260 > window.innerHeight - 8
+  const rr = row.getBoundingClientRect()
+  submenuStyle.value = { left: `${rr.right - 2}px`, top: `${rr.top - 4}px` }
+  nextTick(() => {
+    const sub = submenuRef.value
+    if (!sub) return
+    const sr = sub.getBoundingClientRect()
+    let left = rr.right - 2
+    if (left + sr.width > window.innerWidth - 8) {
+      left = Math.max(8, rr.left - sr.width + 2)
+    }
+    let top = rr.top - 4
+    if (top + sr.height > window.innerHeight - 8) {
+      top = Math.max(8, window.innerHeight - sr.height - 8)
+    }
+    submenuStyle.value = { left: `${left}px`, top: `${top}px` }
+  })
 }
 
 function handleClick(item: ContextMenuAction): void {
@@ -67,7 +89,7 @@ function handleClick(item: ContextMenuAction): void {
   <div
     ref="menuRef"
     class="context-menu"
-    :style="{ left: x + 'px', top: y + 'px' }"
+    :style="{ left: menuPos.left + 'px', top: menuPos.top + 'px' }"
     @click.stop
     @contextmenu.prevent
     @mouseleave="openSubIndex = null"
@@ -89,30 +111,6 @@ function handleClick(item: ContextMenuAction): void {
           <span v-if="item.badge" class="context-menu-badge">{{ item.badge }}</span>
           <span class="context-menu-arrow" aria-hidden="true">▸</span>
         </span>
-        <div
-          v-if="openSubIndex == i && !item.disabled"
-          class="context-submenu"
-          :class="{
-            'context-submenu--left': subFlipLeft,
-            'context-submenu--top': subFlipTop
-          }"
-        >
-          <template v-for="(child, ci) in item.children" :key="ci">
-            <div v-if="child.separator" class="context-menu-separator" />
-            <div
-              v-else
-              class="context-menu-item"
-              :class="{
-                'context-menu-item-danger': child.danger,
-                'context-menu-item-disabled': child.disabled
-              }"
-              @click.stop="handleClick(child)"
-            >
-              <span class="context-menu-label">{{ child.label }}</span>
-              <span v-if="child.badge" class="context-menu-badge">{{ child.badge }}</span>
-            </div>
-          </template>
-        </div>
       </div>
       <div
         v-else
@@ -128,6 +126,31 @@ function handleClick(item: ContextMenuAction): void {
         <span v-if="item.badge" class="context-menu-badge">{{ item.badge }}</span>
       </div>
     </template>
+
+    <div
+      v-if="openSubIndex !== null && actions[openSubIndex]?.children?.length"
+      ref="submenuRef"
+      class="context-submenu"
+      :style="submenuStyle"
+      @click.stop
+      @contextmenu.prevent
+    >
+      <template v-for="(child, ci) in actions[openSubIndex].children" :key="ci">
+        <div v-if="child.separator" class="context-menu-separator" />
+        <div
+          v-else
+          class="context-menu-item"
+          :class="{
+            'context-menu-item-danger': child.danger,
+            'context-menu-item-disabled': child.disabled
+          }"
+          @click.stop="handleClick(child)"
+        >
+          <span class="context-menu-label">{{ child.label }}</span>
+          <span v-if="child.badge" class="context-menu-badge">{{ child.badge }}</span>
+        </div>
+      </template>
+    </div>
   </div>
 </template>
 
@@ -147,25 +170,15 @@ function handleClick(item: ContextMenuAction): void {
 .context-menu {
   position: fixed;
   z-index: 1000;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
 }
 
 .context-submenu {
-  position: absolute;
-  top: -4px;
-  left: calc(100% - 2px);
+  position: fixed;
   max-height: min(65vh, 360px);
   overflow-y: auto;
   z-index: 1001;
-}
-
-.context-submenu--left {
-  left: auto;
-  right: calc(100% - 2px);
-}
-
-.context-submenu--top {
-  top: auto;
-  bottom: -4px;
 }
 
 .context-menu-item {

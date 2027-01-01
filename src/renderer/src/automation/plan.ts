@@ -176,6 +176,8 @@ export interface PlanReportMeta {
   targetNames: string[]
   moveName: string
   upcast?: number
+  /** 是否包含警告 / [提醒] / [提示]（默认 true；战术地图发给 PL 的日志传 false） */
+  includeWarnings?: boolean
 }
 
 /** 将推演/执行结果格式化为适合 DM 发给 PL 的可读战斗日志 */
@@ -195,11 +197,16 @@ export function formatPlanReport(plan: Plan, meta: PlanReportMeta): string {
     const suffix = d.reason ? `（${d.reason}）` : ''
     lines.push(`${d.owner} ${d.label}：${d.before} -> ${d.after}${suffix}`)
   }
+  const includeWarnings = meta.includeWarnings !== false
   for (const log of plan.logs) {
-    if (log && !lines.includes(log)) lines.push(log)
+    if (!log) continue
+    if (!includeWarnings && log.startsWith('[提醒]')) continue
+    if (!lines.includes(log)) lines.push(log)
   }
-  for (const w of plan.warnings) {
-    if (w) lines.push(w)
+  if (includeWarnings) {
+    for (const w of plan.warnings) {
+      if (w) lines.push(w)
+    }
   }
   return lines.join('\n')
 }

@@ -335,7 +335,8 @@ export function useMapCasting(opts: MapCastOptions = {}) {
     const report = formatPlanReport(res, {
       casterName: c.name(),
       moveName: req.moveName,
-      targetNames
+      targetNames,
+      includeWarnings: false
     })
     if (typeof navigator != 'undefined' && navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(report).catch(() => {})

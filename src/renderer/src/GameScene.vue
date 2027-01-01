@@ -1831,7 +1831,7 @@ function renderCanvas(): void {
         ctx.textBaseline = 'top'
         ctx.fillText(elevLabel, bx + padX, by + padY)
       }
-      const statusCount = c.status.status.filter((st) => st.stack > 0 || !st.type).length
+      const statusCount = c.status.status.filter((st) => Boolean(st.name) && st.stack > 0).length
       const statusBadge = c.concentrating
         ? statusCount > 0
           ? `专·${statusCount}态`
