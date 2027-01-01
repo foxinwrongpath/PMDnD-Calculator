@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, ref, watch } from 'vue'
+import Creatures from '@renderer/model/Creature'
 import { BUILTIN_PROGRAMS } from '@renderer/automation/presets'
 import { CATALOG_PROGRAMS } from '@renderer/automation/catalog/commonMoves'
 import aiMovePromptText from '../../../../docs/ai-move-prompt.md?raw'
@@ -13,6 +14,7 @@ import {
   makeBlankProgram,
   makeProgramCopy,
   saveProgram,
+  syncLibraryProgramsToCreatures,
   userPrograms
 } from '@renderer/automation/library'
 import type { MoveProgram } from '@renderer/automation/ir'
@@ -309,10 +311,15 @@ function onPackImportFile(e: Event): void {
       res = importMovePackJson(text, { allowScript: true })
     }
     if (res.ok) {
+      const syncRes = syncLibraryProgramsToCreatures(Creatures.value)
+      const syncParts: string[] = []
+      if (syncRes.updated > 0) syncParts.push(`更新 ${syncRes.updated}`)
+      if (syncRes.bound > 0) syncParts.push(`新绑定 ${syncRes.bound}`)
+      const syncNote = syncParts.length > 0 ? `；已同步角色招式（${syncParts.join('，')}）` : ''
       const failNote = res.failed.length > 0 ? `，校验失败 ${res.failed.length} 个（${res.failed.slice(0, 3).join('、')}）` : ''
       const verNote = res.packVersion ? ` v${res.packVersion}` : ''
       setMessage(
-        `招式包「${res.packName ?? '招式包'}${verNote}」导入完成：新增 ${res.added}，更新 ${res.updated}，跳过 ${res.skipped}${failNote}`,
+        `招式包「${res.packName ?? '招式包'}${verNote}」导入完成：新增 ${res.added}，更新 ${res.updated}，跳过 ${res.skipped}${failNote}${syncNote}`,
         'ok'
       )
     } else {
@@ -320,6 +327,22 @@ function onPackImportFile(e: Event): void {
     }
   }
   reader.readAsText(file)
+}
+
+function syncToLoadedCreatures(): void {
+  if (Creatures.value.length == 0) {
+    setMessage('当前没有已加载的角色', 'error')
+    return
+  }
+  const res = syncLibraryProgramsToCreatures(Creatures.value)
+  if (res.updated == 0 && res.bound == 0) {
+    setMessage('所有角色招式均已是最新版本', 'ok')
+    return
+  }
+  const parts: string[] = []
+  if (res.updated > 0) parts.push(`更新 ${res.updated} 项`)
+  if (res.bound > 0) parts.push(`新绑定 ${res.bound} 项`)
+  setMessage(`已同步到当前角色：${parts.join('，')}`, 'ok')
 }
 
 function triggerImport(): void {
@@ -386,6 +409,14 @@ function onImportFile(e: Event): void {
             @click="triggerPackImport"
           >
             导入招式包
+          </button>
+          <button
+            type="button"
+            class="ml-btn"
+            title="按 id 将招式库最新版同步覆盖到当前所有已加载角色（同时自动绑定尚未绑定的招式）"
+            @click="syncToLoadedCreatures"
+          >
+            同步全部角色
           </button>
           <button
             type="button"

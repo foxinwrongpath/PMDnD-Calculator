@@ -126,6 +126,44 @@ export function bindLibraryProgramsToCreature(creature: Creature): {
   return { bound, viaOrigin }
 }
 
+/** 将招式库中的最新程序同步到当前已加载的角色（已绑定按 id 刷新，未绑定按名称/原名绑定） */
+export function syncLibraryProgramsToCreatures(creatures: Creature[]): {
+  updated: number
+  bound: number
+  viaOrigin: number
+} {
+  const byId = new Map<string, MoveProgram>()
+  const byName = new Map<string, MoveProgram>()
+  for (const p of allPrograms.value) {
+    byId.set(p.id, p)
+    if (!byName.has(p.name)) byName.set(p.name, p)
+  }
+  let updated = 0
+  let bound = 0
+  let viaOrigin = 0
+  for (const creature of creatures) {
+    for (const mv of creature.moves ?? []) {
+      if (mv.auto) {
+        const latest = byId.get(mv.auto.id)
+        if (!latest) continue
+        if (JSON.stringify(mv.auto) == JSON.stringify(latest)) continue
+        registerProgramStatuses(latest)
+        mv.auto = deepClone(latest)
+        updated += 1
+      } else {
+        const exact = byName.get(mv.name)
+        const matched = exact ?? (mv.originName ? byName.get(mv.originName) : undefined)
+        if (!matched) continue
+        registerProgramStatuses(matched)
+        mv.auto = deepClone(matched)
+        bound += 1
+        if (!exact && mv.originName) viaOrigin += 1
+      }
+    }
+  }
+  return { updated, bound, viaOrigin }
+}
+
 export function cloneProgram<T extends MoveProgram>(program: T): T {
   return deepClone(program)
 }
