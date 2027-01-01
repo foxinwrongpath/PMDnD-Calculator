@@ -231,12 +231,13 @@ function formatEqDiff(before: string, after: string): string {
 }
 
 function formatDiffValue(label: string, before: string, after: string, reason?: string): string {
-  if (reason == '属性修正') {
+  if (reason == '属性修正' || reason == '能力变化等级') {
     const b = Number(String(before).trim())
     const a = Number(String(after).trim())
     if (isFinite(b) && isFinite(a)) {
       const delta = Math.round((a - b) * 100) / 100
-      return `${delta >= 0 ? '+' : ''}${delta}`
+      const unit = reason == '能力变化等级' ? '%' : ''
+      return `${delta >= 0 ? '+' : ''}${delta}${unit}`
     }
   }
   const isVital = label == 'HP' || label == '护盾' || label == '临时HP' || label == '临时 HP'
@@ -276,15 +277,17 @@ function formatDiffValue(label: string, before: string, after: string, reason?: 
   return `${before} → ${after}`
 }
 
-const REDUNDANT_REASONS = new Set(['开始专注', '结束专注', '获得护盾', '属性修正', '变量变化'])
+const REDUNDANT_REASONS = new Set(['开始专注', '结束专注', '获得护盾', '属性修正', '能力变化等级', '变量变化'])
 
 function formatDiffLine(d: DiffEntry): string {
   const val = formatDiffValue(d.label, d.before, d.after, d.reason)
-  const sep = d.reason == '属性修正' ? ' ' : '：'
+  const isMod = d.reason == '属性修正' || d.reason == '能力变化等级'
+  const label = d.reason == '能力变化等级' ? d.label.replace(/等级$/, '') : d.label
+  const sep = isMod ? ' ' : '：'
   const showReason =
     Boolean(d.reason) && !REDUNDANT_REASONS.has(d.reason!) && d.reason != d.label
   const suffix = showReason ? `（${d.reason}）` : ''
-  return `${d.owner} ${d.label}${sep}${val}${suffix}`
+  return `${d.owner} ${label}${sep}${val}${suffix}`
 }
 
 /** 将推演/执行结果格式化为适合 DM 发给 PL 的可读战斗日志 */
