@@ -152,6 +152,29 @@ export function worldMapView(world: RuntimeWorld): MapMemory {
   return { drawings: world.drawings ?? [], tokens: world.tokens } as unknown as MapMemory
 }
 
+export interface ManualRollRequest {
+  /** 本次推演中的掷骰序号（0-based） */
+  index: number
+  /** 骰子类型：攻击 / 豁免 / 检定 / 通用 d20 / 普通骰表达式 */
+  kind: 'attack' | 'save' | 'check' | 'd20' | 'dice'
+  /** 面向 DM 的说明标签（如「皮卡丘 → 小火龙 攻击掷骰」） */
+  label: string
+  /** 可直接复制到菠萝的公式（如 "{2d20kh1}" / "{1d20}" / "{2d6+3}"） */
+  formula: string
+  /** 附加说明（如「填最终自然值 1–20；计算器自动计入 +6 与暴击/大失败」） */
+  detail: string
+  /** 合法输入范围 */
+  min: number
+  max: number
+  /** 净优劣势层数（仅展示用） */
+  netAdv?: number
+  /**
+   * 附加调整值：若设置，则 formula 与 min/max 均为含调整值的总值，
+   * DM/PL 直接填总值后由运行时按 `total - bonus` 精确还原自然骰。
+   */
+  bonus?: number
+}
+
 export interface KernelEnv {
   world: RuntimeWorld
   caster: Creature
@@ -160,6 +183,8 @@ export interface KernelEnv {
   powerMeta?: PowerMeta
   moveKey: string
   rng: () => number
+  /** 手动投骰模式：按序读取预填自然值，缺失时抛出 NeedManualRollError 中断推演 */
+  rollNatural?: (req: Omit<ManualRollRequest, 'index'>) => number
   hooks: KernelHooks
   state: KernelState
   /** 本次施放的环位（临时升环后） */

@@ -4378,12 +4378,18 @@ provide('tacticalMapContext', {
     :plan="mapCast.plan.value"
     :param-values="mapCast.paramValues.value"
     :range-note="mapCast.rangeNote.value"
+    :manual-dice="mapCast.manualDice.value"
+    :manual-roll-history="mapCast.manualRollHistory.value"
     @confirm="mapCast.commit()"
     @reroll="mapCast.rerollSeed()"
     @reaim="mapCast.backToAiming()"
     @open-full="mapCast.openInFullPanel()"
     @cancel="mapCast.cancel()"
     @update-param="(k, v) => mapCast.updateParam(k, v)"
+    @update-manual-dice="(v) => mapCast.setManualDice(v)"
+    @submit-manual-roll="(v) => mapCast.submitManualRoll(v)"
+    @auto-roll-step="mapCast.autoRollCurrentStep()"
+    @rewind-manual-roll="(i) => mapCast.rewindManualRoll(i)"
   />
   <ToastHost />
   <CommandPalette

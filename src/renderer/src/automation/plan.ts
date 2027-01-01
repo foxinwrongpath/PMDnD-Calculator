@@ -17,6 +17,7 @@ import {
   type RollRecord,
   type RuntimeWorld
 } from './runtime'
+import type { ManualRollRequest } from './kernel'
 import type { MoveProgram } from './ir'
 
 export interface PlanRequest {
@@ -38,11 +39,17 @@ export interface PlanRequest {
   aimPoint?: { x: number; y: number }
   /** 地图鼠标瞄准传入的长度/距离（米） */
   aimLength?: number
+  /** 手动投骰模式：开启后遇到未填的骰子会中断推演并返回 pendingRoll */
+  manualDice?: boolean
+  /** 按序记录的手动投骰自然值（或普通骰结果） */
+  manualRolls?: number[]
 }
 
 export interface Plan {
   ok: boolean
   error?: string
+  /** 手动投骰模式下等待 DM 填入的下一颗骰子 */
+  pendingRoll?: ManualRollRequest
   seed: number
   diffs: DiffEntry[]
   logs: string[]
@@ -115,6 +122,8 @@ function executeOn(world: RuntimeWorld, req: PlanRequest, seed: number, mode: 'd
     aimDir: req.aimDir,
     aimPoint: req.aimPoint,
     aimLength: req.aimLength,
+    manualDice: req.manualDice,
+    manualRolls: req.manualRolls,
     mode
   })
   return result

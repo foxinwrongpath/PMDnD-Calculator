@@ -2344,3 +2344,88 @@ test('D6/D16/D23/D28/D39/D46/D49/D50: 中频候补 P2 API 回归', () => {
   assert.equal(res.logs.includes('d49:5:true'), true, `logs=${JSON.stringify(res.logs)}`)
   assert.equal(rolledLog.length, 0)
 })
+
+test('manualDice: 手动投骰磁带逐步暂停、生成菠萝公式、分支跳过与精确重放', () => {
+  const caster = makeTestCreature('A', '皮卡丘', '玩家')
+  const enemy = makeTestCreature('B', '小火龙', '敌方')
+  caster.battleLv = () => 50
+  caster.getAttackAttributeByName = () => 100
+  caster.getModifierByName = () => 4
+  enemy.maxHP = () => 500
+  enemy.currentHP = 500
+  enemy.battleLv = () => 50
+  enemy.getAttributeByName = () => 50
+  enemy.skillSave = () => 5
+
+  const prog: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.manual-dice',
+    name: '十万伏特测试',
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    handlers: [
+      {
+        on: 'cast',
+        code: [
+          'const r = damage(targets[0], 100, { type: "电", adv: 1 })',
+          'if (r.hit) {',
+          '  const sv = save(targets[0], "体质", { dc: 15 })',
+          '  log("hit:" + r.natural + ":saveOk=" + sv.ok + ":" + sv.natural)',
+          '} else {',
+          '  log("miss:" + r.natural)',
+          '}'
+        ].join('\n')
+      }
+    ]
+  }
+
+  const run = (manualRolls: number[]) =>
+    runProgram({
+      program: prog,
+      world: { creatures: [caster, enemy], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+      casterCode: 'A',
+      targetCodes: ['B'],
+      params: {},
+      moveName: '十万伏特测试',
+      powerIdx: 0,
+      moveKey: 'A::十万伏特测试',
+      seed: 1,
+      mapControl: false,
+      manualDice: true,
+      manualRolls
+    })
+
+  // Step 0: should pause at attack roll with Boluo advantage formula {2d20kh1+4}
+  const s0 = run([])
+  assert.equal(s0.ok, false)
+  assert.equal(s0.error, undefined)
+  assert.equal(s0.pendingRoll?.kind, 'attack')
+  assert.equal(s0.pendingRoll?.formula, '{2d20kh1+4}')
+  assert.equal(s0.pendingRoll?.bonus, 4)
+  assert.equal(s0.pendingRoll?.min, 5)
+  assert.equal(s0.pendingRoll?.max, 24)
+  assert.equal(s0.pendingRoll?.index, 0)
+
+  // Step 1 (total = 19 -> natural 15): should pause at Constitution save {1d20+5}
+  const s1 = run([19])
+  assert.equal(s1.ok, false)
+  assert.equal(s1.pendingRoll?.kind, 'save')
+  assert.equal(s1.pendingRoll?.formula, '{1d20+5}')
+  assert.equal(s1.pendingRoll?.bonus, 5)
+  assert.equal(s1.pendingRoll?.min, 6)
+  assert.equal(s1.pendingRoll?.max, 25)
+  assert.equal(s1.pendingRoll?.index, 1)
+
+  // Step 2 (total = 23 -> natural 18): completes with exact reverse-computed natural values
+  const s2 = run([19, 23])
+  assert.equal(s2.ok, true, s2.error)
+  assert.equal(s2.pendingRoll, undefined)
+  assert.deepEqual(s2.logs, ['hit:15:saveOk=true:18'])
+
+  // Branch check: total = 5 -> natural 1 (fumble) skips save completely
+  const sMiss = run([5])
+  assert.equal(sMiss.ok, true, sMiss.error)
+  assert.equal(sMiss.pendingRoll, undefined)
+  assert.deepEqual(sMiss.logs, ['miss:1'])
+})

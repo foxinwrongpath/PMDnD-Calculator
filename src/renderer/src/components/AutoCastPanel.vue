@@ -43,6 +43,79 @@ const EMBEDDED_ID = '__embedded__'
 /** 按角色+招式+程序记忆上次填写的参数值（避免切换目标/招式后反复重填） */
 const lastParamsMemory = new Map<string, Record<string, number | boolean | string>>()
 const hideDeadTargets = ref(true)
+const manualDice = ref(false)
+const manualRolls = ref<number[]>([])
+const manualRollInput = ref<string | number>('')
+const hasManualRollInput = computed(() => String(manualRollInput.value ?? '').trim() !== '')
+const manualNaturalPreview = computed(() => {
+  const pr = plan.value?.pendingRoll
+  if (!pr || pr.bonus === undefined || !hasManualRollInput.value) return ''
+  const num = Number(String(manualRollInput.value).trim())
+  if (!isFinite(num)) return ''
+  const clamped = Math.max(pr.min, Math.min(pr.max, Math.round(num)))
+  const nat = Math.max(1, Math.min(20, clamped - Math.round(pr.bonus)))
+  const tag = nat === 20 ? '（大成功）' : nat === 1 ? '（大失败）' : ''
+  return `→ 自然骰 ${nat}${tag}`
+})
+const manualRollHistory = ref<{ label: string; formula: string; value: number }[]>([])
+
+function resetManualRolls(): void {
+  manualRolls.value = []
+  manualRollInput.value = ''
+  manualRollHistory.value = []
+}
+
+function copyManualFormula(text: string): void {
+  if (!text) return
+  if (typeof navigator != 'undefined' && navigator.clipboard?.writeText) {
+    navigator.clipboard
+      .writeText(text)
+      .then(() => showToast(`已复制公式：${text}`, 'success', 1800))
+      .catch(() => showToast('复制失败，请手动选中复制', 'error'))
+  }
+}
+
+function submitManualRoll(): void {
+  const pr = plan.value?.pendingRoll
+  if (!pr) return
+  const raw = String(manualRollInput.value ?? '').trim()
+  if (!raw) return
+  const num = Number(raw)
+  if (!isFinite(num)) {
+    showToast('请输入有效的数字', 'error', 2000)
+    return
+  }
+  const value = Math.max(pr.min, Math.min(pr.max, Math.round(num)))
+  manualRolls.value = [...manualRolls.value, value]
+  manualRollHistory.value = [
+    ...manualRollHistory.value,
+    { label: pr.label, formula: pr.formula, value }
+  ]
+  manualRollInput.value = ''
+  runPreview(true)
+}
+
+function autoRollCurrentStep(): void {
+  const pr = plan.value?.pendingRoll
+  if (!pr) return
+  const span = Math.max(1, pr.max - pr.min + 1)
+  const value = pr.min + Math.floor(Math.random() * span)
+  manualRolls.value = [...manualRolls.value, value]
+  manualRollHistory.value = [
+    ...manualRollHistory.value,
+    { label: pr.label, formula: pr.formula, value }
+  ]
+  manualRollInput.value = ''
+  runPreview(true)
+}
+
+function rewindManualRoll(toIndex?: number): void {
+  const keep = toIndex !== undefined ? Math.max(0, toIndex) : Math.max(0, manualRolls.value.length - 1)
+  manualRolls.value = manualRolls.value.slice(0, keep)
+  manualRollHistory.value = manualRollHistory.value.slice(0, keep)
+  manualRollInput.value = ''
+  runPreview(true)
+}
 
 const selectedProgramId = ref(EMBEDDED_ID)
 const paramValues = ref<Record<string, number | boolean | string>>({})
@@ -259,7 +332,9 @@ function buildRequest(): PlanRequest | null {
     moveName: props.moveName,
     powerIdx: moveMemory.value.selectedPowerIdx,
     mapControl: autoMemory.value.mapControl,
-    ring: castRing.value
+    ring: castRing.value,
+    manualDice: manualDice.value,
+    manualRolls: manualDice.value ? [...manualRolls.value] : undefined
   }
 }
 
@@ -297,7 +372,10 @@ function clearExecuted(): void {
   notice.value = ''
 }
 
-function runPreview(): void {
+function runPreview(keepManualTape = false): void {
+  if (!keepManualTape && manualDice.value) {
+    resetManualRolls()
+  }
   const req = buildRequest()
   if (!req) return
   notice.value = ''
@@ -340,6 +418,7 @@ function execute(): void {
   plan.value = null
   planStale.value = true
   lastPlanRequest = null
+  resetManualRolls()
   const endTurnNote = caster.value?.endTurnMarked
     ? '；已标记本回合立即结束，请点击先攻面板「下一位」推进'
     : ''
@@ -444,8 +523,15 @@ watch(
 )
 watch(
   () => [...moveMemory.value.targetCodes],
-  () => markStale()
+  () => {
+    markStale()
+    if (manualDice.value && manualRolls.value.length > 0) resetManualRolls()
+  }
 )
+watch(manualDice, () => {
+  resetManualRolls()
+  markStale()
+})
 </script>
 
 <template>
@@ -682,15 +768,22 @@ watch(
         type="button"
         class="auto-btn"
         :disabled="!canRun"
-        title="在克隆世界上预览结果，不改变真实状态"
-        @click="runPreview"
+        :title="manualDice ? '从头开始逐步手动投骰推演' : '在克隆世界上预览结果，不改变真实状态'"
+        @click="runPreview(false)"
       >
-        推演
+        {{ manualDice ? '开始逐步投骰' : '推演' }}
       </button>
+      <label
+        class="auto-map-toggle"
+        title="开启后，每次需要掷骰时会暂停并给出菠萝骰娘公式（如 {1d20} / {2d20kh1}），由 DM 填回自然骰值后继续"
+      >
+        <input v-model="manualDice" type="checkbox" />
+        <span>手动投骰</span>
+      </label>
       <button
         type="button"
         class="auto-btn auto-btn-primary"
-        :disabled="!canRun"
+        :disabled="!canRun || Boolean(plan?.pendingRoll)"
         title="按当前程序在真实世界执行并结算消耗，写入历史（可用撤销回退）"
         @click="execute"
       >
@@ -700,7 +793,75 @@ watch(
       <span v-else-if="planStale && plan" class="auto-stale">配置已变更，请重新推演</span>
     </div>
 
-    <div v-if="displayPlan" class="auto-result-box" :class="{ 'auto-result-box--done': isShowingExecuted }">
+    <div v-if="manualDice && (plan?.pendingRoll || manualRollHistory.length > 0)" class="auto-manual-roll-card">
+      <div v-if="plan?.pendingRoll" class="auto-manual-roll-head">
+        <span class="auto-manual-badge">第 {{ plan.pendingRoll.index + 1 }} 步</span>
+        <strong class="auto-manual-label">{{ plan.pendingRoll.label }}</strong>
+      </div>
+      <div v-if="plan?.pendingRoll" class="auto-manual-formula-row">
+        <code class="auto-manual-formula">{{ plan.pendingRoll.formula }}</code>
+        <button
+          type="button"
+          class="auto-btn auto-btn-ghost"
+          @click="copyManualFormula(plan.pendingRoll.formula)"
+        >
+          复制公式
+        </button>
+        <span class="auto-manual-detail">{{ plan.pendingRoll.detail }}</span>
+      </div>
+      <div v-if="plan?.pendingRoll" class="auto-manual-input-row">
+        <input
+          v-model="manualRollInput"
+          type="number"
+          class="auto-input auto-manual-input"
+          :min="plan.pendingRoll.min"
+          :max="plan.pendingRoll.max"
+          step="1"
+          :placeholder="`输入数字 (${plan.pendingRoll.min}–${plan.pendingRoll.max})`"
+          @keyup.enter="submitManualRoll"
+        />
+        <button
+          type="button"
+          class="auto-btn auto-btn-primary"
+          :disabled="!hasManualRollInput"
+          @click="submitManualRoll"
+        >
+          确认并继续
+        </button>
+        <button
+          type="button"
+          class="auto-btn auto-btn-ghost"
+          title="临时随机代掷这一颗骰子"
+          @click="autoRollCurrentStep"
+        >
+          代掷此骰
+        </button>
+        <button
+          v-if="manualRollHistory.length > 0"
+          type="button"
+          class="auto-btn auto-btn-ghost"
+          @click="rewindManualRoll()"
+        >
+          撤销上一步
+        </button>
+        <span v-if="manualNaturalPreview" class="auto-manual-detail">{{ manualNaturalPreview }}</span>
+      </div>
+      <div v-if="manualRollHistory.length > 0" class="auto-manual-history">
+        <span class="auto-section-title">已填掷骰：</span>
+        <button
+          v-for="(item, idx) in manualRollHistory"
+          :key="idx"
+          type="button"
+          class="auto-manual-chip"
+          :title="`点击从第 ${idx + 1} 步重新填写`"
+          @click="rewindManualRoll(idx)"
+        >
+          #{{ idx + 1 }} {{ item.label }} = {{ item.value }}
+        </button>
+      </div>
+    </div>
+
+    <div v-if="displayPlan && !displayPlan.pendingRoll" class="auto-result-box" :class="{ 'auto-result-box--done': isShowingExecuted }">
       <div class="auto-result-head">
         <span class="auto-result-badge" :class="{ 'auto-result-badge--done': isShowingExecuted }">
           {{ isShowingExecuted ? '✓ 已执行结果' : '推演预览（未结算）' }}
@@ -1059,5 +1220,72 @@ watch(
   font-size: 12px;
   line-height: 1.5;
   padding: 6px 8px;
+}
+
+.auto-manual-roll-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--theme-accent);
+  border-radius: 8px;
+  background: var(--theme-surface);
+}
+
+.auto-manual-roll-head,
+.auto-manual-formula-row,
+.auto-manual-input-row,
+.auto-manual-history {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.auto-manual-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--theme-accent);
+  color: #fff;
+}
+
+.auto-manual-label {
+  font-size: 13px;
+  color: var(--theme-text);
+}
+
+.auto-manual-formula {
+  font-size: 13px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--theme-border);
+  background: var(--theme-bg, rgba(0, 0, 0, 0.04));
+  color: var(--theme-text);
+}
+
+.auto-manual-detail {
+  font-size: 12px;
+  color: var(--theme-text-muted, #6b7280);
+}
+
+.auto-manual-input {
+  width: 140px;
+}
+
+.auto-manual-chip {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--theme-border);
+  background: transparent;
+  color: var(--theme-text);
+  cursor: pointer;
+}
+
+.auto-manual-chip:hover {
+  border-color: var(--theme-accent);
 }
 </style>

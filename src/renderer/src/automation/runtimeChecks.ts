@@ -3,8 +3,8 @@
  */
 import type { Creature } from '../model/Creature'
 import { Skill } from '../model/DataType'
-import type { RollRecord } from './kernel'
-import { round2 } from './runtimeUtils'
+import type { ManualRollRequest, RollRecord } from './kernel'
+import { formatBoluoD20Formula, round2 } from './runtimeUtils'
 import { ScriptError } from './values'
 
 export interface CheckRollResult {
@@ -22,6 +22,7 @@ export interface CheckRollResult {
 
 export interface CheckRollDeps {
   rng: () => number
+  rollNatural?: (req: Omit<ManualRollRequest, 'index'>) => number
   defaultDC: () => number
   rolls: RollRecord[]
   trace: string[]
@@ -69,16 +70,36 @@ export function performSkillRoll(
     const minRollRaw = Math.floor(Number(target.skillMin.get(skill)) || 0)
     const minRoll = Math.max(1, Math.min(20, minRollRaw))
     let successCount = 0
-    for (let i = 0; i < diceCount; i++) {
-      const raw = 1 + Math.floor(deps.rng() * 20)
-      const nat = Math.min(20, Math.max(raw, minRoll))
-      dice.push(nat)
-      const tot = nat + bonus
-      if (nat == 20 || (nat != 1 && tot >= dc)) successCount += 1
+    if (deps.rollNatural) {
+      const b = Math.round(Number(bonus) || 0)
+      const nat = deps.rollNatural({
+        kind,
+        label: `${target.name()} ${skill}${kind == 'save' ? '豁免' : '检定'}`,
+        formula: formatBoluoD20Formula(advance, b),
+        detail: `DC ${round2(dc)}${advText}，直接填菠萝总值（${1 + b}–${20 + b}）`,
+        min: 1 + b,
+        max: 20 + b,
+        netAdv: advance,
+        bonus: b
+      })
+      const clampedNat = Math.min(20, Math.max(nat, minRoll))
+      dice.push(clampedNat)
+      const tot = clampedNat + bonus
+      natural = clampedNat
+      total = tot
+      ok = clampedNat == 20 || (clampedNat != 1 && tot >= dc)
+    } else {
+      for (let i = 0; i < diceCount; i++) {
+        const raw = 1 + Math.floor(deps.rng() * 20)
+        const nat = Math.min(20, Math.max(raw, minRoll))
+        dice.push(nat)
+        const tot = nat + bonus
+        if (nat == 20 || (nat != 1 && tot >= dc)) successCount += 1
+      }
+      natural = advance > 0 ? Math.max(...dice) : advance < 0 ? Math.min(...dice) : dice[0]
+      total = natural + bonus
+      ok = advance > 0 ? successCount > 0 : advance < 0 ? successCount == diceCount : successCount > 0
     }
-    natural = advance > 0 ? Math.max(...dice) : advance < 0 ? Math.min(...dice) : dice[0]
-    total = natural + bonus
-    ok = advance > 0 ? successCount > 0 : advance < 0 ? successCount == diceCount : successCount > 0
   }
 
   deps.rolls.push({
@@ -97,13 +118,32 @@ export function performSkillRoll(
 export function rollDiceExpr(
   expr: string,
   rng: () => number,
-  rolls: RollRecord[]
+  rolls: RollRecord[],
+  rollNatural?: (req: Omit<ManualRollRequest, 'index'>) => number
 ): number {
   const m = /^(\d*)[dD](\d+)([+-]\d+)?$/.exec(expr.replace(/\s+/g, ''))
   if (!m) throw new ScriptError(`无法解析骰子表达式 “${expr}”（示例："2d6+3"）`)
   const count = Math.max(1, Math.min(100, m[1] ? parseInt(m[1], 10) : 1))
   const sides = Math.max(1, Math.min(1000, parseInt(m[2], 10)))
   const mod = m[3] ? parseInt(m[3], 10) : 0
+  if (rollNatural) {
+    const min = count + mod
+    const max = count * sides + mod
+    const total = rollNatural({
+      kind: 'dice',
+      label: `掷骰 ${expr}`,
+      formula: `{${expr.replace(/\s+/g, '')}}`,
+      detail: `填掷骰总值（${min}–${max}）`,
+      min,
+      max
+    })
+    rolls.push({
+      label: '掷骰（手动）',
+      detail: `${expr} = ${total}`,
+      value: total
+    })
+    return total
+  }
   let total = 0
   const parts: number[] = []
   for (let i = 0; i < count; i++) {

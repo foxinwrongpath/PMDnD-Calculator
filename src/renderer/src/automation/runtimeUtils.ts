@@ -3,7 +3,7 @@
  */
 import type { Creature } from '../model/Creature'
 import type { EventName, MoveProgram } from './ir'
-import type { DiffEntry, HealOptions, ReactionContext, RollRecord, RuntimeWorld } from './kernel'
+import type { DiffEntry, HealOptions, ManualRollRequest, ReactionContext, RollRecord, RuntimeWorld } from './kernel'
 import type { CreatureRef } from './values'
 
 export interface PowerOverride {
@@ -11,6 +11,24 @@ export interface PowerOverride {
   elemType?: string
   psType?: string
   aspect?: string
+}
+
+export class NeedManualRollError extends Error {
+  request: ManualRollRequest
+  constructor(request: ManualRollRequest) {
+    super(`需要手动投骰：${request.label} ${request.formula}`)
+    this.name = 'NeedManualRollError'
+    this.request = request
+  }
+}
+
+/** 生成菠萝骰娘格式 d20 公式（如 {1d20+5} / {2d20kh1+5} / {2d20kl1-2}） */
+export function formatBoluoD20Formula(netAdv: number, bonus = 0): string {
+  const n = Math.max(-20, Math.min(20, Math.round(Number(netAdv) || 0)))
+  const base = n > 0 ? `${n + 1}d20kh1` : n < 0 ? `${Math.abs(n) + 1}d20kl1` : '1d20'
+  const b = Math.round(Number(bonus) || 0)
+  if (b === 0) return `{${base}}`
+  return `{${base}${b > 0 ? '+' : ''}${b}}`
 }
 
 export interface ExecInput {
@@ -53,11 +71,17 @@ export interface ExecInput {
   aimPoint?: { x: number; y: number }
   /** 地图鼠标瞄准传入的长度/距离（米） */
   aimLength?: number
+  /** 手动投骰模式：开启后遇到未填的骰子会中断推演并返回 pendingRoll */
+  manualDice?: boolean
+  /** 按序记录的手动投骰自然值（或普通骰结果） */
+  manualRolls?: number[]
 }
 
 export interface ExecResult {
   ok: boolean
   error?: string
+  /** 手动投骰模式下等待 DM 填入的下一颗骰子 */
+  pendingRoll?: ManualRollRequest
   diffs: DiffEntry[]
   logs: string[]
   trace: string[]

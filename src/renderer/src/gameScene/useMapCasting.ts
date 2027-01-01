@@ -36,6 +36,60 @@ export function useMapCasting(opts: MapCastOptions = {}) {
   const seed = ref<number>(0)
   const plan = ref<Plan | null>(null)
   const rangeNote = ref('')
+  const manualDice = ref(false)
+  const manualRolls = ref<number[]>([])
+  const manualRollHistory = ref<{ label: string; formula: string; value: number }[]>([])
+
+  function resetManualRolls(): void {
+    manualRolls.value = []
+    manualRollHistory.value = []
+  }
+
+  function setManualDice(enabled: boolean): void {
+    manualDice.value = enabled
+    resetManualRolls()
+    if (state.value == 'preview') runPreview()
+  }
+
+  function submitManualRoll(raw: string | number): void {
+    const pr = plan.value?.pendingRoll
+    if (!pr) return
+    const text = String(raw).trim()
+    if (!text) return
+    const num = Number(text)
+    if (!isFinite(num)) {
+      opts.onToast?.('请输入有效的数字', 'error')
+      return
+    }
+    const value = Math.max(pr.min, Math.min(pr.max, Math.round(num)))
+    manualRolls.value = [...manualRolls.value, value]
+    manualRollHistory.value = [
+      ...manualRollHistory.value,
+      { label: pr.label, formula: pr.formula, value }
+    ]
+    runPreview()
+  }
+
+  function autoRollCurrentStep(): void {
+    const pr = plan.value?.pendingRoll
+    if (!pr) return
+    const span = Math.max(1, pr.max - pr.min + 1)
+    const value = pr.min + Math.floor(Math.random() * span)
+    manualRolls.value = [...manualRolls.value, value]
+    manualRollHistory.value = [
+      ...manualRollHistory.value,
+      { label: pr.label, formula: pr.formula, value }
+    ]
+    runPreview()
+  }
+
+  function rewindManualRoll(toIndex?: number): void {
+    const keep =
+      toIndex !== undefined ? Math.max(0, toIndex) : Math.max(0, manualRolls.value.length - 1)
+    manualRolls.value = manualRolls.value.slice(0, keep)
+    manualRollHistory.value = manualRollHistory.value.slice(0, keep)
+    runPreview()
+  }
 
   const active = computed(() => state.value != 'idle')
   const isAiming = computed(() => state.value == 'aiming')
@@ -60,7 +114,9 @@ export function useMapCasting(opts: MapCastOptions = {}) {
       ring: mv ? mv.ring : program.value.meta?.ring ?? 1,
       aimDir: aimDir.value ?? undefined,
       aimPoint: aimPoint.value ? { ...aimPoint.value } : undefined,
-      aimLength: aimLength.value ?? undefined
+      aimLength: aimLength.value ?? undefined,
+      manualDice: manualDice.value,
+      manualRolls: manualDice.value ? [...manualRolls.value] : undefined
     }
   }
 
@@ -91,6 +147,7 @@ export function useMapCasting(opts: MapCastOptions = {}) {
     aimLength.value = null
     seed.value = newSeed()
     rangeNote.value = ''
+    resetManualRolls()
 
     // 带声明式 aim（圆/锥/线/矩形/冲刺）时优先进入地图瞄准态
     if (program.value.aim) {
@@ -236,11 +293,13 @@ export function useMapCasting(opts: MapCastOptions = {}) {
 
   function updateParam(key: string, value: number | boolean | string): void {
     paramValues.value[key] = value
+    resetManualRolls()
     if (state.value == 'preview') runPreview()
   }
 
   function rerollSeed(): void {
     seed.value = newSeed()
+    resetManualRolls()
     if (state.value == 'preview') runPreview()
   }
 
@@ -248,10 +307,15 @@ export function useMapCasting(opts: MapCastOptions = {}) {
     if (!program.value) return
     state.value = 'aiming'
     plan.value = null
+    resetManualRolls()
     opts.onRedraw?.()
   }
 
   function commit(): boolean {
+    if (plan.value?.pendingRoll) {
+      opts.onToast?.('请先完成当前步骤的手动投骰后再确认执行', 'info')
+      return false
+    }
     const req = buildRequest()
     if (!req) return false
     const c = Creatures.value.find((x) => x.code() == req.casterCode)
@@ -303,6 +367,7 @@ export function useMapCasting(opts: MapCastOptions = {}) {
     aimLength.value = null
     plan.value = null
     rangeNote.value = ''
+    resetManualRolls()
     opts.onRedraw?.()
   }
 
@@ -325,6 +390,12 @@ export function useMapCasting(opts: MapCastOptions = {}) {
     seed,
     plan,
     rangeNote,
+    manualDice,
+    manualRollHistory,
+    setManualDice,
+    submitManualRoll,
+    autoRollCurrentStep,
+    rewindManualRoll,
     startCast,
     updateHover,
     confirmTarget,

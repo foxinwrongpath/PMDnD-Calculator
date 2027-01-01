@@ -3,6 +3,7 @@ import { damageAspectList, damageTypeList } from '../../model/DataType'
 import { damageCalcRaw, showHP } from '../../model/Damage'
 import { envTypeMdfTotal } from '../../model/GlobalMemory'
 import { ScriptError } from '../values'
+import { formatBoluoD20Formula } from '../runtimeUtils'
 import { worldMapView, type DamageOptions, type DamageOutcome, type HealOptions, type KernelEnv, type ReactionContext, type ShieldOptions } from './types'
 
 export function fireHpTransition(
@@ -288,6 +289,20 @@ export function kernelDamage(
     const diceCount = Math.abs(netAdv) + 1
     if (opts.natural !== undefined && isFinite(Number(opts.natural))) {
       natural = Math.max(1, Math.min(20, Math.round(Number(opts.natural))))
+      diceList.push(natural)
+    } else if (env.rollNatural) {
+      const bonusSum = Math.round(modValue + statusAdv + Math.floor(caster.accuracy() - victim.evasion()))
+      const advHint = netAdv > 0 ? `，优势 ${netAdv} 层（取高）` : netAdv < 0 ? `，劣势 ${Math.abs(netAdv)} 层（取低）` : ''
+      natural = env.rollNatural({
+        kind: 'attack',
+        label: `${caster.name()} → ${victim.name()} 攻击掷骰`,
+        formula: formatBoluoD20Formula(netAdv, bonusSum),
+        detail: `直接填菠萝总值（${1 + bonusSum}–${20 + bonusSum}）${advHint}，自动还原自然骰与暴击/大失败`,
+        min: 1 + bonusSum,
+        max: 20 + bonusSum,
+        netAdv,
+        bonus: bonusSum
+      })
       diceList.push(natural)
     } else {
       for (let i = 0; i < diceCount; i++) {

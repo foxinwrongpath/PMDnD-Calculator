@@ -94,6 +94,7 @@ import {
   type DiffEntry,
   type KernelEnv,
   type KernelState,
+  type ManualRollRequest,
   type MapShape,
   type PowerMeta,
   type ReactionContext,
@@ -107,7 +108,9 @@ import { circleDrawing, coneDrawing, creatureInDrawing, lineDrawing, rectDrawing
 
 export type { DiffEntry, MapShape, RollRecord, RuntimeWorld, PowerMeta } from './kernel'
 import {
+  NeedManualRollError,
   creatureRef,
+  formatBoluoD20Formula,
   healOptionsFromJs,
   makeRng,
   plain,
@@ -280,6 +283,7 @@ class Runner {
       powerMeta: this.powerMeta,
       moveKey: this.input.moveKey,
       rng: this.rng,
+      rollNatural: this.rollNaturalFn,
       hooks: {
         diff: (entry) => this.diffs.push(entry),
         trace: (text) => this.trace.push(text),
@@ -444,6 +448,7 @@ class Runner {
       }
       fn(this.api, ...names.map((n) => bindings[n]))
     } catch (e) {
+      if (e instanceof NeedManualRollError) throw e
       throw formatScriptError(e, `处理器「${EVENT_LABELS_FOR_ERROR[h.on] ?? h.on}」执行出错`)
     } finally {
       this.currentTarget = prevTarget
@@ -460,6 +465,7 @@ class Runner {
       if (typeof fn != 'function') throw new ScriptError('延迟效果的回调不是函数')
       ;(fn as (api: unknown, ctx: unknown) => unknown)(this.api, this.ctx)
     } catch (e) {
+      if (e instanceof NeedManualRollError) throw e
       throw formatScriptError(e, '延迟效果执行出错')
     }
   }
@@ -485,6 +491,7 @@ class Runner {
     try {
       return fn(this.api, ...baseValues, ...normalizedArgs)
     } catch (e) {
+      if (e instanceof NeedManualRollError) throw e
       if (e instanceof ScriptError && e.message.startsWith(`函数 ${def.name}`)) throw e
       throw formatScriptError(e, `函数 ${def.name} 执行出错`)
     } finally {
@@ -1372,16 +1379,32 @@ class Runner {
         const rawAdv = Math.round(Number(adv) || 0)
         const rawDis = Math.round(Number(dis) || 0)
         const netAdv = Math.max(-20, Math.min(20, rawAdv - rawDis))
-        const diceCount = Math.abs(netAdv) + 1
-        const diceList: number[] = []
-        for (let i = 0; i < diceCount; i++) {
-          diceList.push(1 + Math.floor(this.env.rng() * 20))
+        let natural: number
+        let detail: string
+        if (this.rollNaturalFn) {
+          natural = this.rollNaturalFn({
+            kind: 'attack',
+            label: `${this.caster.name()} 预掷攻击骰`,
+            formula: formatBoluoD20Formula(netAdv),
+            detail: '填最终自然值 1–20',
+            min: 1,
+            max: 20,
+            netAdv
+          })
+          detail = `手动自然值 ${natural}`
+        } else {
+          const diceCount = Math.abs(netAdv) + 1
+          const diceList: number[] = []
+          for (let i = 0; i < diceCount; i++) {
+            diceList.push(1 + Math.floor(this.env.rng() * 20))
+          }
+          natural =
+            netAdv > 0 ? Math.max(...diceList) : netAdv < 0 ? Math.min(...diceList) : diceList[0]
+          detail = `d20=${diceList.join(',')} → ${natural}`
         }
-        const natural =
-          netAdv > 0 ? Math.max(...diceList) : netAdv < 0 ? Math.min(...diceList) : diceList[0]
         this.rolls.push({
           label: `${this.caster.name()} 预掷攻击骰`,
-          detail: `d20=${diceList.join(',')} → ${natural}`,
+          detail,
           value: natural
         })
         return natural
@@ -1856,7 +1879,17 @@ class Runner {
       attackModifier: (delta?: unknown) =>
         this.applyReact('attackModifier', [delta === undefined ? 0 : toNumber(delta)]),
       dice: (expr: unknown) => this.rollDice(String(expr ?? '1d6')),
-      d20: () => 1 + Math.floor(this.rng() * 20),
+      d20: () =>
+        this.rollNaturalFn
+          ? this.rollNaturalFn({
+              kind: 'd20',
+              label: `${this.caster.name()} d20`,
+              formula: '{1d20}',
+              detail: '填自然值 1–20',
+              min: 1,
+              max: 20
+            })
+          : 1 + Math.floor(this.rng() * 20),
       randInt: (min: unknown, max: unknown) => {
         const a = Math.floor(toNumber(min))
         const b = Math.floor(toNumber(max))
@@ -2366,6 +2399,31 @@ class Runner {
     )
   }
 
+  private manualRollCursor = 0
+
+  private takeManualRoll(req: Omit<ManualRollRequest, 'index'>): number {
+    const tape = this.input.manualRolls ?? []
+    if (this.manualRollCursor < tape.length) {
+      const raw = Number(tape[this.manualRollCursor])
+      this.manualRollCursor += 1
+      if (isFinite(raw)) {
+        const clamped = Math.max(req.min, Math.min(req.max, Math.round(raw)))
+        if (req.bonus !== undefined && isFinite(req.bonus)) {
+          return Math.max(1, Math.min(20, clamped - Math.round(req.bonus)))
+        }
+        return clamped
+      }
+    }
+    throw new NeedManualRollError({
+      ...req,
+      index: this.manualRollCursor
+    })
+  }
+
+  private get rollNaturalFn(): ((req: Omit<ManualRollRequest, 'index'>) => number) | undefined {
+    return this.input.manualDice ? (req) => this.takeManualRoll(req) : undefined
+  }
+
   private performRoll(
     kind: 'save' | 'check',
     target: Creature,
@@ -2377,6 +2435,7 @@ class Runner {
     const res = performSkillRoll(
       {
         rng: this.rng,
+        rollNatural: this.rollNaturalFn,
         defaultDC: () => this.defaultDC(),
         rolls: this.rolls,
         trace: this.trace
@@ -2434,7 +2493,7 @@ class Runner {
   }
 
   private rollDice(expr: string): number {
-    return rollDiceExpr(expr, this.rng, this.rolls)
+    return rollDiceExpr(expr, this.rng, this.rolls, this.rollNaturalFn)
   }
 
   /** 供编辑器「函数测试」直接调用自定义函数（不执行事件处理器/不写世界） */
@@ -2475,6 +2534,18 @@ export function runProgram(input: ExecInput): ExecResult {
       seed: input.seed
     }
   } catch (e) {
+    if (e instanceof NeedManualRollError) {
+      return {
+        ok: false,
+        pendingRoll: e.request,
+        diffs: [],
+        logs: runner.logs,
+        trace: runner.trace,
+        rolls: runner.rolls,
+        warnings: runner.warnings,
+        seed: input.seed
+      }
+    }
     const message = e instanceof Error ? e.message : String(e)
     return {
       ok: false,
