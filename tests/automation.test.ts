@@ -1171,10 +1171,9 @@ test('plan: formatPlanReport 生成适合 DM 发给 PL 的可读战斗日志', (
     },
     { casterName: '喷火龙', targetNames: ['妙蛙花'], moveName: '喷射火焰', upcast: 1 }
   )
-  assert.match(text, /喷火龙对妙蛙花使用了喷射火焰（升环 \+1）。/)
+  assert.match(text, /喷火龙对妙蛙花使用了喷射火焰（升环 \+1，PP 10-2=8）。/)
   assert.match(text, /【骰子】喷射火焰 攻击：D20=15 -> 22（命中）/)
-  assert.match(text, /喷火龙 PP：10 -> 8（消耗）/)
-  assert.match(text, /妙蛙花 HP：120 -> 78（火伤害）/)
+  assert.match(text, /妙蛙花 HP：120-42=78（火伤害）/)
   assert.match(text, /目标陷入灼伤/)
 })
 

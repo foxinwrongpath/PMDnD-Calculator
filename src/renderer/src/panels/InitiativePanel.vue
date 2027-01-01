@@ -522,6 +522,27 @@ function hpPct(c: Creature): number {
   return Math.max(0, Math.min(1, c.hpRatio()))
 }
 
+function shieldPct(c: Creature): number {
+  const max = c.maxHP()
+  if (max <= 0 || c.tempHP <= 0) return 0
+  return Math.max(0, Math.min(1, c.tempHP / max))
+}
+
+function hpTooltip(c: Creature): string {
+  const hp = Math.round(c.currentHP)
+  const max = Math.round(c.maxHP())
+  const pct = Math.round(hpPct(c) * 100)
+  const sh = Math.round(c.tempHP)
+  if (sh > 0) return `HP ${hp}+${sh} / ${max}（${pct}%，护盾 ${sh}）`
+  return `HP ${hp} / ${max}（${pct}%）`
+}
+
+function hpValueText(c: Creature): string {
+  const hp = Math.round(c.currentHP)
+  const sh = Math.round(c.tempHP)
+  return sh > 0 ? `${hp}+${sh}` : `${hp}`
+}
+
 function ppPct(c: Creature): number {
   const max = c.maxPP()
   if (max <= 0) return 0
@@ -585,13 +606,19 @@ function getTokenImg(code: string, name: string): string | null {
             <div class="init-card-bars">
               <div
                 class="init-bg-bar init-bg-bar--hp"
-                :title="`HP ${Math.round(c.currentHP)} / ${Math.round(c.maxHP())}（${Math.round(hpPct(c) * 100)}%）`"
+                :title="hpTooltip(c)"
               >
                 <div
                   class="init-bg-bar-fill"
                   :style="{ width: `${hpPct(c) * 100}%`, backgroundColor: hpBarColor(c) }"
                 />
-                <span class="init-bg-bar-value">{{ Math.round(c.currentHP) }}</span>
+                <div
+                  v-if="c.tempHP > 0"
+                  class="init-bg-bar-shield"
+                  :class="{ 'init-bg-bar-shield--heavy': c.tempHP > c.currentHP }"
+                  :style="{ width: `${shieldPct(c) * 100}%` }"
+                />
+                <span class="init-bg-bar-value">{{ hpValueText(c) }}</span>
               </div>
               <div
                 class="init-bg-bar init-bg-bar--pp"
@@ -1308,6 +1335,22 @@ function getTokenImg(code: string, name: string): string | null {
   height: 100%;
   transition: width 0.25s ease, background-color 0.25s ease;
   pointer-events: none;
+}
+
+.initiative-panel--vertical .init-bg-bar-shield {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  background: linear-gradient(90deg, rgba(250, 204, 21, 0.42), rgba(234, 179, 8, 0.56));
+  border-right: 1px solid rgba(254, 240, 138, 0.9);
+  transition: width 0.25s ease, background 0.25s ease;
+  pointer-events: none;
+}
+
+.initiative-panel--vertical .init-bg-bar-shield--heavy {
+  background: linear-gradient(90deg, rgba(192, 132, 252, 0.48), rgba(147, 51, 234, 0.6));
+  border-right-color: rgba(233, 213, 255, 0.95);
 }
 
 .initiative-panel--vertical .init-bg-bar-fill--pp {

@@ -476,13 +476,18 @@ export function kernelDamage(
   }
 
   if (!linked) {
+    const totalBonus = d + a
+    const bonusSign = totalBonus > 0 ? `+${totalBonus}` : totalBonus < 0 ? `${totalBonus}` : ''
+    const totalRoll = natural + totalBonus
+    const dicePart = diceList.length > 1 ? `D20(${diceList.join('/')})→${natural}` : `D20=${natural}`
+    const advPart = netAdv ? `（${netAdv > 0 ? '优势' : '劣势'} ${Math.abs(netAdv)} 层）` : ''
+    const detailText = fixedNoRoll
+      ? `固定原始掷骰 10 + 修正 ${d}（不计命中回避），倍率 ${rollPct}%（不掷 d20，不暴击/大失败）`
+      : `${dicePart}${bonusSign}${bonusSign ? `=${totalRoll}` : ''}` +
+        `${advPart}${crit ? ' 暴击' : ''}${fumble ? ' 大失败' : ''}，倍率 ${rollPct}%`
     env.hooks.roll({
       label: fixedNoRoll ? `伤害掷骰（无需攻击掷骰） → ${victim.name()}` : `攻击掷骰 → ${victim.name()}`,
-      detail: fixedNoRoll
-        ? `固定原始掷骰 10 + 修正 ${d}（不计命中回避），倍率 ${rollPct}%（不掷 d20，不暴击/大失败）`
-        : `D20=${diceList.join('/')}→${natural}` +
-          `${netAdv ? `（${netAdv > 0 ? '优势' : '劣势'} ${Math.abs(netAdv)} 层）` : ''}` +
-          `${crit ? ' 暴击' : ''}${fumble ? ' 大失败' : ''}，倍率 ${rollPct}%`,
+      detail: detailText,
       value: natural
     })
   }
@@ -561,6 +566,41 @@ export function kernelDamage(
   }
 }
 
+function rollSupportD20(
+  env: KernelEnv,
+  target: Creature,
+  kindLabel: '治疗' | '护盾',
+  d: number
+): { natural: number; crit: boolean; rollPct: number } {
+  const caster = env.caster
+  let natural = 10
+  if (env.rollNatural) {
+    const bonusSum = Math.round(d)
+    natural = env.rollNatural({
+      kind: 'attack',
+      label: `${caster.name()} → ${target.name()} ${kindLabel}掷骰`,
+      formula: formatBoluoD20Formula(0, bonusSum),
+      detail: `直接填菠萝总值（${1 + bonusSum}–${20 + bonusSum}），${kindLabel}可暴击不会大失败`,
+      min: 1 + bonusSum,
+      max: 20 + bonusSum,
+      netAdv: 0,
+      bonus: bonusSum
+    })
+  } else {
+    natural = 1 + Math.floor(env.rng() * 20)
+  }
+  const crit = natural >= 20
+  const rollPct = crit ? Math.max(0, (natural + d + 10) * 5) : Math.max(0, (natural + d) * 5)
+  const bonusSign = d > 0 ? `+${d}` : d < 0 ? `${d}` : ''
+  const totalRoll = natural + d
+  env.hooks.roll({
+    label: `${kindLabel}掷骰 → ${target.name()}`,
+    detail: `D20=${natural}${bonusSign}${bonusSign ? `=${totalRoll}` : ''}${crit ? ' 暴击' : ''}，倍率 ${rollPct}%`,
+    value: natural
+  })
+  return { natural, crit, rollPct }
+}
+
 export function kernelHeal(
   env: KernelEnv,
   target: Creature,
@@ -577,7 +617,8 @@ export function kernelHeal(
     // 威力治疗：与手动治疗模式同一公式
     // damageCalcRaw(威力, 战斗等级, 攻击属性, 200, STAB, 治疗修正, 掷骰倍率)
     const caster = env.caster
-    const type = opts.type || env.powerMeta?.elemType || env.move.elemType || '无属性'
+    const fallbackType = env.powerMeta?.elemType || env.move.elemType || '无属性'
+    const type = opts.type || (damageTypeList.includes(fallbackType) ? fallbackType : '无属性')
     if (!damageTypeList.includes(type)) {
       throw new ScriptError(`未知治疗属性 “${type}”`)
     }
@@ -586,12 +627,13 @@ export function kernelHeal(
       throw new ScriptError(`未知性相 “${aspect}”`)
     }
     const attack = opts.attack || '特防'
-    const mod = opts.mod || '无加成'
+    const mod = opts.mod || '感知'
     const modifierRaw = opts.modifier !== undefined ? Number(opts.modifier) : 0
     const modifier = isFinite(modifierRaw) ? modifierRaw : 0
-    // 与手动治疗模式（computeHealResult / healCalc）一致：战斗等级按 100 计
+    // 按《第7章：战斗》：治疗挑战等级固定 100，防御方按 200*(1+挑战等级*0.0025)，掷 d20（可暴击不大失败，不计命中回避）
     const cr = 100
     const atk = Math.max(1, Math.floor(caster.getAttackAttributeByName(attack)))
+    const defValue = Math.max(1, 200 * (1 + target.battleLv() * 0.0025))
     const stab = Math.floor(caster.typeStab(type))
     const baseMdf = envTypeMdfTotal(
       [type, aspect],
@@ -602,12 +644,14 @@ export function kernelHeal(
     )
     const totalMdf = baseMdf + modifier
     const modValue = Math.floor(caster.getModifierByName(mod))
-    const rollPct = Math.max(0, (10 + modValue) * 5)
+    const statusAdv = Math.floor(caster.getAttackAdvantageWithStatus(mod))
+    const d = modValue + statusAdv
+    const { natural, crit, rollPct } = rollSupportD20(env, target, '治疗', d)
     const power = Math.max(0, Number(amount) || 0)
-    value = damageCalcRaw(power, cr, atk, 200, stab, totalMdf, rollPct)
+    value = damageCalcRaw(power, cr, atk, defValue, stab, totalMdf, rollPct)
     formulaDetail =
-      `；威力公式：威力 ${Math.round(power * 100) / 100} × 战斗等级 ${cr} × 攻击属性 ${atk} / 200` +
-      ` × STAB ${stab}% × 治疗修正 ${totalMdf} × 倍率 ${rollPct}%（关键属性 ${mod} 调整值 ${modValue}）`
+      `；威力公式：威力 ${Math.round(power * 100) / 100} × 战斗等级 ${cr} × ${attack} ${atk} ÷ ${Math.round(defValue * 10) / 10}` +
+      ` × STAB ${stab}% × 治疗修正 ${totalMdf} × 倍率 ${rollPct}%（D20=${natural}${crit ? ', 暴击' : ''}，${mod}调整 ${modValue}${statusAdv ? ` + 状态 ${statusAdv}` : ''}）`
   }
   const hpBefore = [target.currentHP, target.tempHP]
   const beforeHP = target.currentHP
@@ -737,7 +781,8 @@ export function kernelShield(
   let formulaDetail = ''
   if (opts.power) {
     const caster = env.caster
-    const type = opts.type || env.powerMeta?.elemType || env.move.elemType || '无属性'
+    const fallbackType = env.powerMeta?.elemType || env.move.elemType || '无属性'
+    const type = opts.type || (damageTypeList.includes(fallbackType) ? fallbackType : '无属性')
     if (!damageTypeList.includes(type)) {
       throw new ScriptError(`未知护盾属性 “${type}”`)
     }
@@ -745,12 +790,14 @@ export function kernelShield(
     if (!damageAspectList.includes(aspect)) {
       throw new ScriptError(`未知性相 “${aspect}”`)
     }
-    const attack = opts.attack || '特防'
-    const mod = opts.mod || '无加成'
+    const attack = opts.attack || '物防'
+    const mod = opts.mod || '魅力'
     const modifierRaw = opts.modifier !== undefined ? Number(opts.modifier) : 0
     const modifier = isFinite(modifierRaw) ? modifierRaw : 0
+    // 按《第7章：战斗》：护盾挑战等级固定 100，攻击属性物防，关键属性魅力，防御方 200*(1+挑战等级*0.0025)，掷 d20（可暴击不大失败，不计命中回避）
     const cr = 100
     const atk = Math.max(1, Math.floor(caster.getAttackAttributeByName(attack)))
+    const defValue = Math.max(1, 200 * (1 + target.battleLv() * 0.0025))
     const stab = Math.floor(caster.typeStab(type))
     const baseMdf = envTypeMdfTotal(
       [type, aspect],
@@ -761,12 +808,14 @@ export function kernelShield(
     )
     const totalMdf = baseMdf + modifier
     const modValue = Math.floor(caster.getModifierByName(mod))
-    const rollPct = Math.max(0, (10 + modValue) * 5)
+    const statusAdv = Math.floor(caster.getAttackAdvantageWithStatus(mod))
+    const d = modValue + statusAdv
+    const { natural, crit, rollPct } = rollSupportD20(env, target, '护盾', d)
     const power = Math.max(0, Number(amount) || 0)
-    value = damageCalcRaw(power, cr, atk, 200, stab, totalMdf, rollPct)
+    value = damageCalcRaw(power, cr, atk, defValue, stab, totalMdf, rollPct)
     formulaDetail =
-      `；威力公式：威力 ${Math.round(power * 100) / 100} × 战斗等级 ${cr} × 攻击属性 ${atk} / 200` +
-      ` × STAB ${stab}% × 修正 ${totalMdf} × 倍率 ${rollPct}%（关键属性 ${mod} 调整值 ${modValue}）`
+      `；威力公式：威力 ${Math.round(power * 100) / 100} × 战斗等级 ${cr} × ${attack} ${atk} ÷ ${Math.round(defValue * 10) / 10}` +
+      ` × STAB ${stab}% × 修正 ${totalMdf} × 倍率 ${rollPct}%（D20=${natural}${crit ? ', 暴击' : ''}，${mod}调整 ${modValue}${statusAdv ? ` + 状态 ${statusAdv}` : ''}）`
   }
   const before = target.tempHP
   if (value > 0) target.takeHP([0, value], 1, stack)
@@ -778,9 +827,8 @@ export function kernelShield(
       code: target.code(),
       owner: target.name(),
       label: '护盾',
-      before: String(before),
-      after: String(after),
-      reason: '获得护盾'
+      before: showHP([target.currentHP, before]),
+      after: showHP([target.currentHP, after])
     })
   }
   env.hooks.trace(

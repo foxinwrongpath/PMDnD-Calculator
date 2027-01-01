@@ -77,11 +77,21 @@ export interface ExecInput {
   manualRolls?: number[]
 }
 
+export interface ReactionOffer {
+  ownerCode: string
+  ownerName: string
+  moveName: string
+  reason: string
+  event: string
+}
+
 export interface ExecResult {
   ok: boolean
   error?: string
   /** 手动投骰模式下等待 DM 填入的下一颗骰子 */
   pendingRoll?: ManualRollRequest
+  /** 本次推演中触发的可用反应候选（可在预览区一键施放并重算） */
+  reactionOffers?: ReactionOffer[]
   diffs: DiffEntry[]
   logs: string[]
   trace: string[]

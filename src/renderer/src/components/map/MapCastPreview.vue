@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { MoveProgram } from '@renderer/automation/ir'
-import { formatPlanReport, type Plan } from '@renderer/automation/plan'
+import { formatPlanReport, type Plan, type ReactionOffer } from '@renderer/automation/plan'
 import PlanView from '@renderer/components/automation/PlanView.vue'
 import { showToast } from '@renderer/toast'
 
@@ -91,6 +91,7 @@ const emit = defineEmits<{
   submitManualRoll: [value: string]
   autoRollStep: []
   rewindManualRoll: [toIndex?: number]
+  triggerReaction: [offer: ReactionOffer]
 }>()
 </script>
 
@@ -211,6 +212,24 @@ const emit = defineEmits<{
             @click="emit('rewindManualRoll', idx)"
           >
             #{{ idx + 1 }} {{ item.label }} = {{ item.value }}
+          </button>
+        </div>
+      </div>
+      <div
+        v-if="!plan?.pendingRoll && plan?.reactionOffers && plan.reactionOffers.length > 0"
+        class="mcp-reaction-bar"
+      >
+        <span class="mcp-reaction-label">⚡ 可用反应</span>
+        <div class="mcp-reaction-buttons">
+          <button
+            v-for="offer in plan.reactionOffers"
+            :key="`${offer.ownerCode}::${offer.moveName}`"
+            type="button"
+            class="mcp-btn mcp-btn-xs mcp-reaction-btn"
+            :title="offer.reason"
+            @click="emit('triggerReaction', offer)"
+          >
+            让 {{ offer.ownerName }} 使用「{{ offer.moveName }}」并重算
           </button>
         </div>
       </div>
@@ -494,5 +513,41 @@ const emit = defineEmits<{
 .mcp-btn-primary:hover:not(:disabled) {
   filter: brightness(1.08);
   background: var(--theme-accent, #6652be);
+}
+
+.mcp-reaction-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 7px 10px;
+  margin-bottom: 8px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.mcp-reaction-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #b45309;
+  white-space: nowrap;
+}
+
+.mcp-reaction-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mcp-reaction-btn {
+  border-color: rgba(217, 119, 6, 0.55);
+  background: #fffbeb;
+  color: #92400e;
+  font-weight: 600;
+}
+
+.mcp-reaction-btn:hover:not(:disabled) {
+  background: #fef3c7;
 }
 </style>

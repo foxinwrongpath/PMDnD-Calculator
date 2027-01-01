@@ -15,10 +15,12 @@ import { resolveAutoTargets } from '@renderer/automation/runtime'
 import { isAllyOf, isEnemyOf } from '@renderer/automation/targeting'
 import {
   commitPlan,
+  executeReactionOffer,
   formatPlanReport,
   previewPlan,
   type Plan,
-  type PlanRequest
+  type PlanRequest,
+  type ReactionOffer
 } from '@renderer/automation/plan'
 import { IR_SCHEMA, type MoveProgram } from '@renderer/automation/ir'
 import PlanView from '@renderer/components/automation/PlanView.vue'
@@ -370,6 +372,16 @@ function clearExecuted(): void {
   executedPlan.value = null
   executedReport.value = ''
   notice.value = ''
+}
+
+function onTriggerReaction(offer: ReactionOffer): void {
+  const res = executeReactionOffer(offer)
+  if (!res.ok) {
+    showToast(res.error ?? '反应执行失败', 'error', 3500)
+    return
+  }
+  showToast(`已让 ${offer.ownerName} 施放「${offer.moveName}」，正在重新推演`, 'success', 2500)
+  runPreview(true)
 }
 
 function runPreview(keepManualTape = false): void {
@@ -883,6 +895,24 @@ watch(manualDice, () => {
           收起结果
         </button>
       </div>
+      <div
+        v-if="!isShowingExecuted && displayPlan?.reactionOffers && displayPlan.reactionOffers.length > 0"
+        class="auto-reaction-bar"
+      >
+        <span class="auto-reaction-label">⚡ 可用反应</span>
+        <div class="auto-reaction-buttons">
+          <button
+            v-for="offer in displayPlan.reactionOffers"
+            :key="`${offer.ownerCode}::${offer.moveName}`"
+            type="button"
+            class="auto-btn auto-reaction-btn"
+            :title="offer.reason"
+            @click="onTriggerReaction(offer)"
+          >
+            让 {{ offer.ownerName }} 使用「{{ offer.moveName }}」并重算
+          </button>
+        </div>
+      </div>
       <PlanView :plan="displayPlan" />
       <div v-if="reportText" class="auto-report">
         <span class="auto-section-title">战斗日志（可发给 PL）</span>
@@ -1287,5 +1317,45 @@ watch(manualDice, () => {
 
 .auto-manual-chip:hover {
   border-color: var(--theme-accent);
+}
+
+.auto-reaction-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.auto-reaction-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #b45309;
+  white-space: nowrap;
+}
+
+.auto-reaction-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.auto-reaction-btn {
+  padding: 4px 10px;
+  border: 1px solid rgba(217, 119, 6, 0.55);
+  border-radius: 6px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.auto-reaction-btn:hover {
+  background: #fef3c7;
 }
 </style>

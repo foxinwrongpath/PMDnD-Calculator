@@ -117,9 +117,10 @@ import {
   round2,
   type ExecInput,
   type ExecResult,
-  type PowerOverride
+  type PowerOverride,
+  type ReactionOffer
 } from './runtimeUtils'
-export { makeRng, type ExecInput, type ExecResult, type PowerOverride }
+export { makeRng, type ExecInput, type ExecResult, type PowerOverride, type ReactionOffer }
 
 const MAX_TRIGGER_DEPTH = 16
 /** 触及范围（米）：棋子从范围外进入该距离内时触发 onEnterReach 被动 */
@@ -200,6 +201,7 @@ class Runner {
   trace: string[] = []
   rolls: RollRecord[] = []
   warnings: string[] = []
+  reactionOffers: ReactionOffer[] = []
   env!: KernelEnv
 
   constructor(input: ExecInput) {
@@ -696,6 +698,34 @@ class Runner {
         this.diffs.push(...res.diffs)
         this.rolls.push(...res.rolls)
         this.warnings.push(...res.warnings)
+        if (res.reactionOffers && res.reactionOffers.length > 0) {
+          for (const offer of res.reactionOffers) {
+            if (
+              !this.reactionOffers.some(
+                (o) => o.ownerCode == offer.ownerCode && o.moveName == offer.moveName
+              )
+            ) {
+              this.reactionOffers.push(offer)
+            }
+          }
+        }
+        if (event == 'onAttacked' || event == 'onDamageIncoming') {
+          const hintLine = res.warnings.find((w) => w.startsWith('[提示]'))
+          if (
+            hintLine &&
+            !this.reactionOffers.some(
+              (o) => o.ownerCode == cand.owner.code() && o.moveName == cand.moveName
+            )
+          ) {
+            this.reactionOffers.push({
+              ownerCode: cand.owner.code(),
+              ownerName: cand.owner.name(),
+              moveName: cand.moveName,
+              reason: hintLine.replace(/^\[提示\]\s*/, ''),
+              event
+            })
+          }
+        }
         if (!res.ok) {
           throw new ScriptError(`反应招式「${cand.program.name}」触发失败：${res.error ?? '执行失败'}`)
         }
@@ -2531,6 +2561,7 @@ export function runProgram(input: ExecInput): ExecResult {
       trace: runner.trace,
       rolls: runner.rolls,
       warnings: runner.warnings,
+      reactionOffers: runner.reactionOffers,
       seed: input.seed
     }
   } catch (e) {
@@ -2543,6 +2574,7 @@ export function runProgram(input: ExecInput): ExecResult {
         trace: runner.trace,
         rolls: runner.rolls,
         warnings: runner.warnings,
+        reactionOffers: runner.reactionOffers,
         seed: input.seed
       }
     }
@@ -2555,6 +2587,7 @@ export function runProgram(input: ExecInput): ExecResult {
       trace: runner.trace,
       rolls: runner.rolls,
       warnings: runner.warnings,
+      reactionOffers: runner.reactionOffers,
       seed: input.seed
     }
   }

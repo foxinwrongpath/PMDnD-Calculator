@@ -35,6 +35,7 @@ import { useMapCasting } from './gameScene/useMapCasting'
 import { useMapSidebar } from './gameScene/useMapSidebar'
 import { createMapKeyDownHandler } from './gameScene/useMapShortcuts'
 import { drawMapCastOverlay, drawMapZones } from './gameScene/mapCastRendering'
+import { executeReactionOffer, type ReactionOffer } from './automation/plan'
 import {
   findOpportunityLeavingCreatures,
   formatElevationBadge,
@@ -1283,6 +1284,16 @@ function onXlsxChange(event: Event): void {
     reader.readAsArrayBuffer(file)
   }
   input.value = ''
+}
+
+function onMapReactionOffer(offer: ReactionOffer): void {
+  const res = executeReactionOffer(offer)
+  if (!res.ok) {
+    showToast(res.error ?? '反应执行失败', 'error', 3500)
+    return
+  }
+  showToast(`已让 ${offer.ownerName} 施放「${offer.moveName}」，正在重新推演`, 'success', 2500)
+  mapCast.rerollSeed()
 }
 
 function handleMenuSelect(action: string): void {
@@ -4545,6 +4556,7 @@ provide('tacticalMapContext', {
     @submit-manual-roll="(v) => mapCast.submitManualRoll(v)"
     @auto-roll-step="mapCast.autoRollCurrentStep()"
     @rewind-manual-roll="(i) => mapCast.rewindManualRoll(i)"
+    @trigger-reaction="onMapReactionOffer"
   />
   <ToastHost />
   <CommandPalette

@@ -14,9 +14,11 @@ import {
   type DiffEntry,
   type MapShape,
   type PowerOverride,
+  type ReactionOffer,
   type RollRecord,
   type RuntimeWorld
 } from './runtime'
+export type { ReactionOffer }
 import type { ManualRollRequest } from './kernel'
 import type { MoveProgram } from './ir'
 
@@ -56,6 +58,7 @@ export interface Plan {
   trace: string[]
   rolls: RollRecord[]
   warnings: string[]
+  reactionOffers?: ReactionOffer[]
 }
 
 export function makeMoveKey(casterCode: string, moveName: string): string {
@@ -171,6 +174,31 @@ export function commitPlan(req: PlanRequest, seed: number): Plan {
   }
 }
 
+/** 一键在真实世界上执行某个反应候选（如守住），供预览区点击后立即重新推演当前攻击 */
+export function executeReactionOffer(offer: ReactionOffer): { ok: boolean; error?: string } {
+  const owner = Creatures.value.find((c) => c.code() == offer.ownerCode)
+  if (!owner) return { ok: false, error: `找不到角色：${offer.ownerName}` }
+  const move = owner.moves.find((m) => m.name == offer.moveName)
+  if (!move?.auto) return { ok: false, error: `${offer.ownerName} 的招式「${offer.moveName}」未绑定自动程序` }
+  const baseRing = Math.max(0, Math.min(12, Math.round(Number(move.ring) || 0)))
+  const res = commitPlan(
+    {
+      program: move.auto,
+      casterCode: owner.code(),
+      targetCodes: [owner.code()],
+      moveName: move.name,
+      powerIdx: 0,
+      mapControl: true,
+      ring: baseRing,
+      baseRing
+    },
+    newSeed()
+  )
+  if (!res.ok) return { ok: false, error: res.error ?? '反应执行失败' }
+  setNextHistoryLabel(`反应：${owner.name()} 使用「${move.name}」`)
+  return { ok: true }
+}
+
 export interface PlanReportMeta {
   casterName: string
   targetNames: string[]
@@ -180,22 +208,159 @@ export interface PlanReportMeta {
   includeWarnings?: boolean
 }
 
+function formatRollDetail(detail: string): string {
+  // 简化无修正时的冗余 "D20=12→12" → "D20=12"
+  let text = detail.replace(/D20=(\d+)→\1\b/g, 'D20=$1')
+  // 倍率 0% 且未标明未命中时，补充可读结论
+  if (/倍率\s*0%/.test(text) && !/未命中|闪避|免疫|取消/.test(text)) {
+    text = text.replace(/倍率\s*0%/, '未命中（倍率 0%）')
+  }
+  return text
+}
+
+function formatEqDiff(before: string, after: string): string {
+  const b = Number(String(before).trim())
+  const a = Number(String(after).trim())
+  if (isFinite(b) && isFinite(a)) {
+    const delta = Math.round((a - b) * 100) / 100
+    if (delta !== 0) {
+      return `${before}${delta > 0 ? '+' : ''}${delta}=${after}`
+    }
+  }
+  return `${before} → ${after}`
+}
+
+function formatDiffValue(label: string, before: string, after: string, reason?: string): string {
+  if (reason == '属性修正') {
+    const b = Number(String(before).trim())
+    const a = Number(String(after).trim())
+    if (isFinite(b) && isFinite(a)) {
+      const delta = Math.round((a - b) * 100) / 100
+      return `${delta >= 0 ? '+' : ''}${delta}`
+    }
+  }
+  const isVital = label == 'HP' || label == '护盾' || label == '临时HP' || label == '临时 HP'
+  if (isVital) {
+    const parseHpShield = (s: string): [number, number] | null => {
+      const text = String(s).trim()
+      if (!text || text.includes('(')) return null
+      const m = text.match(/^(-?\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?$/)
+      if (!m) return null
+      return [Number(m[1]), m[2] ? Number(m[2]) : 0]
+    }
+    const b = parseHpShield(before)
+    const a = parseHpShield(after)
+    if (b && a) {
+      const [bHp, bSh] = b
+      const [aHp, aSh] = a
+      const dHp = Math.round((aHp - bHp) * 100) / 100
+      const dSh = Math.round((aSh - bSh) * 100) / 100
+      // 无护盾时：纯等式，如 120-42=78 / 78+25=103
+      if (bSh === 0 && aSh === 0 && dHp !== 0) {
+        const sign = dHp > 0 ? '+' : ''
+        return `${bHp}${sign}${dHp}=${aHp}`
+      }
+      // 有护盾时：保持 HP+护盾 不相加
+      if (dSh !== 0 || dHp !== 0) {
+        const fmt = (hp: number, sh: number): string => (sh > 0 ? `${hp}+${sh}` : `${hp}`)
+        if (label == '护盾' && dHp === 0) {
+          return `${fmt(bHp, bSh)} → ${fmt(aHp, aSh)}`
+        }
+        const parts: string[] = []
+        if (dSh !== 0) parts.push(`${dSh > 0 ? '+' : ''}${dSh}盾`)
+        if (dHp !== 0) parts.push(`${dHp > 0 ? '+' : ''}${dHp}`)
+        return `${fmt(bHp, bSh)}${parts.join('')}=${fmt(aHp, aSh)}`
+      }
+    }
+  }
+  return `${before} → ${after}`
+}
+
+const REDUNDANT_REASONS = new Set(['开始专注', '结束专注', '获得护盾', '属性修正', '变量变化'])
+
+function formatDiffLine(d: DiffEntry): string {
+  const val = formatDiffValue(d.label, d.before, d.after, d.reason)
+  const sep = d.reason == '属性修正' ? ' ' : '：'
+  const showReason =
+    Boolean(d.reason) && !REDUNDANT_REASONS.has(d.reason!) && d.reason != d.label
+  const suffix = showReason ? `（${d.reason}）` : ''
+  return `${d.owner} ${d.label}${sep}${val}${suffix}`
+}
+
 /** 将推演/执行结果格式化为适合 DM 发给 PL 的可读战斗日志 */
 export function formatPlanReport(plan: Plan, meta: PlanReportMeta): string {
   if (!plan.ok) return `招式「${meta.moveName}」执行失败：${plan.error ?? '未知错误'}`
+  const headerTags: string[] = []
+  if (meta.upcast && meta.upcast > 0) headerTags.push(`升环 +${meta.upcast}`)
+
+  // 将施法者本身的 PP / 使用次数消耗合并进首行，避免重复「使用招式 XX」
+  const consumedDiffs = new Set<DiffEntry>()
+  for (const d of plan.diffs) {
+    if (d.owner != meta.casterName) continue
+    const isCostReason =
+      !d.reason || d.reason == '消耗' || d.reason.startsWith('使用招式')
+    if (isCostReason && d.label == 'PP') {
+      headerTags.push(`PP ${formatEqDiff(d.before, d.after)}`)
+      consumedDiffs.add(d)
+    } else if (isCostReason && d.label == '使用次数') {
+      headerTags.push(`次数 ${formatEqDiff(d.before, d.after)}`)
+      consumedDiffs.add(d)
+    }
+  }
+
   const lines: string[] = []
-  const upcastTag = meta.upcast && meta.upcast > 0 ? `（升环 +${meta.upcast}）` : ''
+  const tagText = headerTags.length > 0 ? `（${headerTags.join('，')}）` : ''
   if (meta.targetNames.length > 0) {
-    lines.push(`${meta.casterName}对${meta.targetNames.join('、')}使用了${meta.moveName}${upcastTag}。`)
+    lines.push(`${meta.casterName}对${meta.targetNames.join('、')}使用了${meta.moveName}${tagText}。`)
   } else {
-    lines.push(`${meta.casterName}使用了${meta.moveName}${upcastTag}。`)
+    lines.push(`${meta.casterName}使用了${meta.moveName}${tagText}。`)
+  }
+
+  // 解析每条骰子属于哪个目标
+  const rollTarget = (r: RollRecord): string | null => {
+    const m = r.label.match(/→\s*(.+)$/)
+    return m && m[1] ? m[1].trim() : null
+  }
+  const visibleDiffs = plan.diffs.filter(
+    (d) => !consumedDiffs.has(d) && d.kind != 'var' && d.reason != '变量变化'
+  )
+
+  const orderedOwners: string[] = []
+  const pushOwner = (name: string | null) => {
+    if (name && !orderedOwners.includes(name)) orderedOwners.push(name)
+  }
+  for (const r of plan.rolls) pushOwner(rollTarget(r))
+  for (const d of visibleDiffs) pushOwner(d.owner)
+
+  const handledRolls = new Set<RollRecord>()
+  const handledDiffs = new Set<DiffEntry>()
+  for (const owner of orderedOwners) {
+    let missed = false
+    let hpChanged = false
+    for (const r of plan.rolls) {
+      if (rollTarget(r) != owner) continue
+      const formatted = formatRollDetail(r.detail)
+      lines.push(`【骰子】${r.label}：${formatted}`)
+      handledRolls.add(r)
+      if (/未命中/.test(formatted)) missed = true
+    }
+    for (const d of visibleDiffs) {
+      if (d.owner != owner) continue
+      lines.push(formatDiffLine(d))
+      handledDiffs.add(d)
+      if (d.label == 'HP') hpChanged = true
+    }
+    if (missed && !hpChanged) {
+      lines.push(`${owner}没有受到伤害（未命中）。`)
+    }
   }
   for (const r of plan.rolls) {
-    lines.push(`【骰子】${r.label}：${r.detail}`)
+    if (handledRolls.has(r)) continue
+    lines.push(`【骰子】${r.label}：${formatRollDetail(r.detail)}`)
   }
-  for (const d of plan.diffs) {
-    const suffix = d.reason ? `（${d.reason}）` : ''
-    lines.push(`${d.owner} ${d.label}：${d.before} -> ${d.after}${suffix}`)
+  for (const d of visibleDiffs) {
+    if (handledDiffs.has(d)) continue
+    lines.push(formatDiffLine(d))
   }
   const includeWarnings = meta.includeWarnings !== false
   for (const log of plan.logs) {
