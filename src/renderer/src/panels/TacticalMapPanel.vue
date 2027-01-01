@@ -18,6 +18,7 @@ const {
   enterDrawMode,
   toggleFogVisible,
   setHPDisplayLevel,
+  fitCanvas,
   canvasPointerDown,
   canvasPointerMove,
   canvasPointerUp,
@@ -57,6 +58,7 @@ onBeforeUnmount(() => {
       @enter-draw-mode="enterDrawMode"
       @toggle-fog-visible="toggleFogVisible"
       @set-hp-display-level="setHPDisplayLevel"
+      @fit-canvas="fitCanvas"
     />
     <div class="scene-background-layer" aria-hidden="true">
       <img

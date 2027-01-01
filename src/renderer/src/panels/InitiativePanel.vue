@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, inject, onBeforeUnmount, onMounted, watch } from 'vue'
+import ContextMenu, { type ContextMenuAction } from '@renderer/components/ContextMenu.vue'
 import Creatures, { Creature } from '@renderer/model/Creature'
 import { autoMemory, mapMemory, statusMemory, StatusMemory } from '@renderer/model/GlobalMemory'
 import { advanceFieldRounds } from '@renderer/model/MapFields'
@@ -39,6 +40,50 @@ const requestHistoryUndo = inject<() => void>('historyUndo', () => {})
 const openPanel = inject<
   ((component: string, id: string, title: string, params: Record<string, unknown>) => void) | undefined
 >('openPanel', undefined)
+const centerOnToken = inject<((code: string) => void) | undefined>('centerOnToken', undefined)
+const openStatusPanel = inject<((code: string) => void) | undefined>('openStatusPanel', undefined)
+
+const cardMenu = ref<{ x: number; y: number; code: string } | null>(null)
+const cardMenuActions: ContextMenuAction[] = [
+  { label: '设为当前行动组', action: 'select' },
+  { label: '定位到地图', action: 'center' },
+  { label: '打开角色详情', action: 'detail' },
+  { label: '状态管理', action: 'status' },
+  { label: '', action: '', separator: true },
+  { label: '删除角色', action: 'delete', danger: true }
+]
+
+function openCharacter(code: string): void {
+  const c = thisCreatures.value.find((x) => x.code() == code)
+  if (!c) return
+  centerOnToken?.(code)
+  openPanel?.('CharacterFullPanel', `char-${c.code()}`, c.name(), { code: c.code() })
+}
+
+function openCardMenu(c: Creature, event: MouseEvent): void {
+  cardMenu.value = { x: event.clientX, y: event.clientY, code: c.code() }
+}
+
+function handleCardMenuSelect(action: string): void {
+  const code = cardMenu.value?.code
+  cardMenu.value = null
+  if (!code) return
+  if (action == 'select') {
+    selectCreature(code)
+  } else if (action == 'center') {
+    centerOnToken?.(code)
+  } else if (action == 'detail') {
+    openCharacter(code)
+  } else if (action == 'status') {
+    openStatusPanel?.(code)
+  } else if (action == 'delete') {
+    const c = thisCreatures.value.find((x) => x.code() == code)
+    if (!c) return
+    if (!window.confirm(`确定删除角色“${c.name()}”（${c.code()}）吗？`)) return
+    const index = Creatures.value.findIndex((creature) => creature.code() == c.code())
+    if (index >= 0) Creatures.value.splice(index, 1)
+  }
+}
 
 const pendingReadyCount = computed(
   () =>
@@ -76,6 +121,7 @@ const controlsExpanded = computed({
 })
 const panelRef = ref<HTMLElement | null>(null)
 const cardsRef = ref<HTMLElement | null>(null)
+const panelWidth = ref(0)
 const panelHeight = ref(0)
 const cardAreaHeight = ref(0)
 let panelResizeObserver: ResizeObserver | null = null
@@ -130,7 +176,8 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
 }
 
-function updatePanelHeight(): void {
+function updatePanelSize(): void {
+  panelWidth.value = panelRef.value?.clientWidth ?? 0
   panelHeight.value = panelRef.value?.clientHeight ?? 0
 }
 
@@ -142,9 +189,9 @@ function observePanel(el: HTMLElement | null): void {
   panelResizeObserver?.disconnect()
   panelResizeObserver = null
   if (!el) return
-  panelResizeObserver = new ResizeObserver(updatePanelHeight)
+  panelResizeObserver = new ResizeObserver(updatePanelSize)
   panelResizeObserver.observe(el)
-  updatePanelHeight()
+  updatePanelSize()
 }
 
 function observeCards(el: HTMLElement | null): void {
@@ -159,6 +206,12 @@ function observeCards(el: HTMLElement | null): void {
   updateCardAreaHeight()
 }
 
+const isVertical = computed(
+  () =>
+    panelWidth.value > 0 &&
+    (panelWidth.value < 280 || panelHeight.value > panelWidth.value * 1.15)
+)
+
 const measuredCardAreaHeight = computed(() => {
   if (cardAreaHeight.value > 0) return cardAreaHeight.value
   return Math.max(40, panelHeight.value)
@@ -166,6 +219,11 @@ const measuredCardAreaHeight = computed(() => {
 
 const densityClass = computed(() => {
   const h = measuredCardAreaHeight.value
+  if (isVertical.value) {
+    return {
+      'initiative-panel--vertical': true
+    }
+  }
   return {
     'initiative-panel--tiny': h < 54,
     'initiative-panel--compact': h >= 54 && h < 92,
@@ -214,7 +272,14 @@ onMounted(() => {
   observePanel(panelRef.value)
   observeCards(cardsRef.value)
   restoreActiveTurn()
+  window.addEventListener('keydown', onCardMenuKeydown)
 })
+
+function onCardMenuKeydown(event: KeyboardEvent): void {
+  if (event.key == 'Escape' && cardMenu.value) {
+    cardMenu.value = null
+  }
+}
 
 watch(cardsRef, (el) => observeCards(el), { flush: 'post' })
 
@@ -244,6 +309,7 @@ watch(
 onBeforeUnmount(() => {
   panelResizeObserver?.disconnect()
   cardsResizeObserver?.disconnect()
+  window.removeEventListener('keydown', onCardMenuKeydown)
 })
 
 // 找出当前角色所在的先攻组（连续同阵营角色）
@@ -453,7 +519,21 @@ async function makeInitiative(): Promise<void> {
 }
 
 function hpPct(c: Creature): number {
-  return c.hpRatio()
+  return Math.max(0, Math.min(1, c.hpRatio()))
+}
+
+function ppPct(c: Creature): number {
+  const max = c.maxPP()
+  if (max <= 0) return 0
+  return Math.max(0, Math.min(1, c.currentPP / max))
+}
+
+function hpBarColor(c: Creature): string {
+  const pct = hpPct(c)
+  if (pct <= 0) return '#d1d5db'
+  if (pct <= 0.25) return 'rgba(239, 68, 68, 0.42)'
+  if (pct <= 0.5) return 'rgba(245, 158, 11, 0.42)'
+  return 'rgba(34, 197, 94, 0.38)'
 }
 
 // 从 mapMemory 获取 token 图片
@@ -465,26 +545,6 @@ const tokenImageByCode = computed(() => {
   }
   return map
 })
-
-function adjustActionRes(
-  c: Creature,
-  field: 'currentAction' | 'currentBonusAction' | 'currentReaction' | 'currentAttackAction',
-  delta: number
-): void {
-  const cur = Number(c[field]) || 0
-  if (field == 'currentAttackAction') {
-    c[field] = Math.max(0, cur + delta)
-    return
-  }
-  const max =
-    field == 'currentAction'
-      ? c.maxAction()
-      : field == 'currentBonusAction'
-        ? c.maxBonusAction()
-        : c.maxReaction()
-  const next = Math.max(0, Math.min(Math.max(max, cur + delta), cur + delta))
-  c[field] = next
-}
 
 function getTokenImg(code: string, name: string): string | null {
   return (
@@ -508,23 +568,52 @@ function getTokenImg(code: string, name: string): string | null {
           v-for="c in initiativeList"
           :key="c.code()"
           class="init-card"
-          :class="{ 'init-card-active': activeCodes.has(c.code()) }"
+          :class="{
+            'init-card-active': activeCodes.has(c.code()),
+            'init-card-ko': c.currentHP <= 0
+          }"
           :style="{ '--init-faction-color': factionColor[c.faction] ?? '#888' }"
-          title="点击设为当前行动组（不触发回合事件；推进回合请用「下一位」）"
+          title="点击设为当前行动组，双击打开角色详情，右键查看更多操作"
           @click="selectCreature(c.code())"
+          @dblclick="openCharacter(c.code())"
+          @contextmenu.prevent="openCardMenu(c, $event)"
         >
           <div
             class="init-card-header"
             :style="{ backgroundColor: factionColor[c.faction] ?? '#888' }"
           >
-            <span class="init-card-init">{{ c.name() }}</span>
-            <span
-              v-if="c.endTurnMarked"
-              class="init-endturn-badge"
-              title="已被招式标记：本回合应立即结束，点击「下一位」推进"
-            >
-              结束
-            </span>
+            <div class="init-card-bars">
+              <div
+                class="init-bg-bar init-bg-bar--hp"
+                :title="`HP ${Math.round(c.currentHP)} / ${Math.round(c.maxHP())}（${Math.round(hpPct(c) * 100)}%）`"
+              >
+                <div
+                  class="init-bg-bar-fill"
+                  :style="{ width: `${hpPct(c) * 100}%`, backgroundColor: hpBarColor(c) }"
+                />
+                <span class="init-bg-bar-value">{{ Math.round(c.currentHP) }}</span>
+              </div>
+              <div
+                class="init-bg-bar init-bg-bar--pp"
+                :title="`PP ${Math.round(c.currentPP)} / ${Math.round(c.maxPP())}（${Math.round(ppPct(c) * 100)}%）`"
+              >
+                <div
+                  class="init-bg-bar-fill init-bg-bar-fill--pp"
+                  :style="{ width: `${ppPct(c) * 100}%` }"
+                />
+                <span class="init-bg-bar-value">{{ Math.round(c.currentPP) }}</span>
+              </div>
+            </div>
+            <div class="init-card-title-row">
+              <span class="init-card-init">{{ c.name() }}</span>
+              <span
+                v-if="c.endTurnMarked"
+                class="init-endturn-badge"
+                title="已被招式标记：本回合应立即结束，点击「下一位」推进"
+              >
+                结束
+              </span>
+            </div>
           </div>
           <div class="init-card-art" :style="{ backgroundColor: factionBg[c.faction] ?? '#eee' }">
             <img
@@ -541,48 +630,6 @@ function getTokenImg(code: string, name: string): string | null {
           >
             <span class="init-card-value-label">先攻</span>
             <strong>{{ c.initiative() + c.tempInitiative }}</strong>
-          </div>
-          <div class="init-card-res" @click.stop @contextmenu.stop>
-            <button
-              type="button"
-              class="init-res-chip"
-              :class="{ empty: (c.currentAction ?? 0) <= 0 }"
-              :title="`动作 ${c.currentAction ?? 0}/${c.maxAction()}（左键 -1，右键 +1）`"
-              @click.stop="adjustActionRes(c, 'currentAction', -1)"
-              @contextmenu.prevent.stop="adjustActionRes(c, 'currentAction', 1)"
-            >
-              动{{ c.currentAction ?? 0 }}
-            </button>
-            <button
-              type="button"
-              class="init-res-chip"
-              :class="{ empty: (c.currentBonusAction ?? 0) <= 0 }"
-              :title="`附赠动作 ${c.currentBonusAction ?? 0}/${c.maxBonusAction()}（左键 -1，右键 +1）`"
-              @click.stop="adjustActionRes(c, 'currentBonusAction', -1)"
-              @contextmenu.prevent.stop="adjustActionRes(c, 'currentBonusAction', 1)"
-            >
-              附{{ c.currentBonusAction ?? 0 }}
-            </button>
-            <button
-              type="button"
-              class="init-res-chip"
-              :class="{ empty: (c.currentReaction ?? 0) <= 0 }"
-              :title="`反应 ${c.currentReaction ?? 0}/${c.maxReaction()}（左键 -1，右键 +1）`"
-              @click.stop="adjustActionRes(c, 'currentReaction', -1)"
-              @contextmenu.prevent.stop="adjustActionRes(c, 'currentReaction', 1)"
-            >
-              反{{ c.currentReaction ?? 0 }}
-            </button>
-            <button
-              type="button"
-              class="init-res-chip"
-              :class="{ empty: (c.currentAttackAction ?? 0) <= 0 }"
-              :title="`攻击动作 ${c.currentAttackAction ?? 0}（左键 -1，右键 +1；每回合重置为 0，由动作拆分）`"
-              @click.stop="adjustActionRes(c, 'currentAttackAction', -1)"
-              @contextmenu.prevent.stop="adjustActionRes(c, 'currentAttackAction', 1)"
-            >
-              攻{{ c.currentAttackAction ?? 0 }}
-            </button>
           </div>
         </div>
       </div>
@@ -685,7 +732,7 @@ function getTokenImg(code: string, name: string): string | null {
             title="上一位（仅查看）：只切换当前高亮，不撤销已发生的效果、不触发回合事件；再点「下一位」也不会重复触发已结算的回合"
             @click="prevTurn"
           >
-            上一位（仅查看）
+            上一位
           </button>
           <span
             class="init-turn-info"
@@ -740,6 +787,23 @@ function getTokenImg(code: string, name: string): string | null {
         </div>
       </div>
     </div>
+
+    <Teleport to="body">
+      <div
+        v-if="cardMenu"
+        class="init-menu-backdrop"
+        @click="cardMenu = null"
+        @contextmenu.prevent="cardMenu = null"
+      />
+      <ContextMenu
+        v-if="cardMenu"
+        :x="cardMenu.x"
+        :y="cardMenu.y"
+        :actions="cardMenuActions"
+        @select="handleCardMenuSelect"
+        @close="cardMenu = null"
+      />
+    </Teleport>
   </div>
 </template>
 
@@ -752,30 +816,6 @@ function getTokenImg(code: string, name: string): string | null {
 }
 .init-pending-badge:hover {
   background: #fbbf24;
-}
-.init-card-res {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2px;
-  padding: 2px 3px 3px;
-}
-.init-res-chip {
-  min-width: 0;
-  white-space: nowrap;
-  border: 1px solid var(--theme-border, rgba(0, 0, 0, 0.16));
-  border-radius: 3px;
-  background: var(--theme-surface, rgba(255, 255, 255, 0.85));
-  color: var(--theme-text, #1f2937);
-  font-size: 10px;
-  line-height: 1.25;
-  padding: 1px 2px;
-  cursor: pointer;
-}
-.init-res-chip:hover {
-  border-color: var(--theme-accent, #6652be);
-}
-.init-res-chip.empty {
-  opacity: 0.42;
 }
 .initiative-panel {
   height: 100%;
@@ -1019,6 +1059,16 @@ function getTokenImg(code: string, name: string): string | null {
   justify-content: center;
   text-align: center;
 }
+.init-card-bars {
+  display: none;
+}
+.init-card-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  max-width: 100%;
+}
 .init-card-init {
   color: #fff;
   font-weight: bold;
@@ -1155,6 +1205,220 @@ function getTokenImg(code: string, name: string): string | null {
   gap: calc(var(--init-card-gap) * 1.5);
 }
 
+/* 竖排模式：窄侧栏或高大于宽时，先攻卡从上到下紧凑排列 */
+.initiative-panel--vertical .init-cards {
+  align-items: flex-start;
+  padding: 6px;
+}
+
+.initiative-panel--vertical .init-card-track {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  width: 100%;
+  min-width: 0;
+  min-height: max-content;
+  margin: 0;
+  gap: 5px;
+}
+
+.initiative-panel--vertical .init-card {
+  width: 100%;
+  height: auto;
+  min-height: 44px;
+  flex-direction: row;
+  align-items: center;
+  border-width: 1px;
+  border-left-width: 4px;
+  background: #fff;
+}
+
+.initiative-panel--vertical .init-card-active {
+  width: 100%;
+  height: auto;
+  min-height: 48px;
+  border-width: 2px;
+  border-left-width: 5px;
+  border-color: #f5b700;
+  box-shadow: 0 0 0 2px rgba(255, 215, 0, 0.25);
+}
+
+.initiative-panel--vertical .init-card-art {
+  order: 1;
+  flex: 0 0 40px;
+  align-self: stretch;
+  min-height: 40px;
+}
+
+.initiative-panel--vertical .init-card-name {
+  font-size: 11px;
+}
+
+.initiative-panel--vertical .init-card-ko {
+  opacity: 0.62;
+  filter: grayscale(0.55);
+}
+
+.initiative-panel--vertical .init-hp-overlay {
+  display: none;
+}
+
+.initiative-panel--vertical .init-card-header {
+  position: relative;
+  order: 2;
+  flex: 1 1 auto;
+  align-self: stretch;
+  height: auto;
+  padding: 0 8px;
+  background: transparent !important;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: left;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.initiative-panel--vertical .init-card-bars {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  z-index: 0;
+}
+
+.initiative-panel--vertical .init-bg-bar {
+  position: relative;
+  flex: 1 1 50%;
+  width: 100%;
+  background: rgba(0, 0, 0, 0.035);
+  overflow: hidden;
+}
+
+.initiative-panel--vertical .init-bg-bar--hp {
+  border-bottom: 1px solid rgba(0, 0, 0, 0.07);
+}
+
+.initiative-panel--vertical .init-bg-bar-fill {
+  height: 100%;
+  transition: width 0.25s ease, background-color 0.25s ease;
+  pointer-events: none;
+}
+
+.initiative-panel--vertical .init-bg-bar-fill--pp {
+  background-color: rgba(59, 130, 246, 0.32);
+}
+
+.initiative-panel--vertical .init-bg-bar-value {
+  position: absolute;
+  top: 50%;
+  right: 5px;
+  z-index: 1;
+  transform: translateY(-50%);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.initiative-panel--vertical .init-card-title-row {
+  position: relative;
+  z-index: 1;
+  justify-content: flex-start;
+  width: 100%;
+  pointer-events: none;
+}
+
+.initiative-panel--vertical .init-card-init {
+  color: #1f2328;
+  font-size: 13px;
+  font-weight: 650;
+  text-shadow: 0 0 3px rgba(255, 255, 255, 0.9);
+}
+
+.initiative-panel--vertical .init-card-value {
+  order: 3;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 8px;
+  border-top: 0;
+  border-left: 1px solid rgba(0, 0, 0, 0.08);
+  min-width: 38px;
+}
+
+.initiative-panel--vertical .init-card-value-label {
+  font-size: 9px;
+}
+
+.initiative-panel--vertical .init-card-value strong {
+  font-size: 14px;
+}
+
+.initiative-panel--vertical .init-sequence-bar {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding: 6px;
+}
+
+.initiative-panel--vertical .init-toggle {
+  position: static;
+  width: 100%;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  background: #fff;
+}
+
+.initiative-panel--vertical .init-turn-nav {
+  flex-wrap: wrap;
+  justify-content: stretch;
+  gap: 4px;
+}
+
+.initiative-panel--vertical .init-turn-info {
+  flex: 1 1 100%;
+  order: -1;
+  min-width: 0;
+  padding: 2px 0;
+}
+
+.initiative-panel--vertical .init-turn-button {
+  flex: 1 1 calc(50% - 4px);
+  min-width: 0;
+  padding: 0 6px;
+}
+
+.initiative-panel--vertical .init-controls {
+  padding: 6px;
+  gap: 5px;
+}
+
+.initiative-panel--vertical .init-control-group {
+  flex-wrap: wrap;
+  justify-content: center;
+  width: 100%;
+}
+
+.initiative-panel--vertical .init-controls .w3-button {
+  flex: 1 1 calc(50% - 6px);
+  min-width: 0;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.initiative-panel--vertical .init-scale-control {
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+}
+
+.initiative-panel--vertical .init-scale-control input {
+  flex: 1 1 80px;
+  width: auto;
+}
+
 @container (max-width: 360px) {
   .init-controls {
     gap: 4px;
@@ -1206,6 +1470,12 @@ function getTokenImg(code: string, name: string): string | null {
   .init-turn-label {
     display: none;
   }
+}
+
+.init-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
 }
 
 .init-endturn-badge {

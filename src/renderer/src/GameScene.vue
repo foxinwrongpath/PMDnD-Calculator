@@ -808,25 +808,29 @@ function applyLayoutPreset(preset: LayoutPresetId): void {
   panelRegistry.clear()
   api.clear()
 
+  const totalW = Math.max(800, api.width || window.innerWidth)
+  const clampSize = (value: number, min: number, max: number): number =>
+    Math.round(Math.min(max, Math.max(min, value)))
+
   if (preset == 'battle') {
     addPanelAt('InitiativePanel', 'panel-initiative', '先攻', {})
+    addPanelAt('CharacterListPanel', 'panel-chars', '角色列表', {}, {
+      referencePanel: 'panel-initiative',
+      direction: 'within'
+    })
     addPanelAt('MultiTargetPanel', 'panel-multi', '施法', {}, {
       referencePanel: 'panel-initiative',
-      direction: 'below'
-    })
-    addPanelAt('CharacterListPanel', 'panel-chars', '角色列表', {}, {
-      referencePanel: 'panel-multi',
       direction: 'right'
     })
     addPanelAt('PendingEffectsPanel', 'panel-pending', '后续效果', {}, {
-      referencePanel: 'panel-chars',
-      direction: 'within'
+      referencePanel: 'panel-multi',
+      direction: 'right'
     })
-    api.getPanel('panel-chars')?.focus()
+    api.getPanel('panel-initiative')?.focus()
     api.getPanel('panel-multi')?.focus()
     nextTick(() => {
-      api.getPanel('panel-initiative')?.group.api.setSize({ height: 150 })
-      api.getPanel('panel-chars')?.group.api.setSize({ width: 320 })
+      api.getPanel('panel-initiative')?.group.api.setSize({ width: clampSize(totalW * 0.17, 200, 270) })
+      api.getPanel('panel-pending')?.group.api.setSize({ width: clampSize(totalW * 0.21, 250, 360) })
       fitCanvas()
     })
   } else if (preset == 'prep') {
@@ -845,7 +849,7 @@ function applyLayoutPreset(preset: LayoutPresetId): void {
     })
     api.getPanel('panel-reference')?.focus()
     nextTick(() => {
-      api.getPanel('panel-chars')?.group.api.setSize({ width: 340 })
+      api.getPanel('panel-chars')?.group.api.setSize({ width: clampSize(totalW * 0.24, 280, 420) })
     })
   } else if (preset == 'author') {
     addPanelAt('MoveLibraryPanel', 'panel-move-library', '招式库', {})
@@ -855,13 +859,13 @@ function applyLayoutPreset(preset: LayoutPresetId): void {
     })
     api.getPanel('panel-move-editor')?.focus()
     nextTick(() => {
-      api.getPanel('panel-move-library')?.group.api.setSize({ width: 300 })
+      api.getPanel('panel-move-library')?.group.api.setSize({ width: clampSize(totalW * 0.25, 300, 440) })
     })
   } else {
     addPanelAt('InitiativePanel', 'panel-initiative', '先攻', {})
     addPanelAt('TacticalMapPanel', 'panel-map', '战术地图', {}, {
       referencePanel: 'panel-initiative',
-      direction: 'below'
+      direction: 'right'
     })
     addPanelAt('PendingEffectsPanel', 'panel-pending', '后续效果', {}, {
       referencePanel: 'panel-map',
@@ -874,8 +878,8 @@ function applyLayoutPreset(preset: LayoutPresetId): void {
     api.getPanel('panel-pending')?.focus()
     api.getPanel('panel-map')?.focus()
     nextTick(() => {
-      api.getPanel('panel-initiative')?.group.api.setSize({ height: 150 })
-      api.getPanel('panel-pending')?.group.api.setSize({ width: 300 })
+      api.getPanel('panel-initiative')?.group.api.setSize({ width: clampSize(totalW * 0.16, 190, 260) })
+      api.getPanel('panel-pending')?.group.api.setSize({ width: clampSize(totalW * 0.21, 250, 360) })
       fitCanvas()
     })
   }
@@ -883,9 +887,6 @@ function applyLayoutPreset(preset: LayoutPresetId): void {
   activeLayoutPreset.value = preset
   localStorage.setItem(layoutPresetStorageKey, preset)
   calculatorHomeVisible.value = false
-  nextTick(() => {
-    calculatorHomeVisible.value = false
-  })
   saveDockLayoutSoon()
 }
 
@@ -960,8 +961,111 @@ const isDirty = ref(false)
 const lastSavedAt = ref<number | null>(null)
 const layoutPresetStorageKey = 'pmdnd-calculator-layout-preset'
 const dockLayoutStorageKey = 'pmdnd-calculator-dock-layout-v1'
+const customLayoutsStorageKey = 'pmdnd-calculator-custom-layouts-v1'
+const layoutLockedStorageKey = 'pmdnd-calculator-layout-locked-v1'
 const activeLayoutPreset = ref(localStorage.getItem(layoutPresetStorageKey) ?? '')
 let dockLayoutSaveTimer: number | null = null
+
+interface CustomLayoutPreset {
+  id: string
+  label: string
+  updatedAt: number
+  layout: SerializedDockview
+}
+
+function loadCustomLayouts(): CustomLayoutPreset[] {
+  try {
+    const raw = localStorage.getItem(customLayoutsStorageKey)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+const customLayouts = ref<CustomLayoutPreset[]>(loadCustomLayouts())
+const customLayoutSummaries = computed(() =>
+  customLayouts.value.map(({ id, label, updatedAt }) => ({ id, label, updatedAt }))
+)
+const layoutLocked = ref(localStorage.getItem(layoutLockedStorageKey) == '1')
+
+function persistCustomLayouts(): void {
+  try {
+    localStorage.setItem(customLayoutsStorageKey, JSON.stringify(customLayouts.value))
+  } catch {
+    showToast('保存自定义布局失败（本地存储已满或不可用）', 'error', 3500)
+  }
+}
+
+function saveCurrentLayoutAsCustom(): void {
+  const api = dockviewApi.value
+  if (!api) return
+  if (api.panels.length == 0) {
+    showToast('当前没有打开任何面板，无法保存布局', 'info', 2500)
+    return
+  }
+  const input = window.prompt('为当前布局命名（输入已有名称可覆盖更新）：', '我的布局')
+  const label = input?.trim()
+  if (!label) return
+  const layout = api.toJSON()
+  const existing = customLayouts.value.find((item) => item.label == label)
+  if (existing) {
+    existing.layout = layout
+    existing.updatedAt = Date.now()
+    activeLayoutPreset.value = existing.id
+  } else {
+    const created: CustomLayoutPreset = {
+      id: `custom-${Date.now()}`,
+      label,
+      updatedAt: Date.now(),
+      layout
+    }
+    customLayouts.value.push(created)
+    activeLayoutPreset.value = created.id
+  }
+  localStorage.setItem(layoutPresetStorageKey, activeLayoutPreset.value)
+  persistCustomLayouts()
+  showToast(`已保存自定义布局「${label}」`, 'success', 2500)
+}
+
+function applyCustomLayout(id: string): void {
+  const api = dockviewApi.value
+  if (!api) return
+  const target = customLayouts.value.find((item) => item.id == id)
+  if (!target) return
+  try {
+    if (!calculatorMode.value) setWorkspaceMode('calculator')
+    api.fromJSON(target.layout)
+    activeLayoutPreset.value = target.id
+    localStorage.setItem(layoutPresetStorageKey, target.id)
+    calculatorHomeVisible.value = false
+    saveDockLayoutSoon()
+    nextTick(() => fitCanvas())
+  } catch (err) {
+    console.warn('应用自定义布局失败', err)
+    showToast('应用该自定义布局失败，数据可能已损坏', 'error', 3500)
+  }
+}
+
+function deleteCustomLayout(id: string): void {
+  const idx = customLayouts.value.findIndex((item) => item.id == id)
+  if (idx < 0) return
+  const target = customLayouts.value[idx]
+  if (!window.confirm(`确定删除自定义布局「${target.label}」吗？`)) return
+  customLayouts.value.splice(idx, 1)
+  if (activeLayoutPreset.value == id) {
+    activeLayoutPreset.value = ''
+    localStorage.removeItem(layoutPresetStorageKey)
+  }
+  persistCustomLayouts()
+}
+
+function toggleLayoutLocked(): void {
+  layoutLocked.value = !layoutLocked.value
+  localStorage.setItem(layoutLockedStorageKey, layoutLocked.value ? '1' : '0')
+  showToast(layoutLocked.value ? '已锁定布局（禁止拖拽移动面板）' : '已解锁布局', 'info', 2200)
+}
 
 const saveStatusLabel = computed(() => {
   if (isDirty.value) return '未保存'
@@ -1194,6 +1298,22 @@ function handleMenuSelect(action: string): void {
     action == 'layout-author'
   ) {
     applyLayoutPreset(action.slice('layout-'.length) as LayoutPresetId)
+    return
+  }
+  if (action == 'layout-save-custom') {
+    saveCurrentLayoutAsCustom()
+    return
+  }
+  if (action == 'layout-toggle-lock') {
+    toggleLayoutLocked()
+    return
+  }
+  if (action.startsWith('layout-custom-apply:')) {
+    applyCustomLayout(action.slice('layout-custom-apply:'.length))
+    return
+  }
+  if (action.startsWith('layout-custom-delete:')) {
+    deleteCustomLayout(action.slice('layout-custom-delete:'.length))
     return
   }
   if (action == 'quick-save-current') {
@@ -4331,6 +4451,7 @@ provide('tacticalMapContext', {
   enterDrawMode,
   toggleFogVisible,
   setHPDisplayLevel,
+  fitCanvas,
   canvasPointerDown,
   canvasPointerMove,
   canvasPointerUp,
@@ -4377,11 +4498,14 @@ provide('tacticalMapContext', {
         :save-label="saveStatusLabel"
         :last-saved-text="saveStatusText"
         :active-layout="activeLayoutPreset"
+        :custom-layouts="customLayoutSummaries"
+        :layout-locked="layoutLocked"
         @select="handleMenuSelect"
       />
       <SceneDockview
         :calculator-mode="calculatorMode"
         :home-visible="!calculatorMode || calculatorHomeVisible"
+        :locked="layoutLocked"
         @ready="handleDockviewReady"
       />
     </div>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { MapMemory } from '../model/GlobalMemory'
 import {
   drawModeLabels,
@@ -11,7 +11,7 @@ import {
   type DrawMode
 } from '../gameScene/constants'
 
-defineProps<{
+const props = defineProps<{
   mm: MapMemory
   drawMode: DrawMode
   drawColor: string
@@ -26,7 +26,20 @@ const emit = defineEmits<{
   'enter-draw-mode': [mode: DrawMode]
   'toggle-fog-visible': []
   'set-hp-display-level': [faction: string, level: number]
+  'fit-canvas': []
 }>()
+
+const shapeModes = drawModes.filter((m): m is Exclude<DrawMode, 'none' | 'ruler'> => m != 'ruler')
+const menuShapeLabel = (mode: Exclude<DrawMode, 'none'>): string =>
+  mode == 'fog' ? '迷雾遮罩' : drawModeTitles[mode]
+const shortShapeLabel = (mode: Exclude<DrawMode, 'none'>): string =>
+  mode == 'fog' ? '迷雾遮罩' : drawModeLabels[mode]
+
+const isShapeActive = computed(() => props.drawMode != 'none' && props.drawMode != 'ruler')
+const shapeButtonLabel = computed(() => {
+  if (isShapeActive.value) return shortShapeLabel(props.drawMode as Exclude<DrawMode, 'none'>)
+  return '形状'
+})
 
 function emitColor(event: Event): void {
   emit('draw-color-change', (event.target as HTMLInputElement).value)
@@ -36,11 +49,39 @@ function emitHPDisplayLevel(faction: string, event: Event): void {
   emit('set-hp-display-level', faction, Number((event.target as HTMLSelectElement).value))
 }
 
+const shapeMenuOpen = ref(false)
+const shapeTriggerRef = ref<HTMLButtonElement | null>(null)
+const shapePanelStyle = ref<{ left: string; top: string }>({ left: '8px', top: '48px' })
+
 const factionMenuOpen = ref(false)
 const factionTriggerRef = ref<HTMLButtonElement | null>(null)
 const factionPanelStyle = ref<{ left: string; top: string }>({ left: '8px', top: '48px' })
 
+function positionPanel(btn: HTMLButtonElement | null, panelW: number): { left: string; top: string } {
+  if (!btn) return { left: '8px', top: '48px' }
+  const r = btn.getBoundingClientRect()
+  const left = Math.max(8, Math.min(r.left, window.innerWidth - panelW - 8))
+  const top = Math.min(r.bottom + 8, window.innerHeight - 240)
+  return { left: `${left}px`, top: `${top}px` }
+}
+
+function toggleShapeMenu(): void {
+  factionMenuOpen.value = false
+  if (shapeMenuOpen.value) {
+    shapeMenuOpen.value = false
+    return
+  }
+  shapePanelStyle.value = positionPanel(shapeTriggerRef.value, 168)
+  shapeMenuOpen.value = true
+}
+
+function selectShapeMode(mode: DrawMode): void {
+  shapeMenuOpen.value = false
+  emit('enter-draw-mode', mode)
+}
+
 function toggleFactionMenu(): void {
+  shapeMenuOpen.value = false
   if (factionMenuOpen.value) {
     factionMenuOpen.value = false
     return
@@ -57,7 +98,15 @@ function toggleFactionMenu(): void {
 }
 
 function onDocKeydown(e: KeyboardEvent): void {
-  if (e.key == 'Escape' && factionMenuOpen.value) factionMenuOpen.value = false
+  if (e.key != 'Escape') return
+  if (shapeMenuOpen.value || factionMenuOpen.value) {
+    shapeMenuOpen.value = false
+    factionMenuOpen.value = false
+    return
+  }
+  if (props.drawMode != 'none') {
+    emit('enter-draw-mode', 'none')
+  }
 }
 
 onMounted(() => window.addEventListener('keydown', onDocKeydown))
@@ -66,16 +115,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onDocKeydown))
 
 <template>
   <div class="toolbar" role="toolbar" aria-label="地图工具栏">
-    <div class="tool-section tool-section--status">
-      <span class="tool-current" :class="{ active: drawMode != 'none' }">
-        {{ drawMode == 'none' ? '未选择工具' : drawModeTitles[drawMode] }}
-      </span>
-    </div>
-
-    <div class="tool-divider" aria-hidden="true"></div>
-
     <div class="tool-section">
-      <span class="tool-label">绘制</span>
       <div class="tool-buttons">
         <input
           type="color"
@@ -86,32 +126,75 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onDocKeydown))
           @input="emitColor"
         />
         <button
-          v-for="(m, index) in drawModes"
-          :key="m"
           type="button"
-          :class="{ active: drawMode == m }"
-          :aria-pressed="drawMode == m"
-          :title="`${drawModeTitles[m]}（快捷键 ${index + 1}）`"
-          @click="emit('enter-draw-mode', m)"
+          :class="{ active: drawMode == 'ruler' }"
+          :aria-pressed="drawMode == 'ruler'"
+          title="标尺测距（快捷键 1）"
+          @click="emit('enter-draw-mode', 'ruler')"
         >
-          {{ drawModeLabels[m] }}
+          测距
         </button>
+        <button
+          ref="shapeTriggerRef"
+          type="button"
+          class="tool-popover-trigger"
+          :class="{ active: shapeMenuOpen || isShapeActive }"
+          :aria-expanded="shapeMenuOpen"
+          title="选择绘制形状或迷雾遮罩（快捷键 2–9）"
+          @click="toggleShapeMenu"
+        >
+          {{ shapeButtonLabel }} ▾
+        </button>
+        <button
+          v-if="drawMode != 'none'"
+          type="button"
+          class="tool-exit-btn"
+          title="退出当前绘制工具（Esc）"
+          @click="emit('enter-draw-mode', 'none')"
+        >
+          退出
+        </button>
+        <Teleport to="body">
+          <div
+            v-if="shapeMenuOpen"
+            class="tool-popover-backdrop"
+            @click="shapeMenuOpen = false"
+            @contextmenu.prevent="shapeMenuOpen = false"
+          />
+          <div
+            v-if="shapeMenuOpen"
+            class="tool-popover-panel tool-shape-menu"
+            :style="shapePanelStyle"
+            @click.stop
+          >
+            <button
+              v-for="m in shapeModes"
+              :key="m"
+              type="button"
+              class="shape-menu-item"
+              :class="{ active: drawMode == m }"
+              @click="selectShapeMode(m)"
+            >
+              <span>{{ menuShapeLabel(m) }}</span>
+              <span class="shape-menu-key">{{ drawModes.indexOf(m) + 1 }}</span>
+            </button>
+          </div>
+        </Teleport>
       </div>
     </div>
 
     <div class="tool-divider" aria-hidden="true"></div>
 
     <div class="tool-section">
-      <span class="tool-label">地图</span>
       <div class="tool-buttons">
         <button
           type="button"
           :class="{ active: mm.fogVisible }"
           :aria-pressed="mm.fogVisible"
-          title="切换迷雾可见性（快捷键 0）"
+          title="显示或隐藏战争迷雾层（快捷键 0）"
           @click="emit('toggle-fog-visible')"
         >
-          迷雾
+          迷雾{{ mm.fogVisible ? '：开' : '：关' }}
         </button>
         <button
           type="button"
@@ -131,13 +214,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onDocKeydown))
         >
           耗移{{ moveCostMode ? '：开' : '：关' }}
         </button>
+        <button
+          type="button"
+          title="缩放并居中显示整张地图"
+          @click="emit('fit-canvas')"
+        >
+          适配视图
+        </button>
       </div>
     </div>
 
     <div class="tool-divider" aria-hidden="true"></div>
 
     <div class="tool-section">
-      <span class="tool-label">显示</span>
       <div class="tool-buttons">
         <button
           ref="factionTriggerRef"
@@ -194,7 +283,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onDocKeydown))
   overflow-x: auto;
   scrollbar-width: thin;
   gap: 6px 8px;
-  padding: 6px 10px;
+  padding: 5px 8px;
   border: 1px solid var(--theme-border);
   border-radius: 10px;
   background: var(--theme-surface);
@@ -206,27 +295,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onDocKeydown))
   display: flex;
   align-items: center;
   gap: 6px;
-}
-
-.tool-current {
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: var(--theme-bg-muted);
-  color: var(--theme-text-muted);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.tool-current.active {
-  background: #e8f0fe;
-  color: #1a5fb4;
-  font-weight: 600;
-}
-
-.tool-label {
-  color: #8a91a0;
-  font-size: 11px;
-  white-space: nowrap;
 }
 
 .tool-buttons {
@@ -242,7 +310,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onDocKeydown))
 }
 
 .toolbar-color {
-  width: 34px;
+  width: 30px;
   height: 28px;
   padding: 0;
   border: 1px solid rgba(0, 0, 0, 0.12);
@@ -274,28 +342,20 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onDocKeydown))
   color: var(--theme-text);
 }
 
-.toolbar button.active {
+.toolbar button.active,
+.tool-popover-trigger.active {
   border-color: #a8c7fa;
   background: #e8f0fe;
   color: #1a5fb4;
 }
 
-.tool-popover {
-  position: relative;
+.tool-exit-btn {
+  color: #b42318 !important;
+  border-color: rgba(180, 35, 24, 0.22) !important;
 }
 
-.tool-popover-trigger {
-  list-style: none;
-}
-
-.tool-popover-trigger::-webkit-details-marker {
-  display: none;
-}
-
-.tool-popover[open] .tool-popover-trigger {
-  border-color: #a8c7fa;
-  background: #e8f0fe;
-  color: #1a5fb4;
+.tool-exit-btn:hover {
+  background: rgba(217, 45, 32, 0.08) !important;
 }
 
 .tool-popover-backdrop {
@@ -316,6 +376,46 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onDocKeydown))
   background: var(--theme-surface-raised, var(--theme-surface));
   color: var(--theme-text);
   box-shadow: 0 6px 20px var(--theme-shadow);
+}
+
+.tool-shape-menu {
+  min-width: 156px;
+  gap: 2px;
+  padding: 5px;
+}
+
+.shape-menu-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--theme-text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.shape-menu-item:hover {
+  background: var(--theme-hover);
+}
+
+.shape-menu-item.active {
+  border-color: #a8c7fa;
+  background: #e8f0fe;
+  color: #1a5fb4;
+  font-weight: 600;
+}
+
+.shape-menu-key {
+  color: var(--theme-text-muted, #8a91a0);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .hp-display-row {

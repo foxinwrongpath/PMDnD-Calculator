@@ -37,6 +37,7 @@ const emit = defineEmits<{ ready: [event: DockviewReadyEvent] }>()
 defineProps<{
   calculatorMode: boolean
   homeVisible: boolean
+  locked?: boolean
 }>()
 const dockviewPanelTab = DockviewPanelTab as any
 const dockviewTheme = computed(() => (appSettings.themeMode == 'dark' ? themeDark : themeLight))
@@ -87,6 +88,8 @@ const dockviewComponents = {
       :components="dockviewComponents as any"
       :theme="dockviewTheme"
       :default-tab-component="dockviewPanelTab"
+      :disable-dnd="locked"
+      :locked="locked"
       dndStrategy="pointer"
       floatingGroupBounds="boundedWithinViewport"
       @ready="emit('ready', $event)"
@@ -183,14 +186,46 @@ const dockviewComponents = {
   backdrop-filter: blur(2px);
 }
 
-.dockview-overlay :deep(.dv-tab) {
-  color: var(--theme-text-muted);
-  background: transparent;
+.dockview-overlay :deep(.dv-tabs-and-actions-container .dv-scrollable) {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
-.dockview-overlay :deep(.dv-tab.dv-active-tab) {
+.dockview-overlay :deep(.dv-tabs-and-actions-container .dv-void-container) {
+  flex-grow: 0;
+  width: 0;
+}
+
+.dockview-overlay :deep(.dv-tabs-and-actions-container .dv-tabs-container) {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+}
+
+.dockview-overlay :deep(.dv-tabs-and-actions-container .dv-tabs-container .dv-tab) {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  color: var(--theme-text-muted);
+  background: transparent;
+  border-right: 1px solid var(--theme-border);
+}
+
+.dockview-overlay :deep(.dv-tabs-and-actions-container .dv-tabs-container .dv-tab:last-child) {
+  border-right: 0;
+}
+
+.dockview-overlay :deep(.dv-tabs-and-actions-container .dv-tabs-container .dv-tab.dv-active-tab) {
   color: var(--theme-text);
   background: var(--theme-surface);
+  font-weight: 600;
+  box-shadow: inset 0 2px 0 var(--theme-accent, #6652be);
+}
+
+.dockview-overlay :deep(.dv-tab .dock-panel-tab-title) {
+  text-align: center;
 }
 
 .dockview-overlay :deep(.dv-content-container),

@@ -9,6 +9,12 @@ interface WorkbenchAction {
   shortcut?: string
 }
 
+interface CustomLayoutSummary {
+  id: string
+  label: string
+  updatedAt: number
+}
+
 withDefaults(
   defineProps<{
     characterCount: number
@@ -18,22 +24,26 @@ withDefaults(
     saveLabel?: string
     lastSavedText?: string
     activeLayout?: string
+    customLayouts?: CustomLayoutSummary[]
+    layoutLocked?: boolean
   }>(),
   {
     quickSaves: () => [],
     dirty: false,
     saveLabel: '新会话',
     lastSavedText: '尚未保存',
-    activeLayout: ''
+    activeLayout: '',
+    customLayouts: () => [],
+    layoutLocked: false
   }
 )
 
 defineEmits<{ select: [action: string] }>()
 
 const layoutPresets = [
-  { id: 'battle', label: '战斗布局', description: '先攻 + 施法 + 角色/后续效果', action: 'layout-battle' },
+  { id: 'battle', label: '战斗布局', description: '左先攻/角色 + 施法 + 右后续效果', action: 'layout-battle' },
   { id: 'prep', label: '备团布局', description: '角色 + 规则/场景/招式库', action: 'layout-prep' },
-  { id: 'map', label: '地图布局', description: '先攻 + 战术地图 + 后续/场景', action: 'layout-map' },
+  { id: 'map', label: '地图布局', description: '左先攻 + 战术地图 + 后续/场景', action: 'layout-map' },
   { id: 'author', label: '招式编写', description: '招式库 + 招式编辑器', action: 'layout-author' }
 ]
 
@@ -160,7 +170,26 @@ const ruleActions: WorkbenchAction[] = [
       <div class="strip-panel">
         <div class="strip-heading">
           <h2>布局预设</h2>
-          <span>一键排布常用面板</span>
+          <div class="strip-heading-actions">
+            <button
+              type="button"
+              class="strip-mini-btn"
+              :class="{ active: layoutLocked }"
+              :aria-pressed="layoutLocked"
+              title="锁定后禁止拖拽移动面板标签（仍可切换标签与调整分隔条）"
+              @click="$emit('select', 'layout-toggle-lock')"
+            >
+              {{ layoutLocked ? '已锁定布局' : '锁定布局' }}
+            </button>
+            <button
+              type="button"
+              class="strip-mini-btn"
+              title="把当前面板布局保存为自定义预设"
+              @click="$emit('select', 'layout-save-custom')"
+            >
+              保存当前布局
+            </button>
+          </div>
         </div>
         <div class="layout-grid">
           <button
@@ -175,6 +204,31 @@ const ruleActions: WorkbenchAction[] = [
             <strong>{{ preset.label }}</strong>
             <span>{{ preset.description }}</span>
           </button>
+          <div
+            v-for="custom in customLayouts"
+            :key="custom.id"
+            class="layout-card layout-card--custom"
+            :class="{ active: activeLayout == custom.id }"
+          >
+            <button
+              type="button"
+              class="layout-card-main"
+              :aria-pressed="activeLayout == custom.id"
+              @click="$emit('select', `layout-custom-apply:${custom.id}`)"
+            >
+              <strong>{{ custom.label }}</strong>
+              <span>自定义 · {{ formatSaveTime(custom.updatedAt) }}</span>
+            </button>
+            <button
+              type="button"
+              class="layout-card-delete"
+              :title="`删除自定义布局「${custom.label}」`"
+              :aria-label="`删除自定义布局 ${custom.label}`"
+              @click.stop="$emit('select', `layout-custom-delete:${custom.id}`)"
+            >
+              ×
+            </button>
+          </div>
         </div>
       </div>
       <div class="strip-panel">
@@ -532,6 +586,76 @@ kbd {
 .strip-heading span {
   color: var(--theme-text-muted, #8992a3);
   font-size: 11px;
+}
+
+.strip-heading-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.strip-mini-btn {
+  padding: 2px 8px;
+  border: 1px solid var(--theme-border, #d9dde5);
+  border-radius: 6px;
+  background: var(--theme-bg-soft, #f7f8fa);
+  color: var(--theme-text-muted, #556070);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.strip-mini-btn:hover {
+  border-color: var(--theme-accent, #6652be);
+  color: var(--theme-accent, #6652be);
+}
+
+.strip-mini-btn.active {
+  border-color: var(--theme-accent, #6652be);
+  background: var(--theme-accent-soft, #f1eefb);
+  color: var(--theme-accent, #493c88);
+  font-weight: 600;
+}
+
+.layout-card--custom {
+  position: relative;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.layout-card-main {
+  display: grid;
+  width: 100%;
+  gap: 3px;
+  padding: 9px 26px 9px 11px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.layout-card-delete {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--theme-text-muted, #8992a3);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.layout-card-delete:hover {
+  background: rgba(217, 67, 67, 0.14);
+  color: #c62828;
 }
 
 .layout-grid {
