@@ -992,7 +992,37 @@ if (memory.value.cur != null) {
                   :step="1"
                   :min="0"
                 />
-                / {{ memory.cur.maxReaction() }}
+                / {{ memory.cur.maxReaction() }}，攻击动作
+                <vue-number-input
+                  v-model="memory.cur.currentAttackAction"
+                  size="small"
+                  inline
+                  center
+                  controls
+                  :step="1"
+                  :min="0"
+                />
+                （单次拆分
+                <vue-number-input
+                  v-model="memory.cur.attackAction"
+                  size="small"
+                  inline
+                  center
+                  controls
+                  :step="1"
+                  :min="0"
+                  :max="10"
+                />
+                <button
+                  type="button"
+                  class="btn btn-sm btn-outline-secondary ms-1"
+                  :disabled="(memory.cur.currentAction ?? 0) <= 0"
+                  :title="`消耗 1 动作，拆分为 ${memory.cur.attackAction > 0 ? memory.cur.attackAction : 2} 个攻击动作`"
+                  @click="memory.cur.splitActionToAttack()"
+                >
+                  拆动作→攻
+                </button>
+                ）
               </p>
               <p>
                 移动力变动

@@ -466,6 +466,26 @@ const tokenImageByCode = computed(() => {
   return map
 })
 
+function adjustActionRes(
+  c: Creature,
+  field: 'currentAction' | 'currentBonusAction' | 'currentReaction' | 'currentAttackAction',
+  delta: number
+): void {
+  const cur = Number(c[field]) || 0
+  if (field == 'currentAttackAction') {
+    c[field] = Math.max(0, cur + delta)
+    return
+  }
+  const max =
+    field == 'currentAction'
+      ? c.maxAction()
+      : field == 'currentBonusAction'
+        ? c.maxBonusAction()
+        : c.maxReaction()
+  const next = Math.max(0, Math.min(Math.max(max, cur + delta), cur + delta))
+  c[field] = next
+}
+
 function getTokenImg(code: string, name: string): string | null {
   return (
     tokenImageByCode.value.get(code.toLowerCase()) ??
@@ -521,6 +541,48 @@ function getTokenImg(code: string, name: string): string | null {
           >
             <span class="init-card-value-label">先攻</span>
             <strong>{{ c.initiative() + c.tempInitiative }}</strong>
+          </div>
+          <div class="init-card-res" @click.stop @contextmenu.stop>
+            <button
+              type="button"
+              class="init-res-chip"
+              :class="{ empty: (c.currentAction ?? 0) <= 0 }"
+              :title="`动作 ${c.currentAction ?? 0}/${c.maxAction()}（左键 -1，右键 +1）`"
+              @click.stop="adjustActionRes(c, 'currentAction', -1)"
+              @contextmenu.prevent.stop="adjustActionRes(c, 'currentAction', 1)"
+            >
+              动{{ c.currentAction ?? 0 }}
+            </button>
+            <button
+              type="button"
+              class="init-res-chip"
+              :class="{ empty: (c.currentBonusAction ?? 0) <= 0 }"
+              :title="`附赠动作 ${c.currentBonusAction ?? 0}/${c.maxBonusAction()}（左键 -1，右键 +1）`"
+              @click.stop="adjustActionRes(c, 'currentBonusAction', -1)"
+              @contextmenu.prevent.stop="adjustActionRes(c, 'currentBonusAction', 1)"
+            >
+              附{{ c.currentBonusAction ?? 0 }}
+            </button>
+            <button
+              type="button"
+              class="init-res-chip"
+              :class="{ empty: (c.currentReaction ?? 0) <= 0 }"
+              :title="`反应 ${c.currentReaction ?? 0}/${c.maxReaction()}（左键 -1，右键 +1）`"
+              @click.stop="adjustActionRes(c, 'currentReaction', -1)"
+              @contextmenu.prevent.stop="adjustActionRes(c, 'currentReaction', 1)"
+            >
+              反{{ c.currentReaction ?? 0 }}
+            </button>
+            <button
+              type="button"
+              class="init-res-chip"
+              :class="{ empty: (c.currentAttackAction ?? 0) <= 0 }"
+              :title="`攻击动作 ${c.currentAttackAction ?? 0}（左键 -1，右键 +1；每回合重置为 0，由动作拆分）`"
+              @click.stop="adjustActionRes(c, 'currentAttackAction', -1)"
+              @contextmenu.prevent.stop="adjustActionRes(c, 'currentAttackAction', 1)"
+            >
+              攻{{ c.currentAttackAction ?? 0 }}
+            </button>
           </div>
         </div>
       </div>
@@ -690,6 +752,30 @@ function getTokenImg(code: string, name: string): string | null {
 }
 .init-pending-badge:hover {
   background: #fbbf24;
+}
+.init-card-res {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px 3px 3px;
+}
+.init-res-chip {
+  min-width: 0;
+  white-space: nowrap;
+  border: 1px solid var(--theme-border, rgba(0, 0, 0, 0.16));
+  border-radius: 3px;
+  background: var(--theme-surface, rgba(255, 255, 255, 0.85));
+  color: var(--theme-text, #1f2937);
+  font-size: 10px;
+  line-height: 1.25;
+  padding: 1px 2px;
+  cursor: pointer;
+}
+.init-res-chip:hover {
+  border-color: var(--theme-accent, #6652be);
+}
+.init-res-chip.empty {
+  opacity: 0.42;
 }
 .initiative-panel {
   height: 100%;

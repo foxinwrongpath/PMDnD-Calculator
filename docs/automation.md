@@ -44,7 +44,7 @@
 - `params`：施放时填写的参数。参数名会成为处理器里的顶层变量（如 `治疗量`），也可用 `params.治疗量` 读取。参数名必须是合法 JS 标识符，且不能与内置函数/上下文变量重名。
 - `vars`：跨回合保存的状态。`initial` 可为数字、开关（`true/false`）或文本（`"..."`），变量类型由 `initial` 推断，**读写都按该类型强制转换**（如开关变量赋 `1` 会得到 `true`，文本变量赋数字会转成文本；文本变量 `+=` 为拼接）；`min` / `max` 仅对数字变量生效，非数字变量设置会在校验时报错。`scope` 为 `caster` / `target` / `battle` / `move`；`lifetime` 为 `cast`（单次施放结束清除）/ `turn` / `round` / `encounter` / `permanent`。代码里用 `vars.变量名` 读写（自动按作用域归属并夹在 min/max 内），也可用 `getVar / setVar / addVar` 或 `目标.var('变量名')`。
 - `target`：`manual` / `self` / `allEnemies` / `allAllies` / `all` / `inRange`（`side`: `enemy|ally|any`，`range`: 米）。
-- `aim`（可选）：地图瞄准与范围预览声明 `{ shape: "circle" | "cone" | "line" | "rect" | "dash", range?, width?, angle?, side?, directionParam? }`；不填时保持旧行为。确认瞄准后，方向角/落点/距离会通过 `ctx.aimDir`、`ctx.aimPoint`、`ctx.aimLength` 注入（若指定 `directionParam`，同时写入对应参数）。
+- `aim`（可选）：地图瞄准与范围预览声明 `{ shape: "circle" | "cone" | "line" | "rect" | "dash", range?, width?, angle?, side?, directionParam?, centered?, castRange? }`；不填时保持旧行为。确认瞄准后，方向角/落点/距离会通过 `ctx.aimDir`、`ctx.aimPoint`、`ctx.aimLength` 注入（若指定 `directionParam`，同时写入对应参数）。`centered: true` 使 `circle / rect` 以施法者为中心；`castRange` 为远程圆形 AoE 绘制最大射程圈与超距红字提醒。
 - `handlers`：`{ on, code }`。`code` 是一段 JS 函数体（可 `return`，不要写外层 `function`）。只写一个函数表达式（如 `() => { ... }`）或只声明函数不调用不会执行任何逻辑，保存/校验时会报错提示。
 - `statuses`：招式包携带的自定义状态定义（保存/施放时注册；不可与内置状态同名）。
 - `functions`：自定义函数 `{ name, params, code }`，`code` 是函数体；在处理器中按函数名直接调用。
@@ -73,7 +73,7 @@
 
 `caster`、`targets[i]`、`target`、`attacker` 以及 `inCircle` 等返回的元素都是生物对象（实时读取当前状态）：
 
-- 属性（推荐名）：`hp`、`tempHP`、`maxHP`、`pp`、`maxPP`、`lv`、`faction`、`species`、`gender`、`size`、`concentrating`、`dead`、`types`、`statuses`、`moves`、`hpRatio`、`x`、`y`、`elevation`、`opportunity`、`action` / `currentAction`、`bonusAction` / `currentBonusAction`、`reaction` / `currentReaction`、`mov` / `currentMov`、`name`、`code`（兼容别名：`currentHP` 同 `hp`、`maxHp` 同 `maxHP`、`currentPP` 同 `pp`）。
+- 属性（推荐名）：`hp`、`tempHP`、`maxHP`、`pp`、`maxPP`、`lv`、`faction`、`species`、`gender`、`size`、`concentrating`、`dead`、`types`、`statuses`、`moves`、`hpRatio`、`x`、`y`、`elevation`、`opportunity`、`action` / `currentAction`、`bonusAction` / `currentBonusAction`、`reaction` / `currentReaction`、`attackAction` / `currentAttackAction`、`mov` / `currentMov`、`name`、`code`（兼容别名：`currentHP` 同 `hp`、`maxHp` 同 `maxHP`、`currentPP` 同 `pp`）。
 - 方法：`status('灼伤')`（层数）、`hasStatus('灼伤')`、`hasType('火')`、`typeMdf('火')`、`hasMove('十万伏特')`、`level('物防')`（能力变化等级）、`attr('物攻')`、`mod('命中')`、`save('体质')`（豁免加值）、`check('运动')`（检定加值）、`saveAdvance('体质')` / `checkAdvance('运动')`（优劣势层数）、`var('变量名')`、`acc()`、`eva()`、`maxAction()` / `maxBonusAction()` / `maxReaction()` / `maxMov()`。
 
 ### 4.3 事件
@@ -112,7 +112,7 @@
 | `status(target, name, stacks?)` | 施加状态（内置或本招式声明的自定义状态），返回施加后层数；`stacks` 为负数时减少/驱散该状态 |
 | `removeStatus(target, name?)` | 移除指定状态；省略 `name` 或 `'all'` 清除全部状态 |
 | `cleanse(target)` | 清除全部状态 |
-| `resource(target, res, delta)` | 调整 `hp / pp / action / bonusAction（兼容 bonus）/ reaction / mov` 等资源 |
+| `resource(target, res, delta)` | 调整 `hp / pp / action / bonusAction（兼容 bonus）/ reaction / attackAction（兼容 attack）/ mov` 等资源 |
 | `setCooldown(target, moveName, turns)` / `addCooldown(...)` | 设置/增减目标指定招式的冷却回合数 |
 | `setCharge(target, moveName, value)` / `addCharge(...)` | 设置/增减目标指定招式的剩余使用次数 |
 | `setType(target, types)` / `addType(target, type)` | 临时覆盖或追加目标属性（写入 `typeChange`） |

@@ -93,6 +93,8 @@ export function createCreatureProxy(
   def('currentBonusAction', () => c.currentBonusAction ?? 0)
   def('reaction', () => c.reaction ?? 0)
   def('currentReaction', () => c.currentReaction ?? 0)
+  def('attackAction', () => c.attackAction ?? 0)
+  def('currentAttackAction', () => c.currentAttackAction ?? 0)
   def('mov', () => c.sizeAbility?.mov ?? 0)
   def('currentMov', () => c.currentMov ?? 0)
   const methods: Record<string, unknown> = {

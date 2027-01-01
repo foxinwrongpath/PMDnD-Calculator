@@ -462,6 +462,8 @@ const RESOURCE_LABELS: Record<string, string> = {
   bonus: '附赠动作',
   bonusaction: '附赠动作',
   reaction: '反应',
+  attack: '攻击动作',
+  attackaction: '攻击动作',
   mov: '移动力'
 }
 
@@ -508,16 +510,23 @@ export function kernelResource(
     fireHpTransition(env, target, beforeHP, env.caster)
     return
   }
-  const fieldMap: Record<string, 'currentAction' | 'currentBonusAction' | 'currentReaction' | 'currentMov'> = {
+  const fieldMap: Record<
+    string,
+    'currentAction' | 'currentBonusAction' | 'currentReaction' | 'currentAttackAction' | 'currentMov'
+  > = {
     action: 'currentAction',
     bonus: 'currentBonusAction',
     bonusaction: 'currentBonusAction',
     reaction: 'currentReaction',
+    attack: 'currentAttackAction',
+    attackaction: 'currentAttackAction',
     mov: 'currentMov'
   }
   const field = fieldMap[key]
   if (!field) {
-    throw new ScriptError(`未知资源 “${res}”（可用：pp / hp / action / bonus / bonusAction / reaction / mov）`)
+    throw new ScriptError(
+      `未知资源 “${res}”（可用：pp / hp / action / bonus / bonusAction / reaction / attack / attackAction / mov）`
+    )
   }
   const before = Number(target[field]) || 0
   const after = Math.max(0, before + d)

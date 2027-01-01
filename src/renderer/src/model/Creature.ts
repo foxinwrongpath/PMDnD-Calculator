@@ -73,6 +73,10 @@ export class Creature {
   currentBonusAction: number
   currentReaction: number
   currentMov: number
+  /** 1 个动作可拆分的攻击动作数（职业特性，如 2 或 3；0 表示未配置，手动拆分时默认按 2） */
+  attackAction: number = 0
+  /** 当前剩余攻击动作数（每回合重置为 0，由动作拆分或手动调整增加） */
+  currentAttackAction: number = 0
 
   currentLoadCapacity: number
 
@@ -289,6 +293,10 @@ export class Creature {
     this.currentAction = isFinite(this.currentAction) ? this.currentAction : 0
     this.currentBonusAction = isFinite(this.currentBonusAction) ? this.currentBonusAction : 0
     this.currentReaction = isFinite(this.currentReaction) ? this.currentReaction : 0
+    this.attackAction = Math.max(0, Math.round(this.attackAction) || 0)
+    this.attackAction = isFinite(this.attackAction) ? this.attackAction : 0
+    this.currentAttackAction = Math.max(0, Math.round(this.currentAttackAction) || 0)
+    this.currentAttackAction = isFinite(this.currentAttackAction) ? this.currentAttackAction : 0
     this.currentMov = isFinite(this.currentMov) ? this.currentMov : 0
     this.currentLoadCapacity = isFinite(this.currentLoadCapacity) ? this.currentLoadCapacity : 0
 
@@ -1075,12 +1083,22 @@ export class Creature {
     this.attributeChange.spd = fading(this.attributeChange.spd, this.attributeChangeBase.spd)
   }
 
+  /** 将 1 个动作拆分为攻击动作（未指定 count 时使用 attackAction，0/未配置时默认拆为 2） */
+  splitActionToAttack(count?: number): boolean {
+    if ((this.currentAction ?? 0) <= 0) return false
+    const n = Math.max(1, Math.round(count ?? (this.attackAction > 0 ? this.attackAction : 2)))
+    this.currentAction = (this.currentAction ?? 0) - 1
+    this.currentAttackAction = (this.currentAttackAction ?? 0) + n
+    return true
+  }
+
   resetRoundResources(): void {
     this.opportunityMark = false
     this.endTurnMarked = false
     this.currentAction = this.maxAction()
     this.currentBonusAction = this.maxBonusAction()
     this.currentReaction = this.maxReaction()
+    this.currentAttackAction = 0
     this.currentMov = this.maxMov()
     this.attributeChangeFade()
 

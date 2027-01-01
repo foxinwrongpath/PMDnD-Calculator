@@ -177,6 +177,32 @@ function selectTargetsBySide(side: 'enemy' | 'ally' | 'clear'): void {
   markStale()
 }
 
+function adjustCasterRes(
+  field: 'currentAction' | 'currentBonusAction' | 'currentReaction' | 'currentAttackAction',
+  delta: number
+): void {
+  const c = caster.value
+  if (!c) return
+  const cur = Number(c[field]) || 0
+  if (field == 'currentAttackAction') {
+    c[field] = Math.max(0, cur + delta)
+    return
+  }
+  const max =
+    field == 'currentAction'
+      ? c.maxAction()
+      : field == 'currentBonusAction'
+        ? c.maxBonusAction()
+        : c.maxReaction()
+  c[field] = Math.max(0, Math.min(Math.max(max, cur + delta), cur + delta))
+}
+
+function splitCasterAction(): void {
+  const c = caster.value
+  if (!c) return
+  c.splitActionToAttack()
+}
+
 function jumpToMapAim(): void {
   if (!canRun.value) return
   const ok = startMapCast?.(props.casterCode, props.moveName)
@@ -524,6 +550,57 @@ watch(
       <span v-if="restrictionInfo" class="auto-pill auto-pill--warn">
         受限：{{ restrictionInfo }}
       </span>
+      <template v-if="caster">
+        <button
+          type="button"
+          class="auto-pill auto-pill--btn"
+          :class="{ 'auto-pill--empty': (caster.currentAction ?? 0) <= 0 }"
+          :title="`动作 ${caster.currentAction ?? 0}/${caster.maxAction()}（左键 -1，右键 +1）`"
+          @click="adjustCasterRes('currentAction', -1)"
+          @contextmenu.prevent="adjustCasterRes('currentAction', 1)"
+        >
+          动 {{ caster.currentAction ?? 0 }}/{{ caster.maxAction() }}
+        </button>
+        <button
+          type="button"
+          class="auto-pill auto-pill--btn"
+          :class="{ 'auto-pill--empty': (caster.currentBonusAction ?? 0) <= 0 }"
+          :title="`附赠动作 ${caster.currentBonusAction ?? 0}/${caster.maxBonusAction()}（左键 -1，右键 +1）`"
+          @click="adjustCasterRes('currentBonusAction', -1)"
+          @contextmenu.prevent="adjustCasterRes('currentBonusAction', 1)"
+        >
+          附 {{ caster.currentBonusAction ?? 0 }}/{{ caster.maxBonusAction() }}
+        </button>
+        <button
+          type="button"
+          class="auto-pill auto-pill--btn"
+          :class="{ 'auto-pill--empty': (caster.currentReaction ?? 0) <= 0 }"
+          :title="`反应 ${caster.currentReaction ?? 0}/${caster.maxReaction()}（左键 -1，右键 +1）`"
+          @click="adjustCasterRes('currentReaction', -1)"
+          @contextmenu.prevent="adjustCasterRes('currentReaction', 1)"
+        >
+          反 {{ caster.currentReaction ?? 0 }}/{{ caster.maxReaction() }}
+        </button>
+        <button
+          type="button"
+          class="auto-pill auto-pill--btn"
+          :class="{ 'auto-pill--empty': (caster.currentAttackAction ?? 0) <= 0 }"
+          :title="`攻击动作 ${caster.currentAttackAction ?? 0}（左键 -1，右键 +1；每回合重置为 0，可由动作拆分）`"
+          @click="adjustCasterRes('currentAttackAction', -1)"
+          @contextmenu.prevent="adjustCasterRes('currentAttackAction', 1)"
+        >
+          攻 {{ caster.currentAttackAction ?? 0 }}
+        </button>
+        <button
+          v-if="(caster.currentAction ?? 0) > 0"
+          type="button"
+          class="auto-pill auto-pill--btn"
+          :title="`消耗 1 个动作，拆分为 ${caster.attackAction > 0 ? caster.attackAction : 2} 个攻击动作`"
+          @click="splitCasterAction"
+        >
+          拆攻
+        </button>
+      </template>
     </div>
 
     <p v-if="program.description" class="auto-desc">{{ program.description }}</p>
@@ -956,6 +1033,19 @@ watch(
   background: rgba(245, 158, 11, 0.14);
   color: #b45309;
   font-weight: 600;
+}
+
+.auto-pill--btn {
+  cursor: pointer;
+  color: var(--theme-text);
+}
+
+.auto-pill--btn:hover {
+  border-color: var(--theme-accent);
+}
+
+.auto-pill--empty {
+  opacity: 0.45;
 }
 
 .auto-report-text {
