@@ -36,5 +36,12 @@ export function migrateProgram(raw: unknown): MigrateResult {
   data.vars = Array.isArray(data.vars) ? data.vars : []
   data.handlers = Array.isArray(data.handlers) ? data.handlers : []
   data.target = data.target && typeof data.target == 'object' ? data.target : { mode: 'manual' }
+  // 兼容旧版或第三方招式包把无环位能力写成 meta.ring: -1 的情况
+  if (data.meta && typeof data.meta == 'object' && !Array.isArray(data.meta)) {
+    const meta = data.meta as Record<string, unknown>
+    if (typeof meta.ring == 'number' && isFinite(meta.ring) && meta.ring < 0) {
+      meta.ring = 0
+    }
+  }
   return { ok: true, program: data as unknown as MoveProgram }
 }

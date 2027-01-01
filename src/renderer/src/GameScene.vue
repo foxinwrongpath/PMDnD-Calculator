@@ -208,26 +208,58 @@ const ctxMenuActions = computed<ContextMenuAction[]>(() => {
     {
       label: '施放招式',
       action: '',
-      disabled: !c || !c.moves.some((m) => m.inMemory == '是'),
-      badge: c ? String(c.moves.filter((m) => m.inMemory == '是').length) : undefined,
-      children: c
-        ? c.moves
-            .filter((m) => m.inMemory == '是')
-            .map((m) => {
-              const cd = Math.max(0, Math.floor(Number(m.cooldownLeft) || 0))
-              const outOfCharge = m.maxCharge > 0 && m.charge <= 0
-              const tags: string[] = []
-              if (m.auto) tags.push('⚡')
-              if (cd > 0) tags.push(`CD ${cd}`)
-              else if (m.maxCharge > 0) tags.push(`${m.charge}/${m.maxCharge}`)
-              return {
-                label: m.name,
-                action: `cast-move:${encodeURIComponent(m.name)}`,
-                badge: tags.length > 0 ? tags.join(' ') : undefined,
-                disabled: cd > 0 || outOfCharge
-              }
-            })
-        : []
+      disabled:
+        !c ||
+        !c.moves.some((m) => {
+          const n = (m.name ?? '').trim()
+          return Boolean(n) && !n.includes('空招式') && !['空', '无', '-', '—', '–', '/'].includes(n)
+        }),
+      badge: c
+        ? String(
+            c.moves.filter((m) => {
+              const n = (m.name ?? '').trim()
+              return Boolean(n) && !n.includes('空招式') && !['空', '无', '-', '—', '–', '/'].includes(n)
+            }).length
+          )
+        : undefined,
+      children: (() => {
+        if (!c) return []
+        const isValidMove = (m: (typeof c.moves)[number]): boolean => {
+          const n = (m.name ?? '').trim()
+          return Boolean(n) && !n.includes('空招式') && !['空', '无', '-', '—', '–', '/'].includes(n)
+        }
+        const valid = c.moves.filter(isValidMove)
+        const toItem = (m: (typeof valid)[number], mode: 'prepared' | 'innate' | 'other'): ContextMenuAction => {
+          const cd = Math.max(0, Math.floor(Number(m.cooldownLeft) || 0))
+          const outOfCharge = m.maxCharge > 0 && m.charge <= 0
+          const tags: string[] = []
+          if (m.auto) tags.push('⚡')
+          if (mode == 'innate') tags.push('固有')
+          else if (mode == 'other') tags.push('未预备')
+          if (cd > 0) tags.push(`CD ${cd}`)
+          else if (m.maxCharge > 0) tags.push(`${m.charge}/${m.maxCharge}`)
+          return {
+            label: m.name,
+            action: `cast-move:${encodeURIComponent(m.name)}`,
+            badge: tags.length > 0 ? tags.join(' ') : undefined,
+            disabled: cd > 0 || outOfCharge
+          }
+        }
+        const isInnate = (m: (typeof valid)[number]): boolean =>
+          (m.inMemory ?? '').trim() == '固有'
+        const isPrepared = (m: (typeof valid)[number]): boolean =>
+          (m.inMemory ?? '').trim() == '是'
+        const prepared = valid.filter((m) => isPrepared(m) || isInnate(m))
+        const others = valid.filter((m) => !isPrepared(m) && !isInnate(m))
+        const items: ContextMenuAction[] = prepared.map((m) =>
+          toItem(m, isInnate(m) ? 'innate' : 'prepared')
+        )
+        if (prepared.length > 0 && others.length > 0) {
+          items.push({ label: '', action: '', separator: true })
+        }
+        items.push(...others.map((m) => toItem(m, 'other')))
+        return items
+      })()
     },
     { label: '状态管理', action: 'status' },
     { label: '', action: '', separator: true },

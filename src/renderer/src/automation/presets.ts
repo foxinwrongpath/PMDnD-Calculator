@@ -4,12 +4,12 @@
  */
 import { IR_SCHEMA, type MoveProgram } from './ir'
 
-/** 徒手攻击：50 威力无属性物理钝击 */
+/** 主手徒手攻击：50 威力无属性物理钝击 */
 export const UNARMED_STRIKE: MoveProgram = {
   schema: IR_SCHEMA,
   id: 'builtin.unarmed-strike',
-  name: '徒手攻击',
-  description: '通用近战徒手攻击：对选中目标造成 50 威力无属性物理钝击伤害（0 环 / 0 PP）。',
+  name: '主手徒手攻击',
+  description: '通用近战主手徒手攻击：对选中目标造成 50 威力无属性物理钝击伤害（0 环 / 0 PP）。',
   meta: { ring: 0, power: 50, elemType: '无属性', psType: '物理', costPP: 0 },
   params: [],
   vars: [],

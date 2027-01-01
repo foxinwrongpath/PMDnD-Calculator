@@ -944,10 +944,10 @@ test('library: findProgramForMove 支持通过 originName 匹配改名招式', (
   assert.equal(findProgramForMove({ name: '完全不存在的招式' }), undefined)
 })
 
-test('catalog: 内置徒手攻击通过校验并可执行，导入角色自动绑定（含原名回退）', () => {
+test('catalog: 内置主手徒手攻击通过校验并可执行，导入角色自动绑定（含原名回退）', () => {
   assert.ok(Array.isArray(CATALOG_PROGRAMS))
-  const unarmed = BUILTIN_PROGRAMS.find((p) => p.name === '徒手攻击')
-  assert.ok(unarmed, '应内置「徒手攻击」')
+  const unarmed = BUILTIN_PROGRAMS.find((p) => p.name === '主手徒手攻击')
+  assert.ok(unarmed, '应内置「主手徒手攻击」')
   assert.equal(unarmed.meta?.power, 50)
   assert.equal(unarmed.meta?.elemType, '无属性')
   assert.equal(unarmed.meta?.psType, '物理')
@@ -979,18 +979,18 @@ test('catalog: 内置徒手攻击通过校验并可执行，导入角色自动�
     ring: 0,
     baseRing: 0
   })
-  assert.equal(res.ok, true, `徒手攻击执行失败: ${res.error}`)
+  assert.equal(res.ok, true, `主手徒手攻击执行失败: ${res.error}`)
 
   // 导入角色卡后自动绑定（按名 + 按 originName）
   const c = makeTestCreature('C', '喷火龙', '玩家')
   c.moves.push(
-    { name: '徒手攻击', inMemory: '是' } as unknown as (typeof c.moves)[number],
+    { name: '主手徒手攻击', inMemory: '是' } as unknown as (typeof c.moves)[number],
     { name: '重拳', originName: '标准伤害', inMemory: '是' } as unknown as (typeof c.moves)[number]
   )
   const bound = bindLibraryProgramsToCreature(c)
   assert.equal(bound.bound, 2)
   assert.equal(bound.viaOrigin, 1)
-  assert.equal(c.moves[0].auto?.name, '徒手攻击')
+  assert.equal(c.moves[0].auto?.name, '主手徒手攻击')
   assert.equal(c.moves[1].auto?.name, '标准伤害')
 })
 
