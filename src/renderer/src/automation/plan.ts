@@ -45,6 +45,8 @@ export interface PlanRequest {
   manualDice?: boolean
   /** 按序记录的手动投骰自然值（或普通骰结果） */
   manualRolls?: number[]
+  /** 攻击动作招式的资源消耗方式：action = 普通动作，attackAction/auto = 攻击动作（不足时自动拆分） */
+  actionCostMode?: 'auto' | 'action' | 'attackAction'
 }
 
 export interface Plan {
@@ -127,6 +129,7 @@ function executeOn(world: RuntimeWorld, req: PlanRequest, seed: number, mode: 'd
     aimLength: req.aimLength,
     manualDice: req.manualDice,
     manualRolls: req.manualRolls,
+    actionCostMode: req.actionCostMode,
     mode
   })
   return result

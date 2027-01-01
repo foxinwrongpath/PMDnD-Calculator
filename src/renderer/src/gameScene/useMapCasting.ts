@@ -39,6 +39,12 @@ export function useMapCasting(opts: MapCastOptions = {}) {
   const manualDice = ref(false)
   const manualRolls = ref<number[]>([])
   const manualRollHistory = ref<{ label: string; formula: string; value: number }[]>([])
+  const actionCostMode = ref<'action' | 'attackAction'>('attackAction')
+
+  function setActionCostMode(mode: 'action' | 'attackAction'): void {
+    actionCostMode.value = mode
+    if (state.value == 'preview') runPreview()
+  }
 
   function resetManualRolls(): void {
     manualRolls.value = []
@@ -98,6 +104,25 @@ export function useMapCasting(opts: MapCastOptions = {}) {
   const caster = computed(() =>
     casterCode.value ? Creatures.value.find((c) => c.code() == casterCode.value) ?? null : null
   )
+  const canChooseAttackAction = computed(() => {
+    const mv = caster.value?.getMove(moveName.value)
+    const raw = String(mv?.costAction ?? '')
+    return raw.includes('*') || raw.includes('＊')
+  })
+  const actionCostNote = computed(() => {
+    const mv = caster.value?.getMove(moveName.value)
+    if (!mv) return ''
+    const parts: string[] = []
+    if (mv.costAction?.trim()) {
+      parts.push(
+        `${mv.costAction.trim()} ${mv.costAction.includes('*') || mv.costAction.includes('＊') ? '攻击' : ''}动作`
+      )
+    }
+    if (mv.costBonusAction?.trim()) parts.push(`${mv.costBonusAction.trim()} 附赠动作`)
+    if (mv.costReaction?.trim()) parts.push(`${mv.costReaction.trim()} 反应`)
+    if (mv.costMove?.trim()) parts.push(`${mv.costMove.trim()}m 移动力`)
+    return parts.join(' / ')
+  })
 
   function buildRequest(): PlanRequest | null {
     if (!program.value || !casterCode.value) return null
@@ -118,7 +143,8 @@ export function useMapCasting(opts: MapCastOptions = {}) {
       aimPoint: aimPoint.value ? { ...aimPoint.value } : undefined,
       aimLength: aimLength.value ?? undefined,
       manualDice: manualDice.value,
-      manualRolls: manualDice.value ? [...manualRolls.value] : undefined
+      manualRolls: manualDice.value ? [...manualRolls.value] : undefined,
+      actionCostMode: canChooseAttackAction.value ? actionCostMode.value : undefined
     }
   }
 
@@ -395,6 +421,10 @@ export function useMapCasting(opts: MapCastOptions = {}) {
     rangeNote,
     manualDice,
     manualRollHistory,
+    actionCostMode,
+    canChooseAttackAction,
+    actionCostNote,
+    setActionCostMode,
     setManualDice,
     submitManualRoll,
     autoRollCurrentStep,

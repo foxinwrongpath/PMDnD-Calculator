@@ -15,6 +15,9 @@ const props = defineProps<{
   rangeNote?: string
   manualDice?: boolean
   manualRollHistory?: { label: string; formula: string; value: number }[]
+  canChooseAttackAction?: boolean
+  actionCostNote?: string
+  actionCostMode?: 'action' | 'attackAction'
 }>()
 
 const manualRollInput = ref<string | number>('')
@@ -88,6 +91,7 @@ const emit = defineEmits<{
   cancel: []
   updateParam: [key: string, value: number | boolean | string]
   updateManualDice: [enabled: boolean]
+  updateActionCostMode: [mode: 'action' | 'attackAction']
   submitManualRoll: [value: string]
   autoRollStep: []
   rewindManualRoll: [toIndex?: number]
@@ -117,6 +121,29 @@ const emit = defineEmits<{
         <button type="button" class="mcp-close" title="取消（Esc）" @click="emit('cancel')">✕</button>
       </div>
     </header>
+
+    <div v-if="canChooseAttackAction || actionCostNote" class="mcp-action-mode">
+      <span>动作消耗：</span>
+      <template v-if="canChooseAttackAction">
+        <button
+          type="button"
+          class="mcp-btn mcp-btn-xs"
+          :class="{ 'mcp-btn-active': actionCostMode === 'action' }"
+          @click="emit('updateActionCostMode', 'action')"
+        >
+          动作
+        </button>
+        <button
+          type="button"
+          class="mcp-btn mcp-btn-xs"
+          :class="{ 'mcp-btn-active': actionCostMode !== 'action' }"
+          @click="emit('updateActionCostMode', 'attackAction')"
+        >
+          攻击动作
+        </button>
+      </template>
+      <span v-else class="mcp-action-note">{{ actionCostNote }}</span>
+    </div>
 
     <div v-if="(program.params ?? []).length > 0" class="mcp-params">
       <label v-for="p in program.params" :key="p.key" class="mcp-param">
@@ -408,6 +435,22 @@ const emit = defineEmits<{
 .mcp-close:hover {
   background: var(--theme-hover, #eef0f5);
   color: var(--theme-text, #242936);
+}
+
+.mcp-action-mode {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  font-size: 11px;
+  border-radius: 6px;
+  background: var(--theme-bg-soft, #f5f6f8);
+}
+
+.mcp-btn-active {
+  background: var(--theme-accent, #2563eb);
+  color: #fff;
+  border-color: var(--theme-accent, #2563eb);
 }
 
 .mcp-params {

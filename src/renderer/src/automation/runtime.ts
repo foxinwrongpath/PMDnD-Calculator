@@ -296,7 +296,8 @@ class Runner {
       state: this.kernelState,
       ring: this.ring,
       baseRing: this.baseRing,
-      upcast: this.upcast
+      upcast: this.upcast,
+      actionCostMode: this.input.actionCostMode
     }
 
     this.varsProxy = this.buildVarsProxy()
@@ -584,6 +585,14 @@ class Runner {
       self.input.aimPoint ? plain({ x: self.input.aimPoint.x, y: self.input.aimPoint.y }) : null
     )
     def('aimLength', () => self.input.aimLength ?? null)
+    def('actionCostMode', () => self.input.actionCostMode ?? 'auto')
+    def('usedAttackAction', () => {
+      const mode = self.input.actionCostMode
+      if (mode == 'attackAction') return true
+      if (mode == 'action') return false
+      const raw = String(self.move.costAction ?? '')
+      return raw.includes('*') || raw.includes('＊')
+    })
     return obj
   }
 

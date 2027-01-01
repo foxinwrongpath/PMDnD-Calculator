@@ -4,7 +4,7 @@ import { showHP } from '../../model/Damage'
 import type { MoveMeta, MoveProgram } from '../ir'
 import { ScriptError } from '../values'
 import { fireHpTransition } from './damage'
-import type { KernelEnv } from './types'
+import type { DiffEntry, KernelEnv } from './types'
 
 /** 根据 meta.maxChargeByRing 与当前环位解析最大使用次数（未命中时回退至不大于当前环位的最高已定义档位或 maxCharge） */
 export function resolveMaxCharge(meta: MoveMeta | undefined, ring: number): number {
@@ -530,6 +530,9 @@ export function kernelResource(
   }
   const before = Number(target[field]) || 0
   const after = Math.max(0, before + d)
+  if (d < 0 && target === env.caster) {
+    ;(env.state.touchedCasterResources ??= new Set()).add(field)
+  }
   if (after != before) {
     target[field] = after
     env.hooks.diff({
@@ -669,12 +672,189 @@ export function kernelApplyMoveCost(env: KernelEnv, opts: { waive?: boolean } = 
       env.hooks.trace(`[冷却] ${caster.name()} 的「${move.name}」进入冷却：${after} 回合`)
     }
   }
+  applyMoveActionCosts(env)
   const usedName = move.name || env.program.name
   if (usedName) {
     const list = (caster.recentMovesList ??= [])
     list.push({ name: usedName, ring: env.ring, moveKey: env.moveKey })
     if (list.length > 20) list.splice(0, list.length - 20)
   }
+}
+
+type ActionResField =
+  | 'currentAction'
+  | 'currentBonusAction'
+  | 'currentReaction'
+  | 'currentAttackAction'
+  | 'currentMov'
+
+interface MoveActionCostItem {
+  field: ActionResField
+  label: string
+  amount: number
+  isAttackAction: boolean
+  isOptional: boolean
+}
+
+function parseMoveCostAmount(raw: string | undefined): number {
+  const s = String(raw ?? '').trim()
+  if (!s) return 0
+  const m = s.match(/^(\d+(?:\.\d+)?)/)
+  if (!m) return 0
+  const n = Number(m[1])
+  return Number.isFinite(n) && n > 0 ? n : 0
+}
+
+function canAffordActionCost(caster: Creature, item: MoveActionCostItem): boolean {
+  if (item.isAttackAction) {
+    return (caster.currentAttackAction ?? 0) >= item.amount || (caster.currentAction ?? 0) > 0
+  }
+  return (Number(caster[item.field]) || 0) >= item.amount
+}
+
+export function applyMoveActionCostsForMove(
+  caster: Creature,
+  move: Move,
+  opts: {
+    actionCostMode?: 'auto' | 'action' | 'attackAction'
+    touched?: Set<string>
+    onDiff?: (entry: DiffEntry) => void
+    onTrace?: (text: string) => void
+  } = {}
+): void {
+  const touched = opts.touched
+  const actionCostMode = opts.actionCostMode ?? 'auto'
+  const rawAction = String(move.costAction ?? '')
+  const rawBonus = String(move.costBonusAction ?? '')
+  const rawReaction = String(move.costReaction ?? '')
+  const rawMov = String(move.costMove ?? '')
+  const rawIsAttack = rawAction.includes('*') || rawAction.includes('＊')
+  const usePlainAction = rawIsAttack && actionCostMode == 'action'
+
+  const emitDiff = (label: string, before: number, after: number): void => {
+    opts.onDiff?.({
+      kind: 'resource',
+      code: caster.code(),
+      owner: caster.name(),
+      label,
+      before: String(before),
+      after: String(after),
+      reason: `使用招式 ${move.name}`
+    })
+  }
+  const emitTrace = (text: string): void => {
+    opts.onTrace?.(text)
+  }
+
+  const spendItem = (item: MoveActionCostItem): void => {
+    if (item.isAttackAction) {
+      const need = Math.max(1, Math.round(item.amount))
+      if ((caster.currentAttackAction ?? 0) < need && (caster.currentAction ?? 0) > 0) {
+        const actionBefore = caster.currentAction
+        if (caster.splitActionToAttack()) {
+          emitDiff('动作', actionBefore, caster.currentAction)
+        }
+      }
+      const atkBefore = caster.currentAttackAction ?? 0
+      const atkAfter = Math.max(0, atkBefore - need)
+      if (atkAfter != atkBefore) {
+        caster.currentAttackAction = atkAfter
+        emitDiff('攻击动作', atkBefore, atkAfter)
+      } else {
+        emitTrace(`[动作] ${caster.name()} 当前攻击动作/动作不足，未扣减「${move.name}」`)
+      }
+      return
+    }
+    const before = Number(caster[item.field]) || 0
+    const delta = item.field == 'currentMov' ? item.amount : Math.round(item.amount)
+    const after = Math.max(
+      0,
+      item.field == 'currentMov' ? Number((before - delta).toFixed(2)) : before - delta
+    )
+    if (after != before) {
+      caster[item.field] = after
+      emitDiff(item.label, before, after)
+    } else {
+      emitTrace(`[动作] ${caster.name()} 当前${item.label}不足，未扣减「${move.name}」`)
+    }
+  }
+
+  const actionItem: MoveActionCostItem = {
+    field: rawIsAttack && !usePlainAction ? 'currentAttackAction' : 'currentAction',
+    label: rawIsAttack && !usePlainAction ? '攻击动作' : '动作',
+    amount: parseMoveCostAmount(rawAction),
+    isAttackAction: rawIsAttack && !usePlainAction,
+    isOptional: rawAction.includes('?')
+  }
+  const bonusItem: MoveActionCostItem = {
+    field: 'currentBonusAction',
+    label: '附赠动作',
+    amount: parseMoveCostAmount(rawBonus),
+    isAttackAction: false,
+    isOptional: rawBonus.includes('?')
+  }
+  const reactionItem: MoveActionCostItem = {
+    field: 'currentReaction',
+    label: '反应',
+    amount: parseMoveCostAmount(rawReaction),
+    isAttackAction: false,
+    isOptional: false
+  }
+  const movItem: MoveActionCostItem = {
+    field: 'currentMov',
+    label: '移动力',
+    amount: parseMoveCostAmount(rawMov),
+    isAttackAction: false,
+    isOptional: false
+  }
+
+  const isTouched = (item: MoveActionCostItem): boolean => {
+    if (!touched) return false
+    if (touched.has(item.field)) return true
+    if (item.isAttackAction && touched.has('currentAction')) return true
+    return false
+  }
+
+  const groups: MoveActionCostItem[][] = []
+  const core = [actionItem, bonusItem, reactionItem]
+  for (let i = 0; i < core.length; i++) {
+    const cur = core[i]
+    if (cur.amount <= 0) continue
+    const group: MoveActionCostItem[] = [cur]
+    while (group[group.length - 1].isOptional && i + 1 < core.length) {
+      i++
+      if (core[i].amount > 0) group.push(core[i])
+    }
+    groups.push(group)
+  }
+
+  for (const group of groups) {
+    if (group.some(isTouched)) continue
+    if (group.length == 1) {
+      spendItem(group[0])
+    } else {
+      const chosen = group.find((it) => canAffordActionCost(caster, it))
+      if (chosen) spendItem(chosen)
+      else {
+        emitTrace(
+          `[动作] ${caster.name()} 当前可用动作资源不足（可选：${group.map((g) => g.label).join(' / ')}），未扣减「${move.name}」`
+        )
+      }
+    }
+  }
+
+  if (movItem.amount > 0 && !isTouched(movItem)) {
+    spendItem(movItem)
+  }
+}
+
+function applyMoveActionCosts(env: KernelEnv): void {
+  applyMoveActionCostsForMove(env.caster, env.move, {
+    actionCostMode: env.actionCostMode,
+    touched: env.state.touchedCasterResources,
+    onDiff: (entry) => env.hooks.diff(entry),
+    onTrace: (text) => env.hooks.trace(text)
+  })
 }
 
 export interface GrantMoveOptions {

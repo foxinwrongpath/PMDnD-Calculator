@@ -46,6 +46,11 @@ const EMBEDDED_ID = '__embedded__'
 const lastParamsMemory = new Map<string, Record<string, number | boolean | string>>()
 const hideDeadTargets = ref(true)
 const manualDice = ref(false)
+const actionCostMode = ref<'action' | 'attackAction'>('attackAction')
+const canChooseAttackAction = computed(() => {
+  const raw = String(move.value?.costAction ?? '')
+  return raw.includes('*') || raw.includes('＊')
+})
 const manualRolls = ref<number[]>([])
 const manualRollInput = ref<string | number>('')
 const hasManualRollInput = computed(() => String(manualRollInput.value ?? '').trim() !== '')
@@ -336,7 +341,8 @@ function buildRequest(): PlanRequest | null {
     mapControl: autoMemory.value.mapControl,
     ring: castRing.value,
     manualDice: manualDice.value,
-    manualRolls: manualDice.value ? [...manualRolls.value] : undefined
+    manualRolls: manualDice.value ? [...manualRolls.value] : undefined,
+    actionCostMode: canChooseAttackAction.value ? actionCostMode.value : undefined
   }
 }
 
@@ -543,6 +549,10 @@ watch(
 watch(manualDice, () => {
   resetManualRolls()
   markStale()
+})
+watch(actionCostMode, () => {
+  markStale()
+  if (plan.value && !planStale.value) runPreview(true)
 })
 </script>
 
@@ -792,6 +802,24 @@ watch(manualDice, () => {
         <input v-model="manualDice" type="checkbox" />
         <span>手动投骰</span>
       </label>
+      <span v-if="canChooseAttackAction" class="auto-action-mode" title="选择本招式消耗普通动作还是攻击动作（攻击动作不足时自动将 1 个动作拆分为多打攻击动作）">
+        <button
+          type="button"
+          class="auto-btn auto-btn-xs"
+          :class="{ 'auto-btn-primary': actionCostMode === 'action' }"
+          @click="actionCostMode = 'action'"
+        >
+          动作
+        </button>
+        <button
+          type="button"
+          class="auto-btn auto-btn-xs"
+          :class="{ 'auto-btn-primary': actionCostMode !== 'action' }"
+          @click="actionCostMode = 'attackAction'"
+        >
+          攻击动作
+        </button>
+      </span>
       <button
         type="button"
         class="auto-btn auto-btn-primary"
@@ -987,6 +1015,12 @@ watch(manualDice, () => {
 .auto-ring-unit {
   font-size: 12px;
   color: var(--theme-text-muted);
+}
+
+.auto-action-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
 }
 
 .auto-map-toggle {

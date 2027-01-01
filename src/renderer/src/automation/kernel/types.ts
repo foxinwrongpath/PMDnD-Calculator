@@ -175,6 +175,8 @@ export interface ManualRollRequest {
   bonus?: number
 }
 
+export type ActionCostMode = 'auto' | 'action' | 'attackAction'
+
 export interface KernelEnv {
   world: RuntimeWorld
   caster: Creature
@@ -193,6 +195,8 @@ export interface KernelEnv {
   baseRing: number
   /** 临时升环数 = ring - baseRing */
   upcast: number
+  /** 攻击动作招式的资源消耗方式：action = 消耗普通动作，attackAction/auto = 消耗攻击动作（不足时自动拆分） */
+  actionCostMode?: ActionCostMode
 }
 
 /** 最近一次普通攻击掷骰的状态（供附伤/反伤 linked 继承） */
@@ -211,6 +215,8 @@ export interface AttackState {
 
 export interface KernelState {
   lastAttack?: AttackState
+  /** 本次施放期间脚本已手动扣减过的施法者行动资源字段（避免与招式默认动作消耗重复扣减） */
+  touchedCasterResources?: Set<string>
 }
 
 export interface DamageOutcome {
