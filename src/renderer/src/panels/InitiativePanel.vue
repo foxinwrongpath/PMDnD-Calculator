@@ -531,9 +531,9 @@ function ppPct(c: Creature): number {
 function hpBarColor(c: Creature): string {
   const pct = hpPct(c)
   if (pct <= 0) return '#d1d5db'
-  if (pct <= 0.25) return 'rgba(239, 68, 68, 0.42)'
-  if (pct <= 0.5) return 'rgba(245, 158, 11, 0.42)'
-  return 'rgba(34, 197, 94, 0.38)'
+  if (pct <= 0.25) return 'rgba(239, 68, 68, 0.56)'
+  if (pct <= 0.5) return 'rgba(245, 158, 11, 0.54)'
+  return 'rgba(34, 197, 94, 0.48)'
 }
 
 // 从 mapMemory 获取 token 图片
@@ -1284,6 +1284,7 @@ function getTokenImg(code: string, name: string): string | null {
   inset: 0;
   display: flex;
   flex-direction: column;
+  background: #eceff4;
   z-index: 0;
 }
 
@@ -1291,12 +1292,16 @@ function getTokenImg(code: string, name: string): string | null {
   position: relative;
   flex: 1 1 50%;
   width: 100%;
-  background: rgba(0, 0, 0, 0.035);
+  background: transparent;
   overflow: hidden;
 }
 
 .initiative-panel--vertical .init-bg-bar--hp {
-  border-bottom: 1px solid rgba(0, 0, 0, 0.07);
+  background: rgba(15, 23, 42, 0.04);
+}
+
+.initiative-panel--vertical .init-bg-bar--pp {
+  background: rgba(30, 58, 138, 0.05);
 }
 
 .initiative-panel--vertical .init-bg-bar-fill {
@@ -1306,13 +1311,13 @@ function getTokenImg(code: string, name: string): string | null {
 }
 
 .initiative-panel--vertical .init-bg-bar-fill--pp {
-  background-color: rgba(59, 130, 246, 0.32);
+  background: linear-gradient(90deg, rgba(59, 130, 246, 0.42), rgba(37, 99, 235, 0.52));
 }
 
 .initiative-panel--vertical .init-bg-bar-value {
   position: absolute;
   top: 50%;
-  right: 5px;
+  right: 6px;
   z-index: 1;
   transform: translateY(-50%);
   color: #fff;
@@ -1320,7 +1325,7 @@ function getTokenImg(code: string, name: string): string | null {
   font-weight: 700;
   line-height: 1;
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+  text-shadow: 0 1px 3px rgba(15, 23, 42, 0.6);
   pointer-events: none;
 }
 

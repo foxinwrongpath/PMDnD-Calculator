@@ -83,6 +83,7 @@ export interface MapCastOverlayOptions {
   tokens: MapToken[]
   creatures?: Creature[]
   casterCode: string
+  moveRange?: string
   program: MoveProgram | null
   selectedTargetCodes: string[]
   hoverTokenCode: string | null
@@ -91,6 +92,18 @@ export interface MapCastOverlayOptions {
   aimPoint?: { x: number; y: number } | null
   aimLength?: number | null
   state: 'idle' | 'aiming' | 'preview'
+}
+
+function parseMoveRangeMeters(text?: string): number | undefined {
+  const raw = String(text ?? '').trim()
+  if (!raw) return undefined
+  const m = raw.match(/(\d+(?:\.\d+)?)\s*(?:m|米)/i)
+  if (m) {
+    const val = Number(m[1])
+    if (isFinite(val) && val > 0) return val
+  }
+  if (raw.includes('触及') || raw.includes('近战')) return 1.5
+  return undefined
 }
 
 function drawPreviewShape(
@@ -236,7 +249,11 @@ export function drawMapCastOverlay(opts: MapCastOverlayOptions): void {
         const tx = ox + activeTargetGrid.x * cs
         const ty = oy + activeTargetGrid.y * cs
         const distM = Math.hypot(activeTargetGrid.x - casterToken.x, activeTargetGrid.y - casterToken.y)
-        const outOfRange = Boolean(aim.castRange && aim.castRange > 0 && distM > aim.castRange + 1e-6)
+        const castRange =
+          aim.castRange && aim.castRange > 0
+            ? aim.castRange
+            : parseMoveRangeMeters(opts.moveRange)
+        const outOfRange = Boolean(castRange && castRange > 0 && distM > castRange + 1e-6)
         drawArrowWithLabel(
           ctx,
           cx,
@@ -333,7 +350,10 @@ function drawArrowWithLabel(
     if (tx !== null && ty !== null) {
       const distM = Math.hypot((tx - ox) / cs - casterToken.x, (ty - oy) / cs - casterToken.y)
       const distLabel = `${Math.round(distM * 10) / 10}m`
-      const maxRange = spec?.mode == 'inRange' && spec.range > 0 ? spec.range : undefined
+      const maxRange =
+        spec?.mode == 'inRange' && spec.range > 0
+          ? spec.range
+          : parseMoveRangeMeters(opts.moveRange)
       const outOfRange = maxRange !== undefined && distM > maxRange + 1e-6
       const color = outOfRange ? 'rgba(239, 68, 68, 0.92)' : 'rgba(56, 189, 248, 0.9)'
       drawArrowWithLabel(

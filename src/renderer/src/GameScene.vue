@@ -2493,6 +2493,8 @@ function renderCanvas(): void {
 
   // 地图施法瞄准/范围预览层
   if (mapCast.active.value) {
+    const casterObj = Creatures.value.find((c) => c.code() == mapCast.casterCode.value)
+    const moveRange = casterObj?.moves.find((m) => m.name == mapCast.moveName.value)?.castRange
     drawMapCastOverlay({
       ctx,
       ox,
@@ -2503,6 +2505,7 @@ function renderCanvas(): void {
       tokens: mm.tokens,
       creatures: Creatures.value,
       casterCode: mapCast.casterCode.value,
+      moveRange,
       program: mapCast.program.value,
       selectedTargetCodes: mapCast.selectedTargetCodes.value,
       hoverTokenCode: mapCast.hoverTokenCode.value,
