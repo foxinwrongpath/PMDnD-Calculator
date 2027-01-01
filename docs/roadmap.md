@@ -7,10 +7,10 @@
 
 ## 一、已完成里程碑回顾
 
-- **自动招式引擎 v2**：纯 JS IR schema 2、Acorn AST 沙箱与全形态循环守卫、报错行列号定位、推演/提交同种子隔离、撤销标签、**48 项** headless 单元测试（`npm test`）及 GitHub Actions CI。
-- **971 招式全量缺口审计与内核 API 补齐（P0 + P1 全部清零）**：
-  - 在 `PMDnD-Move-Pack` 完成全部 **971** 个单招式文件（65 批）的自动化缺口审计，去重归纳出 **59 项**缺口（17 P1 + 42 P2）。
-  - 主仓库已落地全部 **P0 / P1（17/17）** 及 **17 项高频 P2**：
+- **自动招式引擎 v2**：纯 JS IR schema 2、Acorn AST 沙箱与全形态循环守卫、报错行列号定位、推演/提交同种子隔离、撤销标签、**50 项** headless 单元测试（`npm test`）及 GitHub Actions CI。
+- **971 招式全量缺口审计与内核 API 补齐（P0 + P1 全部清零，25 项 P2 落地）**：
+  - 在 `PMDnD-Move-Pack` 完成全部 **971** 个单招式文件（65 批）的自动化缺口审计，去重归纳出 **60 项**缺口（`D1–D60`：17 P1 + 43 P2）。
+  - 主仓库已落地全部 **P0 / P1（17/17）** 及 **25 项 P2**（含后续补齐的中频候补 `D6 / D16 / D23 / D28 / D39 / D46 / D49 / D50`：`heal({ toShield })`、`onAttackRolled`、`rollAttackNatural`、`statusEffects`、`incomingDamageMod`、`typeMdfParts` / `ignoreResistFrom`、`refreshStatus` / `movMdfPerStack`、`statusBaseOf` / `climateBase`）：
     - 伤害与掷骰：`damage({ hpFirst, hpFloor, tags, naturalFloor, naturalBonus, critRollBonus, noPreAttackReactions })`、`onBeforeAttack/onAttacked` `attackModifier(delta)`、`nextAttackMod / clearNextAttackMod`、`stab / stabMod`、`fallDamage`、自动暴击 `autoCrit`。
     - 状态与复原：`removeStatus(t, name, stacks?)`、内置状态补齐（`倒地 / 隐形 / 窒息 / 擒抱`）、`statusDamage / tickStatus / statusConvertCheck`、`source` 来源元数据与 `removeStatusBySource`、`restore / restoreableStatuses / removeStatusByTag`、`statusMdfMod`、`StatusDef` 扩展（`tags / cannotMove / autoCrit / noOpportunity / lockStats / cannotConcentrate / noHeal`）。
     - 资源/区域/限制/事件：`meta.maxChargeByRing`、`meta.chargeGroup`、`zone` 持久区域/光环实体（支持多片同名区域匹配与 FIFO 上限）、`grantMove / revokeMove / preparedMoves`、`restrictMoves / clearMoveRestriction / recentMoves`、`onConcentrationEnd`、`onAnyTurnStart`、`onRest`（已接入 `RestPanel.vue`）、`onStatusApplied`、`setNoOpportunity`。
@@ -18,7 +18,9 @@
 - **编辑器体验与同步**：CodeMirror 6（高亮/自动补全/lint）、参数化试算台（克隆隔离）、全局共享函数库（`.pfn.json`）、AI 编写手册自动生成（`npm run generate:move-prompt`），以及 `MoveLibraryPanel.vue` 一键复制 AI 编写提示词入口；`MetaEditor.vue` 已同步 `chargeGroup / maxChargeByRing`，`StatusDefEditor.vue` 已同步 `cannotMove / autoCrit / noOpportunity / cannotConcentrate / noHeal / tags / lockStats`；导入 `.pmove.json` / `.pmove-pack.json` 支持字段级错误修复提示。
 - **动作经济与攻击动作**：`Creature` 新增 `attackAction`（单次拆分数量）与 `currentAttackAction`（每回合重置为 `0`）及 `splitActionToAttack()`（1 动作拆 2~3 个攻击动作），脚本 `resource()` 支持 `attack / attackAction`；`InitiativePanel.vue`（2×2 网格）、`AutoCastPanel.vue` 与 `CharacterFullPanel.vue` 均提供 `动 / 附 / 反 / 攻` 快捷增减与「拆攻」操作。
 - **运行时收尾与区域可视化**：`InitiativePanel.vue` 支持 `待处理效果 N` 跳转徽标与「结束战斗」清理 `encounter` 变量；`restrictMoves.turns` 在新回合自动递减；`AutoMemory.zones` 持久化持久区域并在战术地图绘制 `zone` 圆圈。
-- **招式包迁移与同步**：`PMDnD-Calculator` 全部 18 个示例招式（`presets.ts`）已迁移至 `PMDnD-Move-Pack/src/packs/examples/`（`example-moves.pmove-pack.json`）；`official-moves` 已同步 `maxChargeByRing`、`chargeGroup: 'protect'`、`aim`（`喷射火焰` / `冰冻光束` / `地震`）与最新内置状态/IR 字段。主仓库保留离线回退与 headless 回归用例。
+- **手动投骰模式（菠萝骰娘 Replay Tape）**：`AutoCastPanel.vue` 与战术地图 `MapCastPreview.vue` 均已支持「手动投骰」开关；遇到攻击/豁免/检定掷骰时暂停并生成带调整值的菠萝公式（如 `{1d20+5}`、`{2d20kh1+4}`），DM/PL 直接填回总值后由运行时按 `total - bonus` 精确还原自然骰（大成功 20 / 大失败 1 / 保底值 `skillMin` 自动生效），支持实时回显、代掷单步与回退重填。
+- **官方招式包 v2.0.0 全量完成与归档**：`PMDnD-Move-Pack` 已覆盖手册全部 **971/971** 招（排除 3 个弃用版本，构建 `official-moves.pmove-pack.json` 共 **968 式** + 2 个共享函数），通过主仓库 `importMovePackJson()` headless 导入回归（首次 `added 968 / failed 0`、二次 `updated 968` 幂等），源码已按章节归档为 12 个文件（`cantrips.ts`、`gen1.ts`~`gen9.ts`、`supplement.ts`、`special.ts`）。
+- **招式包迁移与同步**：`PMDnD-Calculator` 全部 18 个示例招式（`presets.ts`）已迁移至 `PMDnD-Move-Pack/src/packs/examples/`（`example-moves.pmove-pack.json`）；主仓库保留离线回退与 headless 回归用例。
 - **战术地图与自动施法增强**：补齐 `Shift+点击` 多目标点选、`centered / castRange` 居中形状与距离箭头、`MapCastPreview` 可复制战斗日志与提交自动复制；`AutoCastPanel.vue` 补齐「地图瞄准」按钮、资源/限制状态胶囊、快速选目标与隐藏阵亡、`lastParamsMemory`。
 - **工程拆分减负**：已从 `runtime.ts` 拆出 `runtimeEnv / runtimeZone / creatureProxy / runtimeChecks / runtimeDisplace`；从 `GameScene.vue` 拆出 `useMapSidebar / useMapShortcuts`；从 `InitiativePanel.vue` / `CharacterFullPanel.vue` / `MultiTargetPanel.vue` 拆出 `initiativeHelpers / characterPanelHelpers / multiTargetHelpers`。
 - **规则扩展（三批全部落地）**：`attrMod` 完整战斗属性、`MoveMeta` 短休/长休次数、`bonusAction/bonus` 兼容与命名规范、`damage` 返回 `effectiveness/shieldAbsorbed`、冷却/次数/属性/抗性临时修改、攻击方反应钩子（`onBeforeAttack/onDealtCrit/attackAdv`）、生物只读扩展、`allCreatures/allies/enemies/getCreature`、`env.list()`、`randInt/pick/clamp/hint`。
@@ -37,11 +39,11 @@
 
 ## 二、待办与后续规划
 
-### A. 自动招式内容建设（持续扩展）
-1. **继续在 `PMDnD-Move-Pack` 扩充官方招式包**
-   - 依托 `src/factory.ts` 继续补齐《招式手册》中的高频招式（防御/场地/反应/多段类），并按需为导入自动卡增加「自动匹配招式库」开关。
-2. **明确人工边界清单**
-   - 对 `变身 / 模仿 / 写生 / 替身 / 道具投掷` 及剧情类 RP 条件，保持「提醒卡片（`remind()`）+ `hint()` + DM 手动处理」策略，避免过度工程化。
+### A. 自动招式内容维护
+1. **按需抽检 `generated` 招式**
+   - `PMDnD-Move-Pack` 已达成 971/971 全量覆盖（`verified 31 / generated 937 / excluded 3`），后续在跑团中按需抽检并逐步将 `generated` 改为 `verified`。
+2. **保持人工边界清单**
+   - `manual-boundary.md` 已定稿：对 `变身 / 模仿 / 写生 / 替身 / 道具投掷` 及剧情类 RP 条件，保持「提醒卡片（`remind()`）+ `hint()` + DM 手动处理」策略，避免过度工程化。
 
 ### B. 战术地图交互（定位：DM 专用 + 截图发给 PL）
 > 鉴于计算器仅供 DM 操作、结果以截图形式分享给 PL，**明确不做**：底部 BG3 快捷动作栏 `TokenActionBar.vue`、伤害/治疗飘字与抖动动画、纯悬停视觉特效（悬停变暗/精细准星）、复杂折线寻路与障碍物碰撞。  
@@ -57,7 +59,6 @@
 ### D. 安全与沙箱（仅在大量分享第三方招式包时启用）
 1. **Web Worker 执行 + 硬超时终止**：防止极端情况下同步大内存分配或正则回溯卡死界面。
 2. **QuickJS（WASM）运行时**：作为 `sandbox.ts` 的可替换后端，提供真正的内存/指令/宿主隔离边界。
-3. **后续效果到期联动**：在先攻面板推进回合遇到 `ready` / `expired` 卡片时，支持弹窗或快捷入口一键跳转至「后续效果」面板确认。
 
 ### E. 界面与体验细节打磨
 1. **与 `upstream/main` 定期同步**：及时处理 `feat/automation` 分支与上游 `windaoist/PMDnD-Calculator` 的差异与冲突。
