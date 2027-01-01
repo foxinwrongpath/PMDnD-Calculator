@@ -4373,6 +4373,7 @@ provide('tacticalMapContext', {
     v-if="mapCast.isPreview.value && mapCast.program.value"
     :caster-name="mapCast.caster.value?.name() ?? mapCast.casterCode.value"
     :move-name="mapCast.moveName.value"
+    :target-names="mapCast.selectedTargetCodes.value.map((code) => creatureByCode.get(code)?.name() ?? code)"
     :program="mapCast.program.value"
     :plan="mapCast.plan.value"
     :param-values="mapCast.paramValues.value"

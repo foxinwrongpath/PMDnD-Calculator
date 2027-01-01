@@ -7,7 +7,7 @@ import Creatures from '../model/Creature'
 import { autoMemory, mapMemory } from '../model/GlobalMemory'
 import { creatureInDrawing } from '../automation/geometry'
 import type { MoveProgram } from '../automation/ir'
-import { commitPlan, newSeed, previewPlan, type Plan, type PlanRequest } from '../automation/plan'
+import { commitPlan, formatPlanReport, newSeed, previewPlan, type Plan, type PlanRequest } from '../automation/plan'
 import { defaultParams, resolveAutoTargets } from '../automation/runtime'
 import { isAllyOf, isEnemyOf } from '../automation/targeting'
 import { buildAimDrawing, calcAimAngleDeg } from './mapOverlayHelpers'
@@ -265,7 +265,20 @@ export function useMapCasting(opts: MapCastOptions = {}) {
       opts.onToast?.(`执行失败：${res.error ?? '未知错误'}`, 'error')
       return false
     }
-    opts.onToast?.(`已执行「${req.moveName}」（可用 Ctrl/⌘+Z 撤销）`, 'success')
+    const targetNames = req.targetCodes.map(
+      (code) => Creatures.value.find((x) => x.code() == code)?.name() ?? code
+    )
+    const report = formatPlanReport(res, {
+      casterName: c.name(),
+      moveName: req.moveName,
+      targetNames
+    })
+    if (typeof navigator != 'undefined' && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(report).catch(() => {})
+      opts.onToast?.(`已执行「${req.moveName}」并复制战斗日志（可用 Ctrl/⌘+Z 撤销）`, 'success')
+    } else {
+      opts.onToast?.(`已执行「${req.moveName}」（可用 Ctrl/⌘+Z 撤销）`, 'success')
+    }
     cancel()
     return true
   }

@@ -1,16 +1,45 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
 import type { MoveProgram } from '@renderer/automation/ir'
-import type { Plan } from '@renderer/automation/plan'
+import { formatPlanReport, type Plan } from '@renderer/automation/plan'
 import PlanView from '@renderer/components/automation/PlanView.vue'
 
-defineProps<{
+const props = defineProps<{
   casterName: string
   moveName: string
+  targetNames?: string[]
   program: MoveProgram
   plan: Plan | null
   paramValues: Record<string, number | boolean | string>
   rangeNote?: string
 }>()
+
+const reportText = computed(() =>
+  props.plan?.ok
+    ? formatPlanReport(props.plan, {
+        casterName: props.casterName,
+        moveName: props.moveName,
+        targetNames: props.targetNames ?? []
+      })
+    : ''
+)
+
+const copyState = ref<'idle' | 'copied' | 'failed'>('idle')
+async function copyReport(): Promise<void> {
+  if (!reportText.value) return
+  try {
+    await navigator.clipboard.writeText(reportText.value)
+    copyState.value = 'copied'
+    window.setTimeout(() => {
+      copyState.value = 'idle'
+    }, 1500)
+  } catch {
+    copyState.value = 'failed'
+    window.setTimeout(() => {
+      copyState.value = 'idle'
+    }, 1500)
+  }
+}
 
 const emit = defineEmits<{
   confirm: []
@@ -60,6 +89,15 @@ const emit = defineEmits<{
 
     <div class="mcp-body">
       <PlanView :plan="plan" />
+      <div v-if="reportText" class="mcp-report">
+        <div class="mcp-report-head">
+          <span>战斗日志（可发给 PL）</span>
+          <button type="button" class="mcp-btn mcp-btn-xs" @click="copyReport">
+            {{ copyState == 'copied' ? '已复制' : copyState == 'failed' ? '复制失败' : '复制日志' }}
+          </button>
+        </div>
+        <textarea class="mcp-report-text" :value="reportText" rows="4" readonly></textarea>
+      </div>
     </div>
 
     <footer class="mcp-actions">
@@ -172,6 +210,43 @@ const emit = defineEmits<{
   flex: 1;
   min-height: 0;
   overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mcp-report {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--theme-border, #d9dde5);
+}
+
+.mcp-report-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--theme-text-muted, #687184);
+}
+
+.mcp-report-text {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  border: 1px solid var(--theme-border, #d9dde5);
+  border-radius: 6px;
+  background: var(--theme-bg-soft, #f5f6f8);
+  color: var(--theme-text, #242936);
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 5px 7px;
+}
+
+.mcp-btn-xs {
+  padding: 2px 8px;
+  font-size: 11px;
 }
 
 .mcp-actions {
