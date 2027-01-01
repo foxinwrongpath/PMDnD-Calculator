@@ -209,7 +209,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onDocKeydown))
           type="button"
           :class="{ active: moveCostMode }"
           :aria-pressed="moveCostMode"
-          title="触摸端移动力消耗模式；桌面端仍可用 Ctrl/Command + 左键拖动 Token"
+          title="移动力消耗模式：开启后直接拖动 Token 会扣除移动力并在超出时标红（未开启时也可按住 Ctrl/Command + 左键临时触发）"
           @click="emit('move-cost-mode-change', !moveCostMode)"
         >
           耗移{{ moveCostMode ? '：开' : '：关' }}

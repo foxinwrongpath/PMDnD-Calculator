@@ -1482,7 +1482,7 @@ const drawWidth = ref(1)
 const drawAngle = ref(53)
 const gridSetupMode = ref(false)
 const snapEnabled = ref(true)
-const touchMoveCostMode = ref(false)
+const touchMoveCostMode = ref(true)
 const drawPreviewPoint = ref<{ x: number; y: number } | null>(null)
 const drawPending = ref<'none' | 'lineWidth' | 'sectorAngle'>('none')
 let pendingOrigin = { x: 0, y: 0 }
@@ -2697,10 +2697,6 @@ function snapPrecision(val: number): number {
   return ctrlPressed ? Math.round(val * 100) / 100 : Math.round(val * 2) / 2
 }
 
-function isNonMousePointer(e: MouseEvent): boolean {
-  return 'pointerType' in e && (e as PointerEvent).pointerType != 'mouse'
-}
-
 function clearCanvasLongPress(): void {
   if (canvasLongPressTimer) {
     window.clearTimeout(canvasLongPressTimer)
@@ -3407,7 +3403,7 @@ function canvasMouseDown(e: MouseEvent): void {
       dragTokenDropY = (wy - oy) / cs
       dragTokenDropCellX = gridCellCenter(dragTokenDropX)
       dragTokenDropCellY = gridCellCenter(dragTokenDropY)
-      dragMoveCost = e.ctrlKey || e.metaKey || (isNonMousePointer(e) && touchMoveCostMode.value)
+      dragMoveCost = e.ctrlKey || e.metaKey || touchMoveCostMode.value
       if (dragMoveCost) {
         const c = creatureByCode.value.get(t.code)
         dragMoveStartPoints = c ? c.currentMov : 0
