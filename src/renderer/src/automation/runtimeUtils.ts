@@ -120,6 +120,7 @@ export function healOptionsFromJs(raw: unknown): HealOptions {
     aspect: str('aspect', '性相'),
     attack: str('attack', '施法属性', '攻击属性'),
     mod: str('mod', '关键属性'),
-    modifier: num('modifier', '修正', '伤害修正')
+    modifier: num('modifier', '修正', '伤害修正'),
+    toShield: bool('toShield', 'overflowToShield', '溢出转护盾')
   }
 }

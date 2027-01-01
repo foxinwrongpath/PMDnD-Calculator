@@ -223,13 +223,27 @@ export function kernelDamage(
   }
 
   const defValue = Math.max(1, Math.floor(victim.getAttributeByName(def)))
-  const typeEffectiveness = victim.typeMdf(type) + victim.typeMdf(aspect)
+  const ignoreSources = new Set(opts.ignoreResistFrom ?? [])
+  const typeMdfWithIgnore = (elem: string): number => {
+    if (ignoreSources.size === 0) return victim.typeMdf(elem)
+    const parts = victim.typeMdfParts(elem)
+    let sum = 0
+    for (const k of ['race', 'classes', 'ability', 'equip', 'state', 'change', 'grandStatus'] as const) {
+      const v = parts[k]
+      if (v < 0 && ignoreSources.has(k)) continue
+      sum += v
+    }
+    return sum
+  }
+  const typeEffectiveness = typeMdfWithIgnore(type) + typeMdfWithIgnore(aspect)
+  const statusIncomingMod = Number(victim.grandStatus().incomingDamageMod) || 0
   const baseMdf =
     typeEffectiveness +
     victim.grandStatus().grandMdf +
     envTypeMdfTotal([type, aspect], caster, victim, env.world.env, worldMapView(env.world))
   const modifierRaw = opts.modifier !== undefined ? Number(opts.modifier) : linked ? last!.modifier : 0
-  const modifier = (isFinite(modifierRaw) ? modifierRaw : 0) + (linked ? 0 : reactionModifier)
+  const modifier =
+    (isFinite(modifierRaw) ? modifierRaw : 0) + (linked ? 0 : reactionModifier) + statusIncomingMod
   const totalMdf = baseMdf + modifier
   const stab = Math.floor(caster.typeStab(type) + (Number(caster.stabMods?.[type]) || 0))
   const cr = caster.battleLv()
@@ -272,11 +286,16 @@ export function kernelDamage(
       : rawAdv - rawDis + reactionAdv - reactionDis
     netAdv = Math.max(-20, Math.min(20, netAdv))
     const diceCount = Math.abs(netAdv) + 1
-    for (let i = 0; i < diceCount; i++) {
-      diceList.push(1 + Math.floor(env.rng() * 20))
+    if (opts.natural !== undefined && isFinite(Number(opts.natural))) {
+      natural = Math.max(1, Math.min(20, Math.round(Number(opts.natural))))
+      diceList.push(natural)
+    } else {
+      for (let i = 0; i < diceCount; i++) {
+        diceList.push(1 + Math.floor(env.rng() * 20))
+      }
+      natural =
+        netAdv > 0 ? Math.max(...diceList) : netAdv < 0 ? Math.min(...diceList) : diceList[0]
     }
-    natural =
-      netAdv > 0 ? Math.max(...diceList) : netAdv < 0 ? Math.min(...diceList) : diceList[0]
     if (opts.naturalBonus !== undefined && isFinite(Number(opts.naturalBonus))) {
       const bonus = Math.round(Number(opts.naturalBonus))
       if (bonus !== 0) {
@@ -320,6 +339,30 @@ export function kernelDamage(
   let final = victim.attackDamageAfterToughness(raw)
   let hit = final > 0 && !fumble
   const shieldRatio = opts.shieldRatio && opts.shieldRatio >= 1 ? Math.floor(opts.shieldRatio) : 1
+
+  // ── 反应：攻击掷骰后（无论命中，不可修改本次伤害，D16）──
+  if (!linked && !fixedNoRoll && env.hooks.reaction) {
+    const rolledCtx: ReactionContext = {
+      event: 'onAttackRolled',
+      target: victim,
+      attacker: caster,
+      amount: final,
+      canceled: false,
+      hpFirst,
+      hpFloor,
+      attackTags,
+      activeMoveName,
+      damageType: type,
+      damageAspect: aspect,
+      damageDef: def,
+      damageAttack: attack,
+      isStatusDamage: false,
+      hit,
+      crit,
+      rawRoll: natural
+    }
+    env.hooks.reaction('onAttackRolled', rolledCtx)
+  }
 
   // ── 反应：即将受到伤害（掷骰后、扣血前，可取消 / 改数值 / 转移 / 设 HP 下限 / 优先扣血）──
   if (!linked && env.hooks.reaction && final > 0) {
@@ -556,6 +599,20 @@ export function kernelHeal(
   if (value > 0) target.takeHP([value, 0])
   const hpAfter = [target.currentHP, target.tempHP]
   const healed = Math.max(0, hpAfter[0] - hpBefore[0])
+  const overflow = Math.max(0, value - healed)
+  if (opts.toShield && overflow > 0) {
+    target.tempHP = Math.max(0, (Number(target.tempHP) || 0) + overflow)
+    hpAfter[1] = target.tempHP
+    env.hooks.diff({
+      kind: 'shield',
+      code: target.code(),
+      owner: target.name(),
+      label: '护盾',
+      before: String(hpBefore[1]),
+      after: String(target.tempHP),
+      reason: '溢出治疗转护盾'
+    })
+  }
   if (showHP(hpBefore) != showHP(hpAfter)) {
     env.hooks.diff({
       kind: 'hp',
@@ -568,7 +625,8 @@ export function kernelHeal(
     })
   }
   env.hooks.trace(
-    `[治疗] ${env.caster.name()} → ${target.name()}：回复 ${healed} HP（申请 ${value}${formulaDetail}）`
+    `[治疗] ${env.caster.name()} → ${target.name()}：回复 ${healed} HP` +
+      `${opts.toShield && overflow > 0 ? `，溢出 ${overflow} 转为护盾` : ''}（申请 ${value}${formulaDetail}）`
   )
   fireHpTransition(env, target, beforeHP, env.caster)
   return healed

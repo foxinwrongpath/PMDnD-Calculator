@@ -84,6 +84,10 @@ export interface ReactionContext {
   attackModifier?: number
   /** 本次攻击标签（如 ["普通攻击", "近战", "武器"]） */
   attackTags?: string[]
+  /** onAttackRolled 阶段只读掷骰结果（D16） */
+  hit?: boolean
+  crit?: boolean
+  rawRoll?: number
   /** 反应附加原因（如 onConcentrationEnd 的 "voluntary" / "broken" / "timeout"；onRest 的 "short" / "long"） */
   reason?: string
   /** 本次伤害/施放所用招式名（D15） */
@@ -255,6 +259,10 @@ export interface DamageOptions {
   critRollBonus?: number
   /** 跳过攻击前目标反应 onAttacked（D34） */
   noPreAttackReactions?: boolean
+  /** 外部预先掷出的原始 d20 掷骰结果（1–20，D50） */
+  natural?: number
+  /** 无视来自特定来源的属性/性相抗性（D46） */
+  ignoreResistFrom?: ('race' | 'classes' | 'ability' | 'equip' | 'state' | 'change' | 'grandStatus')[]
 }
 
 export interface ShieldOptions {
@@ -287,5 +295,7 @@ export interface HealOptions {
   mod?: string
   /** 治疗修正 x（正增负减；与手动治疗模式的「伤害修正」一致） */
   modifier?: number
+  /** 溢出最大 HP 的治疗量自动转为护盾（D28） */
+  toShield?: boolean
 }
 

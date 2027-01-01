@@ -724,6 +724,27 @@ export class Creature {
     )
   }
 
+  /** 按来源拆分属性/性相抗性修正（D46） */
+  typeMdfParts(index: string): {
+    race: number
+    classes: number
+    ability: number
+    equip: number
+    state: number
+    change: number
+    grandStatus: number
+  } {
+    return {
+      race: this.typeMdfRace.get(index),
+      classes: this.typeMdfClasses.get(index),
+      ability: this.typeMdfAbility.get(index),
+      equip: this.typeMdfEquip.get(index),
+      state: this.typeMdfState.get(index),
+      change: this.typeMdfChange.get(index),
+      grandStatus: this.grandStatus().typeMdf.get(index)
+    }
+  }
+
   typeMdf(index: string): number {
     // this.validate()
     return (

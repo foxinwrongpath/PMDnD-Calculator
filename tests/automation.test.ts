@@ -2233,3 +2233,114 @@ test('runtime: 注入 ctx.aimDir / ctx.aimPoint / ctx.aimLength', () => {
   assert.equal(res.ok, true, res.error)
   assert.deepEqual(res.logs, ['90 6 2 5'])
 })
+
+test('D6/D16/D23/D28/D39/D46/D49/D50: 中频候补 P2 API 回归', () => {
+  const caster = makeTestCreature('A', '测试者', '玩家')
+  const enemy = makeTestCreature('B', '靶子', '敌方')
+  caster.maxHP = () => 100
+  caster.currentHP = 90
+  caster.tempHP = 0
+  caster.battleLv = () => 50
+  caster.getAttackAttributeByName = () => 100
+  enemy.maxHP = () => 500
+  enemy.currentHP = 500
+  enemy.battleLv = () => 50
+  enemy.getAttributeByName = () => 50
+  enemy.typeMdfRace.value[ElemType.nameList.indexOf('火')] = -2
+
+  // D16: onAttackRolled passive on enemy
+  const rolledLog: string[] = []
+  enemy.moves.push({
+    name: '掷骰侦测',
+    ring: 1,
+    elemType: '无属性',
+    psType: '物理',
+    inMemory: '是',
+    powerList: [],
+    auto: {
+      schema: IR_SCHEMA,
+      id: 'test.d16-passive',
+      name: '掷骰侦测',
+      params: [],
+      vars: [],
+      target: { mode: 'self' },
+      handlers: [
+        {
+          on: 'onAttackRolled',
+          code: 'log("rolled:" + ctx.rawRoll + ":" + ctx.hit)'
+        }
+      ]
+    }
+  } as never)
+
+  const env = new EnvMemory()
+  env.setWeather('下雨', 5)
+
+  const prog: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.mid-p2-batch',
+    name: '中频P2测试',
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    statuses: [
+      {
+        name: '厚壳',
+        accumulate: true,
+        stack: 1,
+        lossOnTurn: 1,
+        lossOnHit: 0,
+        lossOnHeal: 0,
+        grandMdf: 0,
+        onAttackMdf: 0,
+        underAttackMdf: 0,
+        incomingDamageMod: -1,
+        movMdfPerStack: -1
+      }
+    ],
+    handlers: [
+      {
+        on: 'cast',
+        code: [
+          // D28: overflow heal -> shield
+          'const healed = heal(caster, 30, { toShield: true })',
+          'log("d28:" + healed + ":" + caster.tempHP)',
+          // D50: pre-roll natural & pass into damage
+          'const nat = rollAttackNatural()',
+          'const d1 = damage(targets[0], 100, { type: "火", natural: 15, noFumble: true })',
+          // D46: ignoreResistFrom + typeMdfParts
+          'const parts = targets[0].typeMdfParts("火")',
+          'const d2 = damage(targets[0], 100, { type: "火", natural: 15, noFumble: true, ignoreResistFrom: ["race"] })',
+          'log("d46:" + parts.race + ":" + (d2.damage > d1.damage))',
+          // D6: refreshStatus & movMdfPerStack + D23: statusEffects + D39: incomingDamageMod
+          'status(targets[0], "厚壳", 2)',
+          'const ref = refreshStatus(targets[0], "厚壳", 4)',
+          'const eff = targets[0].statusEffects("厚壳")',
+          'const d3 = damage(targets[0], 100, { type: "火", natural: 15, noFumble: true, ignoreResistFrom: ["race"] })',
+          'log("d6:" + ref + ":" + eff[0].movMdfPerStack + ":" + (d3.damage < d2.damage))',
+          // D49: statusBaseOf
+          'log("d49:" + statusBaseOf(caster, "潮湿") + ":" + (nat >= 1 && nat <= 20))'
+        ].join('\n')
+      }
+    ]
+  }
+  const res = runProgram({
+    program: prog,
+    world: { creatures: [caster, enemy], battleVars: {}, moveVars: {}, tokens: [], env },
+    casterCode: 'A',
+    targetCodes: ['B'],
+    params: {},
+    moveName: '中频P2测试',
+    powerIdx: 0,
+    moveKey: 'A::中频P2测试',
+    seed: 7,
+    mapControl: false
+  })
+  assert.equal(res.ok, true, res.error)
+  assert.equal(res.logs.includes('d28:10:20'), true, `logs=${JSON.stringify(res.logs)}`)
+  assert.equal(res.logs.includes('rolled:15:true'), true, `logs=${JSON.stringify(res.logs)}`)
+  assert.equal(res.logs.includes('d46:-2:true'), true, `logs=${JSON.stringify(res.logs)}`)
+  assert.equal(res.logs.includes('d6:4:-1:true'), true, `logs=${JSON.stringify(res.logs)}`)
+  assert.equal(res.logs.includes('d49:5:true'), true, `logs=${JSON.stringify(res.logs)}`)
+  assert.equal(rolledLog.length, 0)
+})

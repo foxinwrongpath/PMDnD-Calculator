@@ -764,6 +764,10 @@ export class Status {
   cannotConcentrate?: boolean
   /** 禁止回复 HP / 禁疗（D56） */
   noHeal?: boolean
+  /** 受击时追加的伤害修正乘区（D39） */
+  incomingDamageMod?: number
+  /** 每层状态提供的移动力修正（D6） */
+  movMdfPerStack?: number
 
   constructor(
     type: boolean,
@@ -898,6 +902,8 @@ export class Status {
     if (this.lockStats) copy.lockStats = [...this.lockStats]
     if (this.cannotConcentrate) copy.cannotConcentrate = true
     if (this.noHeal) copy.noHeal = true
+    if (this.incomingDamageMod !== undefined) copy.incomingDamageMod = this.incomingDamageMod
+    if (this.movMdfPerStack !== undefined) copy.movMdfPerStack = this.movMdfPerStack
     return copy
   }
 }

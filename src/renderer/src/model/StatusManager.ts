@@ -201,7 +201,7 @@ export class StatusManager {
       res.actionMdf += s.actionMdf
       res.bonusActionMdf += s.bonusActionMdf
       res.reactionMdf += s.reactionMdf
-      res.movMdf += s.movMdf
+      res.movMdf += s.movMdf + (s.movMdfPerStack ? Math.round(s.movMdfPerStack * s.stack) : 0)
 
       res.incapacitated = res.incapacitated || s.incapacitated
       res.damageOnTurn = res.damageOnTurn.concat(s.damageOnTurn)
@@ -219,6 +219,9 @@ export class StatusManager {
       if (s.noOpportunity) res.noOpportunity = true
       if (s.cannotConcentrate) res.cannotConcentrate = true
       if (s.noHeal) res.noHeal = true
+      if (s.incomingDamageMod !== undefined && isFinite(s.incomingDamageMod)) {
+        res.incomingDamageMod = (res.incomingDamageMod ?? 0) + s.incomingDamageMod
+      }
       if (s.lockStats && s.lockStats.length > 0) {
         const merged = new Set([...(res.lockStats ?? []), ...s.lockStats])
         res.lockStats = [...merged]

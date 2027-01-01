@@ -120,6 +120,28 @@ export function createCreatureProxy(
       return Number(c.abilityBase.get(idx) + c.abilityBaseD.get(idx)) || 0
     },
     typeMdf: (elem: unknown) => c.typeMdf(toText(elem)),
+    typeMdfParts: (elem: unknown) => plain(c.typeMdfParts(toText(elem))),
+    statusEffects: (name?: unknown) => {
+      const filter = name !== undefined && name !== null && String(name).trim() !== '' ? toText(name) : ''
+      return (c.status?.status ?? [])
+        .filter((s) => s.stack > 0 && (!filter || s.name === filter))
+        .map((s) =>
+          plain({
+            name: s.name,
+            stacks: s.stack,
+            movMdf: s.movMdf,
+            movMdfPerStack: s.movMdfPerStack ?? 0,
+            onAttackMdf: s.onAttackMdf,
+            underAttackMdf: s.underAttackMdf,
+            grandMdf: s.grandMdf,
+            incomingDamageMod: s.incomingDamageMod ?? 0,
+            actionMdf: s.actionMdf,
+            bonusActionMdf: s.bonusActionMdf,
+            reactionMdf: s.reactionMdf,
+            tags: s.tags ? [...s.tags] : []
+          })
+        )
+    },
     hasMove: (name: unknown) => Boolean(c.getMove(toText(name))),
     isPrepared: (name: unknown) => c.getMove(toText(name))?.inMemory == '是',
     attr: (name: unknown) => c.getAttributeByName(toText(name)),

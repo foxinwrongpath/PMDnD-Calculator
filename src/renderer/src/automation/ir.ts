@@ -72,6 +72,7 @@ export type EventName =
   | 'onBeforeAttack'
   | 'onDealtCrit'
   | 'onAttacked'
+  | 'onAttackRolled'
   | 'onDamageIncoming'
   | 'onDamaged'
   | 'onEnemyCast'
@@ -98,6 +99,7 @@ export const EVENT_LABELS: Record<EventName, string> = {
   onBeforeAttack: '即将发起攻击',
   onDealtCrit: '造成暴击时',
   onAttacked: '即将被攻击',
+  onAttackRolled: '攻击掷骰后',
   onDamageIncoming: '即将受到伤害',
   onDamaged: '受到伤害后',
   onEnemyCast: '敌方施放招式时',
@@ -119,6 +121,7 @@ export type ReactionEvent =
   | 'onBeforeAttack'
   | 'onDealtCrit'
   | 'onAttacked'
+  | 'onAttackRolled'
   | 'onDamageIncoming'
   | 'onDamaged'
   | 'onEnemyCast'
@@ -136,6 +139,7 @@ export const REACTION_EVENTS: ReactionEvent[] = [
   'onBeforeAttack',
   'onDealtCrit',
   'onAttacked',
+  'onAttackRolled',
   'onDamageIncoming',
   'onDamaged',
   'onEnemyCast',
@@ -207,6 +211,10 @@ export interface StatusDef {
   cannotConcentrate?: boolean
   /** 禁止回复 HP / 禁疗（D56） */
   noHeal?: boolean
+  /** 受击时追加的伤害修正乘区（D39） */
+  incomingDamageMod?: number
+  /** 每层状态提供的移动力修正（D6） */
+  movMdfPerStack?: number
 }
 
 export type AssignOp = '=' | '+=' | '-=' | '*='

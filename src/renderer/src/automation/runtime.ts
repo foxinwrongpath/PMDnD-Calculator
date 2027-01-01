@@ -133,6 +133,7 @@ const EVENT_LABELS_FOR_ERROR: Record<string, string> = {
   onRoundStart: '轮开始',
   onRoundEnd: '轮结束',
   onAttacked: '即将被攻击',
+  onAttackRolled: '攻击掷骰后',
   onDamageIncoming: '即将受到伤害',
   onDamaged: '受到伤害后',
   onEnemyCast: '敌方施放招式时',
@@ -554,10 +555,10 @@ class Runner {
     def('damageAttack', () => self.reactionCtx?.damageAttack ?? '')
     def('isStatusDamage', () => Boolean(self.reactionCtx?.isStatusDamage))
     def('canceled', () => self.reactionCtx?.canceled ?? false)
-    def('hit', () => self.lastDamage?.hit ?? false)
-    def('crit', () => self.lastDamage?.crit ?? false)
+    def('hit', () => self.reactionCtx?.hit ?? self.lastDamage?.hit ?? false)
+    def('crit', () => self.reactionCtx?.crit ?? self.lastDamage?.crit ?? false)
     def('dealt', () => self.lastDamage?.dealt ?? 0)
-    def('rawRoll', () => self.lastDamage?.natural ?? 0)
+    def('rawRoll', () => self.reactionCtx?.rawRoll ?? self.lastDamage?.natural ?? 0)
     def('totalDamage', () => self.totalDamage)
     def('lastDamage', () => (self.lastDamage ? { ...self.lastDamage } : null))
     def('checkOk', () => self.lastCheck?.ok ?? false)
@@ -1131,7 +1132,15 @@ class Runner {
           naturalFloor: num('naturalFloor', '自然值保底'),
           naturalBonus: num('naturalBonus', '自然值加值'),
           critRollBonus: num('critRollBonus', '暴击掷骰加值'),
-          noPreAttackReactions: bool('noPreAttackReactions', '屏蔽受击前反应')
+          noPreAttackReactions: bool('noPreAttackReactions', '屏蔽受击前反应'),
+          natural: num('natural', '自然值'),
+          ignoreResistFrom: Array.isArray(pick('ignoreResistFrom', '无视抗性来源'))
+            ? ((pick('ignoreResistFrom', '无视抗性来源') as unknown[])
+                .map((s) => String(s ?? '').trim())
+                .filter((s) =>
+                  ['race', 'classes', 'ability', 'equip', 'state', 'change', 'grandStatus'].includes(s)
+                ) as DamageOptions['ignoreResistFrom'])
+            : undefined
         }
         let dmgAmount = toNumber(amount)
         this.currentTarget = c
@@ -1316,6 +1325,66 @@ class Runner {
       statusMdfMod: (target: unknown, statusName: unknown, delta: unknown) => {
         const c = this.resolveApiTarget(target)
         return kernelStatusMdfMod(this.env, c, String(statusName ?? ''), toNumber(delta)).after
+      },
+      refreshStatus: (target: unknown, statusName: unknown, stacks?: unknown) => {
+        const c = this.resolveApiTarget(target)
+        this.currentTarget = c
+        const name = String(statusName ?? '').trim()
+        if (!name) throw new ScriptError('状态名不能为空')
+        const desired = Math.max(0, Math.floor(toNumber(stacks ?? 1)))
+        const cur = c.status.stackOfStatus(name)
+        if (desired > cur) {
+          return kernelStatus(this.env, c, name, desired - cur, {
+            source: {
+              casterCode: this.caster.code(),
+              moveName: this.move.name || this.input.program.name,
+              ring: this.ring
+            }
+          }).after
+        }
+        return cur
+      },
+      statusBaseOf: (target: unknown, statusName: unknown) => {
+        const c = this.resolveApiTarget(target)
+        const name = String(statusName ?? '').trim()
+        if (!name) return 0
+        const varBase = Number(c.vars?.[`statusBase:${name}`])
+        let base = isFinite(varBase) && varBase > 0 ? Math.floor(varBase) : 0
+        const envMem = this.env.world.env
+        const getEnv = (n: string): number => {
+          if (!envMem) return 0
+          return Math.max(
+            0,
+            Math.floor(Number(envMem.getWeather(n)) || 0),
+            Math.floor(Number(envMem.climateBase?.[n]) || 0)
+          )
+        }
+        if (name === '潮湿') {
+          base = Math.max(base, getEnv('湿度上升'), getEnv('下雨') > 0 ? 5 : 0)
+        } else if (name === '炎热') {
+          base = Math.max(base, getEnv('气温上升'), getEnv('暴晒') > 0 ? 5 : 0)
+        } else if (name === '寒冷') {
+          base = Math.max(base, getEnv('气温下降'), getEnv('下雪') > 0 ? 5 : 0)
+        }
+        return base
+      },
+      rollAttackNatural: (adv?: unknown, dis?: unknown) => {
+        const rawAdv = Math.round(Number(adv) || 0)
+        const rawDis = Math.round(Number(dis) || 0)
+        const netAdv = Math.max(-20, Math.min(20, rawAdv - rawDis))
+        const diceCount = Math.abs(netAdv) + 1
+        const diceList: number[] = []
+        for (let i = 0; i < diceCount; i++) {
+          diceList.push(1 + Math.floor(this.env.rng() * 20))
+        }
+        const natural =
+          netAdv > 0 ? Math.max(...diceList) : netAdv < 0 ? Math.min(...diceList) : diceList[0]
+        this.rolls.push({
+          label: `${this.caster.name()} 预掷攻击骰`,
+          detail: `d20=${diceList.join(',')} → ${natural}`,
+          value: natural
+        })
+        return natural
       },
       removeStatusBySource: (target: unknown, filter: unknown, stacks?: unknown) => {
         const c = this.resolveApiTarget(target)

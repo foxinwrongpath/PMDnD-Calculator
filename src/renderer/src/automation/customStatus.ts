@@ -128,6 +128,12 @@ export function buildStatusFromDef(def: StatusDef): Status {
   }
   if (def.cannotConcentrate) built.cannotConcentrate = true
   if (def.noHeal) built.noHeal = true
+  if (def.incomingDamageMod !== undefined && isFinite(Number(def.incomingDamageMod))) {
+    built.incomingDamageMod = Number(def.incomingDamageMod)
+  }
+  if (def.movMdfPerStack !== undefined && isFinite(Number(def.movMdfPerStack))) {
+    built.movMdfPerStack = Number(def.movMdfPerStack)
+  }
   return built
 }
 
