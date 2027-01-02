@@ -442,7 +442,6 @@ onMounted(updateActiveSection)
   min-height: 0;
   overflow-y: auto;
   padding: 0 9px 12px;
-  scrollbar-width: thin;
 }
 .catalog-root,
 .catalog-chapter button {

@@ -296,7 +296,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onDocKeydown))
   align-items: center;
   flex-wrap: nowrap;
   overflow-x: auto;
-  scrollbar-width: thin;
   gap: 6px 8px;
   padding: 5px 8px;
   border: 1px solid var(--theme-border);

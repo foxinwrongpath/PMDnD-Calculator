@@ -1,0 +1,68 @@
+:root {
+  --theme-bg: #ffffff;
+  --theme-bg-soft: #f5f6f8;
+  --theme-bg-muted: #eceef2;
+  --theme-surface: #ffffff;
+  --theme-surface-raised: #ffffff;
+  --theme-text: #242936;
+  --theme-text-muted: #687184;
+  --theme-border: #d9dde5;
+  --theme-accent: #6652be;
+  --theme-accent-soft: #e8e5f6;
+  --theme-hover: #eef0f5;
+  --theme-shadow: rgba(25, 34, 50, 0.1);
+  /* 代码编辑器语法高亮（浅色） */
+  --theme-syntax-keyword: #8250df;
+  --theme-syntax-string: #0a7a42;
+  --theme-syntax-number: #b35900;
+  --theme-syntax-comment: #7a8699;
+  --theme-syntax-function: #1d5ec4;
+  --theme-syntax-property: #3b6ea5;
+  /* 滚动条（浅色） */
+  --scrollbar-size: 9px;
+  --scrollbar-track: transparent;
+  --scrollbar-thumb: rgba(104, 113, 132, 0.28);
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--theme-accent) 55%, rgba(104, 113, 132, 0.35));
+  --scrollbar-thumb-active: color-mix(in srgb, var(--theme-accent) 82%, transparent);
+}
+
+:root[data-theme='dark'] {
+  --theme-bg: #11151c;
+  --theme-bg-soft: #171c25;
+  --theme-bg-muted: #202631;
+  --theme-surface: #1a202a;
+  --theme-surface-raised: #222936;
+  --theme-text: #e6eaf2;
+  --theme-text-muted: #a6afbf;
+  --theme-border: #343d4b;
+  --theme-accent: #a89af0;
+  --theme-accent-soft: #302b4d;
+  --theme-hover: #282f3b;
+  --theme-shadow: rgba(0, 0, 0, 0.38);
+  --theme-text-secondary: #c8cdd6;
+  --theme-text-tertiary: #9ca3b0;
+  --theme-text-quaternary: #7d8592;
+  --theme-text-faint: #5b6472;
+  --theme-surface-soft: #1e242e;
+  --theme-card-surface: #222936;
+  --theme-chip-bg: #282f3b;
+  --theme-warning-bg: #3d2e0a;
+  --theme-warning-text: #f5d98f;
+  --theme-success-bg: #143e1a;
+  --theme-success-text: #7cd48a;
+  --theme-error-bg: #3d1115;
+  --theme-error-text: #f08a82;
+  --theme-focus-bg: #3d300c;
+  --theme-focus-text: #f0c84d;
+  /* 代码编辑器语法高亮（暗色） */
+  --theme-syntax-keyword: #c4a7ff;
+  --theme-syntax-string: #7ee787;
+  --theme-syntax-number: #f0a35e;
+  --theme-syntax-comment: #8b949e;
+  --theme-syntax-function: #79b8ff;
+  --theme-syntax-property: #9ecbff;
+  /* 滚动条（暗色） */
+  --scrollbar-thumb: rgba(166, 175, 191, 0.24);
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--theme-accent) 62%, rgba(166, 175, 191, 0.32));
+  --scrollbar-thumb-active: color-mix(in srgb, var(--theme-accent) 88%, transparent);
+}

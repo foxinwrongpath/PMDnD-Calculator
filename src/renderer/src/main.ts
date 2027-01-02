@@ -1,7 +1,11 @@
+import './styles/tokens.css'
+import './styles/base.css'
+import './styles/primitives.css'
 import './assets/main.css'
 import './assets/w3.css'
 import 'dockview-vue/dist/styles/dockview.css'
-import './assets/theme.css'
+import './styles/scrollbars.css'
+import './styles/dark-overrides.css'
 
 import { createApp } from 'vue'
 import App from './App.vue'

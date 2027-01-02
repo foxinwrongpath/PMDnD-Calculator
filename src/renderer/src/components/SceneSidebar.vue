@@ -464,7 +464,6 @@ watch(
   padding: 8px;
   overflow-x: hidden;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 
 .sidebar-primary {
@@ -697,7 +696,6 @@ watch(
   overflow-y: auto;
   border-top: 1px solid var(--theme-border);
   background: var(--theme-bg-soft);
-  scrollbar-width: thin;
 }
 
 .sidebar-status-bar {
@@ -761,7 +759,6 @@ watch(
 .sidebar-items--footer {
   max-height: 32vh;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 
 .scene-sidebar--collapsed .sidebar-footer {
