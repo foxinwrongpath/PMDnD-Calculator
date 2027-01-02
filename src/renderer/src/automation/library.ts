@@ -2,7 +2,7 @@
  * 招式库：用户自定义招式的本地存储、导入导出、复制删除，以及挂载到角色
  * （写入/更新角色招式并内嵌 Move.auto，设为已预备）。
  */
-import { computed, ref } from 'vue'
+import { computed, markRaw, ref } from 'vue'
 import { BUILTIN_PROGRAMS } from './presets'
 import { CATALOG_PROGRAMS } from './catalog/commonMoves'
 import { validateProgram } from './validate'
@@ -111,17 +111,21 @@ export function bindLibraryProgramsToCreature(creature: Creature): {
   bound: number
   viaOrigin: number
 } {
+  const byName = new Map<string, MoveProgram>()
+  for (const p of allPrograms.value) {
+    if (!byName.has(p.name)) byName.set(p.name, p)
+  }
   let bound = 0
   let viaOrigin = 0
   for (const mv of creature.moves ?? []) {
     if (mv.auto) continue
-    const byName = allPrograms.value.find((p) => p.name == mv.name)
-    const matched = byName ?? (mv.originName ? allPrograms.value.find((p) => p.name == mv.originName) : undefined)
+    const exact = byName.get(mv.name)
+    const matched = exact ?? (mv.originName ? byName.get(mv.originName) : undefined)
     if (!matched) continue
     registerProgramStatuses(matched)
-    mv.auto = deepClone(matched)
+    mv.auto = markRaw(deepClone(matched))
     bound += 1
-    if (!byName && mv.originName) viaOrigin += 1
+    if (!exact && mv.originName) viaOrigin += 1
   }
   return { bound, viaOrigin }
 }
@@ -148,14 +152,14 @@ export function syncLibraryProgramsToCreatures(creatures: Creature[]): {
         if (!latest) continue
         if (JSON.stringify(mv.auto) == JSON.stringify(latest)) continue
         registerProgramStatuses(latest)
-        mv.auto = deepClone(latest)
+        mv.auto = markRaw(deepClone(latest))
         updated += 1
       } else {
         const exact = byName.get(mv.name)
         const matched = exact ?? (mv.originName ? byName.get(mv.originName) : undefined)
         if (!matched) continue
         registerProgramStatuses(matched)
-        mv.auto = deepClone(matched)
+        mv.auto = markRaw(deepClone(matched))
         bound += 1
         if (!exact && mv.originName) viaOrigin += 1
       }

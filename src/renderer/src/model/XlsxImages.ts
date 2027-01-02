@@ -50,18 +50,18 @@ export function extractCharacterSheetPngs(
   }
 }
 
-function readPackageFiles(buffer: ArrayBuffer): Map<string, Uint8Array> {
+function readPackageFiles(buffer: ArrayBuffer): Map<string, CfbEntry> {
   const cfb = xlsx.CFB.read(new Uint8Array(buffer), { type: 'buffer' }) as CfbPackage
-  const files = new Map<string, Uint8Array>()
+  const entries = new Map<string, CfbEntry>()
   for (let i = 0; i < (cfb.FullPaths?.length ?? 0); i++) {
     const rawPath = cfb.FullPaths?.[i]
     const entry = cfb.FileIndex?.[i]
     if (!rawPath || !entry?.content) continue
     const path = normalizePath(rawPath)
     if (!path || path.endsWith('/')) continue
-    files.set(path.toLowerCase(), toUint8Array(entry.content))
+    entries.set(path.toLowerCase(), entry)
   }
-  return files
+  return entries
 }
 
 function normalizePath(path: string): string {
@@ -84,11 +84,13 @@ function toUint8Array(content: ArrayBuffer | Uint8Array | number[] | string): Ui
   return new Uint8Array(content)
 }
 
-function readBytes(files: Map<string, Uint8Array>, path: string): Uint8Array | undefined {
-  return files.get(normalizePath(path).toLowerCase())
+function readBytes(files: Map<string, CfbEntry>, path: string): Uint8Array | undefined {
+  const entry = files.get(normalizePath(path).toLowerCase())
+  if (!entry?.content) return undefined
+  return toUint8Array(entry.content)
 }
 
-function readXml(files: Map<string, Uint8Array>, path: string): Document | null {
+function readXml(files: Map<string, CfbEntry>, path: string): Document | null {
   const bytes = readBytes(files, path)
   if (!bytes) return null
   return parseXml(textDecoder.decode(bytes))
@@ -110,7 +112,7 @@ function getAttr(element: Element, localName: string): string {
   return ''
 }
 
-function readRels(files: Map<string, Uint8Array>, sourcePart: string): Map<string, Relationship> {
+function readRels(files: Map<string, CfbEntry>, sourcePart: string): Map<string, Relationship> {
   const doc = readXml(files, relsPathFor(sourcePart))
   const rels = new Map<string, Relationship>()
   if (!doc) return rels
@@ -164,7 +166,7 @@ function findSheetPart(
 }
 
 function collectDrawingImagesForSheet(
-  files: Map<string, Uint8Array>,
+  files: Map<string, CfbEntry>,
   sheetPart: string
 ): XlsxSheetImage[] {
   const sheet = readXml(files, sheetPart)
@@ -183,7 +185,7 @@ function collectDrawingImagesForSheet(
 }
 
 function collectDrawingImages(
-  files: Map<string, Uint8Array>,
+  files: Map<string, CfbEntry>,
   drawingPart: string
 ): XlsxSheetImage[] {
   const drawing = readXml(files, drawingPart)
@@ -203,7 +205,7 @@ function collectDrawingImages(
 }
 
 function collectCellImagesFallback(
-  files: Map<string, Uint8Array>,
+  files: Map<string, CfbEntry>,
   sheetPart: string
 ): XlsxSheetImage[] {
   const sheetBytes = readBytes(files, sheetPart)
@@ -226,7 +228,7 @@ function collectCellImagesFallback(
   return images
 }
 
-function imageFromMedia(files: Map<string, Uint8Array>, mediaPart: string): XlsxSheetImage | null {
+function imageFromMedia(files: Map<string, CfbEntry>, mediaPart: string): XlsxSheetImage | null {
   if (!/\.png$/i.test(mediaPart)) return null
   const bytes = readBytes(files, mediaPart)
   if (!bytes) return null

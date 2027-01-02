@@ -165,21 +165,6 @@ const ruleActions: WorkbenchAction[] = [
       </div>
     </div>
 
-    <section v-if="characterCount == 0" class="empty-guide" aria-label="快速开团引导">
-      <div>
-        <strong>还没有导入参战角色</strong>
-        <p>导入 Excel 角色卡（.xlsx）即可开始角色管理、施法、先攻和状态结算；也可以先去招式库编写或体验自动招式。</p>
-      </div>
-      <div class="empty-guide-actions">
-        <button type="button" class="empty-guide-primary" @click="$emit('select', 'import-xlsx')">
-          导入角色 (.xlsx)
-        </button>
-        <button type="button" @click="$emit('select', 'panel-move-library')">
-          打开招式库
-        </button>
-      </div>
-    </section>
-
     <section class="workspace-strip" aria-label="布局预设与最近存档">
       <div class="strip-panel">
         <div class="strip-heading">
@@ -371,53 +356,6 @@ const ruleActions: WorkbenchAction[] = [
   font-weight: 700;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-}
-
-.empty-guide {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px 16px;
-  margin-bottom: 18px;
-  padding: 12px 16px;
-  border: 1px dashed var(--theme-accent, #6652be);
-  border-radius: 12px;
-  background: var(--theme-accent-soft, rgba(102, 82, 190, 0.1));
-}
-
-.empty-guide strong {
-  display: block;
-  font-size: 14px;
-  color: var(--theme-text, #172033);
-}
-
-.empty-guide p {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: var(--theme-text-muted, #647086);
-}
-
-.empty-guide-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.empty-guide-actions button {
-  border: 1px solid var(--theme-border, #d9dde5);
-  border-radius: 8px;
-  padding: 6px 13px;
-  background: var(--theme-surface, #fff);
-  color: var(--theme-text, #172033);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.empty-guide-actions .empty-guide-primary {
-  border-color: var(--theme-accent, #6652be);
-  background: var(--theme-accent, #6652be);
-  color: #fff;
 }
 
 .section-kicker {

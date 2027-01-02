@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, nextTick, provide, toRaw, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, nextTick, provide, markRaw, toRaw, watch } from 'vue'
 import Creatures, { Creature } from './model/Creature'
 import { showHP } from './model/Damage'
 import {
@@ -55,9 +55,8 @@ import SceneSidebar from './components/SceneSidebar.vue'
 import SceneDockview from './components/SceneDockview.vue'
 import CalculatorWorkbench from './components/CalculatorWorkbench.vue'
 import type { DockviewReadyEvent } from 'dockview-vue'
-import { readCardFromXlsx } from './model/CardReader'
+import { readCardFromXlsx, readCardWorkbook } from './model/CardReader'
 import { extractCharacterSheetPngs, type XlsxSheetImage } from './model/XlsxImages'
-import * as xlsx from 'xlsx'
 import ESSerializer from 'esserializer'
 import { ESS_CLASSES } from './model/essClasses'
 import { consumeHistoryLabel } from './automation/historyLabel'
@@ -1227,8 +1226,8 @@ async function normalizePortraitToThreeFour(
     const unit = Math.max(Math.ceil(sourceWidth / 3), Math.ceil(sourceHeight / 4), 1)
     const width = unit * 3
     const height = unit * 4
-    if (width == sourceWidth && height == sourceHeight) {
-      return { dataUrl: source.dataUrl, width, height }
+    if (width - sourceWidth <= 2 && height - sourceHeight <= 2) {
+      return { dataUrl: source.dataUrl, width: sourceWidth, height: sourceHeight }
     }
 
     const canvas = document.createElement('canvas')
@@ -1260,44 +1259,69 @@ function loadDataUrlImage(dataUrl: string): Promise<HTMLImageElement> {
   })
 }
 
-function onXlsxChange(event: Event): void {
+async function onXlsxChange(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement
-  if (!input.files?.length) return
-  for (let i = 0; i < input.files.length; i++) {
-    const file = input.files[i]
-    if (!file) continue
-    const reader = new FileReader()
-    reader.onload = async (e) => {
-      if (!e.target?.result) return
-      if (!(e.target.result instanceof ArrayBuffer)) return
-      const buffer = e.target.result
-      const wb = xlsx.read(buffer, { type: 'array' })
-      try {
-        const creature = readCardFromXlsx(wb)
-        const autoBound = appSettings.autoBindMovesOnImport
-          ? bindLibraryProgramsToCreature(creature)
-          : { bound: 0, viaOrigin: 0 }
-        const importedImages = await importCharacterSheetImages(creature, buffer)
-        const idx = Creatures.value.findIndex((c) => c.code() == creature.code())
-        if (idx >= 0) Creatures.value[idx] = creature
-        else Creatures.value.push(creature)
-        ensureToken(creature.code())
-        if (importedImages) loadTokenImages()
-        captureHistory('导入角色')
-        nextTick(() => draw())
-        if (autoBound.bound > 0) {
-          const originNote = autoBound.viaOrigin > 0 ? `（含 ${autoBound.viaOrigin} 个改名原名匹配）` : ''
-          showToast(`已导入「${creature.name()}」，自动绑定 ${autoBound.bound} 个招式${originNote}`, 'success')
-        } else {
-          showToast(`已导入「${creature.name()}」`, 'success')
-        }
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : '导入失败', 'error')
-      }
-    }
-    reader.readAsArrayBuffer(file)
-  }
+  const files = input.files ? Array.from(input.files) : []
   input.value = ''
+  if (!files.length) return
+
+  const buffers = await Promise.all(
+    files.map(async (file) => {
+      try {
+        return { file, buffer: await file.arrayBuffer() }
+      } catch {
+        showToast(`无法读取文件「${file.name}」`, 'error')
+        return null
+      }
+    })
+  )
+
+  const nextCreatures = [...Creatures.value]
+  const importedNames: string[] = []
+  let totalBound = 0
+  let totalViaOrigin = 0
+  let anyImagesImported = false
+
+  for (const item of buffers) {
+    if (!item) continue
+    try {
+      const wb = readCardWorkbook(item.buffer)
+      const creature = readCardFromXlsx(wb)
+      if (appSettings.autoBindMovesOnImport) {
+        const autoBound = bindLibraryProgramsToCreature(creature)
+        totalBound += autoBound.bound
+        totalViaOrigin += autoBound.viaOrigin
+      }
+      const importedImages = await importCharacterSheetImages(creature, item.buffer)
+      if (importedImages) anyImagesImported = true
+      const idx = nextCreatures.findIndex((c) => c.code() == creature.code())
+      if (idx >= 0) nextCreatures[idx] = creature
+      else nextCreatures.push(creature)
+      ensureToken(creature.code())
+      importedNames.push(creature.name())
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '导入失败', 'error')
+    }
+  }
+
+  if (importedNames.length == 0) return
+
+  Creatures.value = nextCreatures
+  if (anyImagesImported) loadTokenImages()
+  captureHistory(importedNames.length == 1 ? '导入角色' : `导入 ${importedNames.length} 个角色`)
+  nextTick(() => draw())
+
+  if (importedNames.length == 1) {
+    if (totalBound > 0) {
+      const originNote = totalViaOrigin > 0 ? `（含 ${totalViaOrigin} 个改名原名匹配）` : ''
+      showToast(`已导入「${importedNames[0]}」，自动绑定 ${totalBound} 个招式${originNote}`, 'success')
+    } else {
+      showToast(`已导入「${importedNames[0]}」`, 'success')
+    }
+  } else {
+    const boundNote = totalBound > 0 ? `，自动绑定 ${totalBound} 个招式` : ''
+    showToast(`已导入 ${importedNames.length} 个角色${boundNote}`, 'success')
+  }
 }
 
 function onMapReactionOffer(offer: ReactionOffer): void {
@@ -3941,6 +3965,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  cancelScheduledHistoryBaseline()
   registerSceneOps(null)
   if (resizeObserver) {
     resizeObserver.disconnect()
@@ -4285,11 +4310,21 @@ interface LoadJsonOptions {
   preserveAssets?: boolean
 }
 
+let historyBaselineTimer: number | null = null
+
+function cancelScheduledHistoryBaseline(): void {
+  if (historyBaselineTimer != null) {
+    window.clearTimeout(historyBaselineTimer)
+    historyBaselineTimer = null
+  }
+}
+
 function loadFromJson(json: string, options: LoadJsonOptions = {}): void {
   const clearHistory = options.clearHistory ?? true
   const preserveView = options.preserveView ?? false
   const wasRestoring = history.isRestoring.value
   history.isRestoring.value = true
+  cancelScheduledHistoryBaseline()
   try {
     const loaded = ESSerializer.deserialize(json, ESS_CLASSES)
     if (loaded && typeof loaded === 'object' && !Array.isArray(loaded)) {
@@ -4299,19 +4334,24 @@ function loadFromJson(json: string, options: LoadJsonOptions = {}): void {
         const autoRefs = Array.isArray(data.__historyAutoRefs)
           ? (data.__historyAutoRefs as Array<Array<string | null>>)
           : null
-        Creatures.value.length = 0
+        const nextCreatures: Creature[] = new Array(arr.length)
         for (let ci = 0; ci < arr.length; ci++) {
           const c = arr[ci]
           const refRow = autoRefs?.[ci]
-          if (refRow && Array.isArray(c.moves)) {
-            for (let mi = 0; mi < c.moves.length && mi < refRow.length; mi++) {
-              const refId = refRow[mi]
-              if (refId) c.moves[mi].auto = historyAutoById.get(refId) ?? null
+          if (Array.isArray(c.moves)) {
+            for (let mi = 0; mi < c.moves.length; mi++) {
+              const mv = c.moves[mi]
+              if (refRow && mi < refRow.length) {
+                const refId = refRow[mi]
+                if (refId) mv.auto = historyAutoById.get(refId) ?? null
+              }
+              if (mv.auto) mv.auto = markRaw(mv.auto)
             }
           }
           c.validate()
-          Creatures.value.push(c)
+          nextCreatures[ci] = c
         }
+        Creatures.value = nextCreatures
         // 招式内嵌程序携带的自定义状态在读档后重新注册
         registerStatusesFromCreatures(Creatures.value)
       }
@@ -4336,9 +4376,14 @@ function loadFromJson(json: string, options: LoadJsonOptions = {}): void {
     draw()
     if (clearHistory) {
       historyAutoById.clear()
-      history.clear(historySnapshot())
+      history.clear('')
       isDirty.value = false
       lastSavedAt.value = Date.now()
+      // 延迟建立初始撤销快照，让读档后的界面立即响应并完成首帧绘制。
+      historyBaselineTimer = window.setTimeout(() => {
+        historyBaselineTimer = null
+        history.markRestored(historySnapshot())
+      }, 0)
     } else {
       history.markRestored(historySnapshot())
       isDirty.value = true

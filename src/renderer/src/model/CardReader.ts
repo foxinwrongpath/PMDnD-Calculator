@@ -21,6 +21,27 @@ import * as xlsx from 'xlsx'
 import { ResistManager, StatusManager } from './StatusManager'
 
 /**
+ * 按需读取角色卡工作簿：仅解析前 6 张核心表（人物/状态/属性/特性/装备/招式）以及可选的「自定义法表」，
+ * 跳过种族值/法表大全等大型参考表，并关闭样式/公式/HTML/数字格式解析以大幅提升导入速度。
+ */
+export function readCardWorkbook(buffer: ArrayBuffer): xlsx.WorkBook {
+  const meta = xlsx.read(buffer, { type: 'array', bookSheets: true })
+  const sheetNames = meta.SheetNames ?? []
+  const targetSheets = sheetNames.slice(0, 6)
+  if (sheetNames.includes('自定义法表') && !targetSheets.includes('自定义法表')) {
+    targetSheets.push('自定义法表')
+  }
+  return xlsx.read(buffer, {
+    type: 'array',
+    sheets: targetSheets,
+    cellStyles: false,
+    cellFormula: false,
+    cellHTML: false,
+    cellNF: false
+  })
+}
+
+/**
  * 从「自定义法表」工作表解析「招式名 -> 招式原名」映射。
  * 改名招式可借此追溯官方招式并复用内置自动程序。
  */

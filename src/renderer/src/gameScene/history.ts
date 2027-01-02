@@ -62,11 +62,14 @@ export interface HistoryManagerOptions {
   debounceMs?: number
 }
 
+const historyTextEncoder = new TextEncoder()
+
 export class HistoryManager {
   private readonly maxEntries: number
   private readonly maxBytes: number
   private readonly debounceMs: number
   private currentSnapshot = ''
+  private currentSnapshotByteSize = 0
   private debounceTimer: number | null = null
   private pendingSnapshot: (() => string) | null = null
   private pendingLabel: string | (() => string) = '编辑'
@@ -88,6 +91,7 @@ export class HistoryManager {
   initialize(snapshot: string): void {
     this.cancelPending()
     this.currentSnapshot = snapshot
+    this.currentSnapshotByteSize = snapshot ? historyTextEncoder.encode(snapshot).byteLength : 0
     this.undoStack.value = []
     this.redoStack.value = []
     this.transactionDepth = 0
@@ -154,8 +158,13 @@ export class HistoryManager {
     this.cancelPending()
     const previous = this.undoStack.value.pop()
     if (!previous) return null
-    this.redoStack.value.push(this.makeSnapshot(this.currentSnapshot, previous.label))
+    this.redoStack.value.push({
+      label: previous.label,
+      data: this.currentSnapshot,
+      byteSize: this.currentSnapshotByteSize
+    })
     this.currentSnapshot = previous.data
+    this.currentSnapshotByteSize = previous.byteSize
     this.prune(this.redoStack.value)
     return previous.data
   }
@@ -165,14 +174,20 @@ export class HistoryManager {
     this.cancelPending()
     const next = this.redoStack.value.pop()
     if (!next) return null
-    this.undoStack.value.push(this.makeSnapshot(this.currentSnapshot, next.label))
+    this.undoStack.value.push({
+      label: next.label,
+      data: this.currentSnapshot,
+      byteSize: this.currentSnapshotByteSize
+    })
     this.currentSnapshot = next.data
+    this.currentSnapshotByteSize = next.byteSize
     this.prune(this.undoStack.value)
     return next.data
   }
 
   markRestored(snapshot: string): void {
     this.currentSnapshot = snapshot
+    this.currentSnapshotByteSize = snapshot ? historyTextEncoder.encode(snapshot).byteLength : 0
   }
 
   dispose(): void {
@@ -181,18 +196,17 @@ export class HistoryManager {
 
   private commit(snapshot: string, label: string): void {
     if (snapshot == this.currentSnapshot) return
-    this.undoStack.value.push(this.makeSnapshot(this.currentSnapshot, label))
+    if (this.currentSnapshot) {
+      this.undoStack.value.push({
+        label,
+        data: this.currentSnapshot,
+        byteSize: this.currentSnapshotByteSize
+      })
+    }
     this.currentSnapshot = snapshot
+    this.currentSnapshotByteSize = snapshot ? historyTextEncoder.encode(snapshot).byteLength : 0
     this.redoStack.value = []
     this.prune(this.undoStack.value)
-  }
-
-  private makeSnapshot(data: string, label: string): HistorySnapshot {
-    return {
-      label,
-      data,
-      byteSize: new TextEncoder().encode(data).byteLength
-    }
   }
 
   private prune(stack: HistorySnapshot[]): void {
@@ -212,7 +226,7 @@ export class HistoryManager {
     const sum = (items: HistorySnapshot[]) =>
       items.reduce((total, item) => total + item.byteSize, 0)
     return (
-      new TextEncoder().encode(this.currentSnapshot).byteLength +
+      this.currentSnapshotByteSize +
       sum(this.undoStack.value) +
       sum(this.redoStack.value)
     )
