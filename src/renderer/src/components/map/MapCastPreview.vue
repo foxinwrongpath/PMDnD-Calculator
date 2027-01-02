@@ -639,12 +639,12 @@ const emit = defineEmits<{
   font-size: 12px;
   border-radius: 999px;
   border-color: rgba(217, 119, 6, 0.55);
-  background: #fffbeb;
+  background: var(--theme-warning-bg);
   color: #92400e;
   font-weight: 600;
 }
 
 .mcp-reaction-btn:hover:not(:disabled) {
-  background: #fef3c7;
+  background: var(--theme-warning-bg);
 }
 </style>

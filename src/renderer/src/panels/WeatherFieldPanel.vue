@@ -476,14 +476,14 @@ const effectIntensities = computed<{ elem: string; val: number }[]>(() => {
   height: 22px;
   padding: 0;
   border: 1px solid #d0d4d9;
-  background: #f7f8fa;
-  color: #333;
+  background: var(--theme-bg-soft);
+  color: var(--theme-text);
   cursor: pointer;
   line-height: 18px;
 }
 
 .weather-panel-toggle:hover {
-  background: #e8f0fe;
+  background: var(--theme-accent-soft);
 }
 
 .weather-summary {
@@ -510,7 +510,7 @@ const effectIntensities = computed<{ elem: string; val: number }[]>(() => {
   min-height: 22px;
   padding: 2px 7px;
   border: 1px solid #d8dde3;
-  background: #fff;
+  background: var(--theme-surface);
   white-space: nowrap;
 }
 
@@ -532,7 +532,7 @@ const effectIntensities = computed<{ elem: string; val: number }[]>(() => {
 
 .weather-summary-empty {
   padding: 3px 0;
-  color: #777;
+  color: var(--theme-text-muted);
   font-size: 12px;
 }
 
@@ -593,7 +593,7 @@ const effectIntensities = computed<{ elem: string; val: number }[]>(() => {
 }
 
 .env-layer-controls > button:hover {
-  background: #e8f0fe;
+  background: var(--theme-accent-soft);
 }
 
 .env-state-hint {

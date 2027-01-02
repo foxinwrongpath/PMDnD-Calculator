@@ -313,7 +313,7 @@ function saveCurrentSettings(asset: MapAsset): void {
 }
 
 .empty-state {
-  color: #777;
+  color: var(--theme-text-muted);
   padding: 2em 0;
   text-align: center;
 }
@@ -352,14 +352,14 @@ function saveCurrentSettings(asset: MapAsset): void {
 }
 
 .asset-row.active {
-  background: #e8f0fe;
+  background: var(--theme-accent-soft);
 }
 
 .asset-row img {
   width: 40px;
   height: 40px;
   object-fit: contain;
-  background: #f5f5f5;
+  background: var(--theme-bg-soft);
   border: 1px solid #ddd;
 }
 
@@ -370,7 +370,7 @@ function saveCurrentSettings(asset: MapAsset): void {
 }
 
 .asset-row small {
-  color: #666;
+  color: var(--theme-text-muted);
   white-space: nowrap;
 }
 
@@ -392,7 +392,7 @@ function saveCurrentSettings(asset: MapAsset): void {
   max-width: 100%;
   max-height: 180px;
   object-fit: contain;
-  background: #f5f5f5;
+  background: var(--theme-bg-soft);
   border: 1px solid #ddd;
 }
 
@@ -403,7 +403,7 @@ function saveCurrentSettings(asset: MapAsset): void {
   gap: 0.25em;
   margin-bottom: 0.6em;
   font-size: 13px;
-  color: #555;
+  color: var(--theme-text-muted);
 }
 
 .button-row {

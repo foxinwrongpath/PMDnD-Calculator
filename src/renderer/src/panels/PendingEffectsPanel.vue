@@ -790,13 +790,13 @@ function submitCreate(): void {
 
 .pp-filter-btn--ready.active {
   border-color: #d97706;
-  background: #fef3c7;
+  background: var(--theme-warning-bg);
   color: #92400e;
 }
 
 .pp-filter-btn--expired.active {
   border-color: #dc2626;
-  background: #fee2e2;
+  background: var(--theme-error-bg);
   color: #991b1b;
 }
 
@@ -807,7 +807,7 @@ function submitCreate(): void {
 .pp-soon-tag {
   padding: 1px 6px;
   border-radius: 999px;
-  background: #fef3c7;
+  background: var(--theme-warning-bg);
   color: #92400e;
   font-size: 10.5px;
   font-weight: 600;

@@ -138,8 +138,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
   overflow: hidden;
   border: 1px solid #d9dde5;
   border-radius: 14px;
-  background: #ffffff;
-  color: #242936;
+  background: var(--theme-surface);
+  color: var(--theme-text);
   box-shadow: 0 18px 48px rgba(20, 26, 38, 0.28);
 }
 
@@ -161,7 +161,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
 
 .confirm-header p {
   margin: 6px 0 0;
-  color: #687184;
+  color: var(--theme-text-muted);
   font-size: 12.5px;
   line-height: 1.55;
   white-space: pre-line;
@@ -184,8 +184,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
 }
 
 .confirm-close:hover {
-  background: #eef0f5;
-  color: #242936;
+  background: var(--theme-hover);
+  color: var(--theme-text);
 }
 
 .confirm-body {
@@ -202,7 +202,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
   padding: 10px 12px;
   border: 1px solid #e4e8ef;
   border-radius: 10px;
-  background: #f8f9fc;
+  background: var(--theme-surface-soft);
   cursor: pointer;
   transition: border-color 0.15s ease, background 0.15s ease;
 }
@@ -227,12 +227,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
 .confirm-option-label {
   font-size: 13px;
   font-weight: 500;
-  color: #242936;
+  color: var(--theme-text);
 }
 
 .confirm-option-hint {
   font-size: 11.5px;
-  color: #687184;
+  color: var(--theme-text-muted);
   line-height: 1.4;
 }
 
@@ -256,8 +256,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
 
 .confirm-btn--cancel {
   border-color: #d9dde5;
-  background: #ffffff;
-  color: #3a4252;
+  background: var(--theme-surface);
+  color: var(--theme-text-secondary);
 }
 
 .confirm-btn--cancel:hover {

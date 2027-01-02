@@ -160,8 +160,8 @@ function onInputKeydown(event: KeyboardEvent): void {
   overflow: hidden;
   border: 1px solid #d9dde5;
   border-radius: 14px;
-  background: #ffffff;
-  color: #242936;
+  background: var(--theme-surface);
+  color: var(--theme-text);
   box-shadow: 0 20px 56px rgba(20, 26, 38, 0.3);
 }
 
@@ -186,7 +186,7 @@ function onInputKeydown(event: KeyboardEvent): void {
   border: 0;
   outline: none;
   background: transparent;
-  color: #242936;
+  color: var(--theme-text);
   font: inherit;
   font-size: 15px;
 }
@@ -276,7 +276,7 @@ kbd {
   gap: 14px;
   padding: 8px 14px;
   border-top: 1px solid #e4e8ef;
-  background: #f8f9fc;
+  background: var(--theme-surface-soft);
   color: #6b7486;
   font-size: 11px;
 }

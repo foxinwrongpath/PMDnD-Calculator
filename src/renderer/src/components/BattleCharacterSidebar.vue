@@ -201,7 +201,7 @@ onBeforeUnmount(() => parentResizeObserver?.disconnect())
   min-height: 0;
   border-right: 1px solid #e0e0e0;
   background: #fafafa;
-  color: #222;
+  color: var(--theme-text);
   display: flex;
   flex-direction: column;
   font-size: 13px;
@@ -221,13 +221,13 @@ onBeforeUnmount(() => parentResizeObserver?.disconnect())
   min-height: 28px;
   border: 1px solid #d6d6d6;
   border-radius: 4px;
-  background: #fff;
-  color: #333;
+  background: var(--theme-surface);
+  color: var(--theme-text);
   cursor: pointer;
 }
 
 .sidebar-toggle:hover {
-  background: #f1f1f1;
+  background: var(--theme-bg-muted);
 }
 
 .sidebar-list {
@@ -293,8 +293,8 @@ onBeforeUnmount(() => parentResizeObserver?.disconnect())
   justify-content: center;
   border: 1px solid #d0d0d0;
   border-radius: 4px;
-  background: #fff;
-  color: #333;
+  background: var(--theme-surface);
+  color: var(--theme-text);
   font-weight: 700;
   font-size: 11px;
   line-height: 1;
@@ -321,7 +321,7 @@ onBeforeUnmount(() => parentResizeObserver?.disconnect())
   flex-shrink: 0;
   max-width: 6em;
   overflow: hidden;
-  color: #666;
+  color: var(--theme-text-muted);
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;

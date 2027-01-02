@@ -4852,7 +4852,7 @@ provide('tacticalMapContext', {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #ffffff;
+  background: var(--theme-surface);
   position: relative;
   user-select: none;
   overscroll-behavior: none;

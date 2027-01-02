@@ -306,19 +306,19 @@ watch(
   flex-direction: column;
   gap: 0.25em;
   font-size: 13px;
-  color: #555;
+  color: var(--theme-text-muted);
 }
 
 .field-grid > div {
   display: flex;
   flex-direction: column;
   gap: 0.25em;
-  color: #555;
+  color: var(--theme-text-muted);
   font-size: 13px;
 }
 
 .field-preview--drawing-only {
-  color: #666;
+  color: var(--theme-text-muted);
 }
 
 .field-panel :deep(.vue-number-input) {
@@ -331,7 +331,7 @@ watch(
   max-width: 180px;
   min-height: 32px;
   border: 1px solid #ccc;
-  background: #fff;
+  background: var(--theme-surface);
   padding: 2px;
 }
 
@@ -361,7 +361,7 @@ watch(
 
 .field-note {
   margin-top: 1em;
-  color: #666;
+  color: var(--theme-text-muted);
   font-size: 13px;
   line-height: 1.5;
 }

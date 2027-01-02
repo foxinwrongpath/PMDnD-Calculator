@@ -359,7 +359,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onDocKeydown))
 .toolbar button.active,
 .tool-popover-trigger.active {
   border-color: #a8c7fa;
-  background: #e8f0fe;
+  background: var(--theme-accent-soft);
   color: #1a5fb4;
 }
 
@@ -421,7 +421,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onDocKeydown))
 
 .shape-menu-item.active {
   border-color: #a8c7fa;
-  background: #e8f0fe;
+  background: var(--theme-accent-soft);
   color: #1a5fb4;
   font-weight: 600;
 }

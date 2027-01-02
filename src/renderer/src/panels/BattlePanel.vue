@@ -280,7 +280,7 @@ onUpdated(() => {
       <p class="battle-legacy-note">
         单目标详算视图：用于精细拆解伤害/抗性组成，或由 DM 临时覆盖/手调数值。常规多目标与自动结算请使用「施法」面板（<code>Ctrl/⌘+1</code>）。
       </p>
-      <div style="background-color: white; position: sticky; top: 0; z-index: 10">
+      <div style="background-color: var(--theme-surface); position: sticky; top: 0; z-index: 10">
         <div class="w3-bar">
           <button
             class="w3-bar-item w3-button"

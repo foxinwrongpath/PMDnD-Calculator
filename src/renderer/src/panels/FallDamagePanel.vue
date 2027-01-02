@@ -341,7 +341,7 @@ async function settle(power: number, name: string): Promise<void> {
   padding: 0.85em;
   border: 1px solid #ddd;
   border-radius: 8px;
-  background: #fff;
+  background: var(--theme-surface);
 }
 
 .fall-section + .fall-section {
@@ -373,7 +373,7 @@ async function settle(power: number, name: string): Promise<void> {
 
 .result-card small,
 .fall-hint {
-  color: #666;
+  color: var(--theme-text-muted);
   line-height: 1.45;
 }
 
@@ -425,7 +425,7 @@ async function settle(power: number, name: string): Promise<void> {
   box-sizing: border-box;
   resize: vertical;
   border: 1px solid #b7cfba;
-  background: #fff;
+  background: var(--theme-surface);
   padding: 0.55em;
   font: inherit;
   line-height: 1.5;

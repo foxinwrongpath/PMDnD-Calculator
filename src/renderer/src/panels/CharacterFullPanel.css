@@ -2,7 +2,7 @@
   height: 100%;
   overflow: auto;
   box-sizing: border-box;
-  background: #fff;
+  background: var(--theme-surface);
   font-size: 14px;
 }
 
@@ -29,7 +29,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  background-color: white;
+  background-color: var(--theme-surface);
   border-bottom: 1px solid #e7e7e7;
   padding: 4px;
 }
@@ -73,7 +73,7 @@
   margin: 0.6em 0;
   border: 1px solid #dfe3e8;
   border-radius: 6px;
-  background: #fff;
+  background: var(--theme-surface);
   overflow: hidden;
 }
 
@@ -87,7 +87,7 @@
   gap: 0.65em;
   min-height: 36px;
   padding: 0.45em 0.65em;
-  background: #f6f7f9;
+  background: var(--theme-bg-soft);
   cursor: pointer;
   list-style: none;
   user-select: none;
@@ -113,7 +113,7 @@
 .section-title {
   flex: 0 0 auto;
   font-weight: 700;
-  color: #1f2328;
+  color: var(--theme-text);
 }
 
 .summary-metrics {
@@ -132,7 +132,7 @@
   padding: 1px 7px;
   border: 1px solid #d8dee4;
   border-radius: 999px;
-  background: #fff;
+  background: var(--theme-surface);
   color: #454c56;
   font-size: 12px;
   line-height: 1.35;
@@ -229,13 +229,13 @@
 }
 
 .character-code {
-  color: #666;
+  color: var(--theme-text-muted);
   font-size: 12px;
   margin-top: 2px;
 }
 
 .character-profile {
-  color: #555;
+  color: var(--theme-text-muted);
   font-size: 13px;
   line-height: 1.25;
 }
@@ -251,7 +251,7 @@
   align-items: center;
   padding: 2px 7px;
   border: 1px solid #e0e0e0;
-  background: #f7f7f7;
+  background: var(--theme-bg-soft);
   font-size: 12px;
 }
 
@@ -496,7 +496,7 @@
 }
 
 .overview-stat strong {
-  color: #1f2328;
+  color: var(--theme-text);
   font-size: 20px;
   line-height: 1.1;
 }
@@ -638,7 +638,7 @@
   min-height: 40px;
   overflow: hidden;
   border: 1px solid #ddd;
-  background: #f1f1f1;
+  background: var(--theme-bg-muted);
 }
 
 .overview-mode .overview-resource-card {
@@ -682,7 +682,7 @@
 
 .temporary-race-form label {
   min-width: 0;
-  color: #555;
+  color: var(--theme-text-muted);
   font-size: 12px;
   text-align: left;
 }
@@ -762,7 +762,7 @@
   border: 1px solid #bbb;
   border-radius: 3px;
   box-sizing: border-box;
-  background: #fff;
+  background: var(--theme-surface);
   color: inherit;
   font: inherit;
   text-align: center;
@@ -786,7 +786,7 @@
 
 .readonly-cell-input {
   background: rgba(0, 0, 0, 0.035);
-  color: #666;
+  color: var(--theme-text-muted);
   cursor: text;
 }
 
@@ -843,8 +843,8 @@
   justify-content: center;
   gap: 0.4em;
   padding: 0 0.65em;
-  background: #f1f1f1;
-  color: #6b7280;
+  background: var(--theme-bg-muted);
+  color: var(--theme-text-muted);
   font-weight: 650;
   cursor: pointer;
   user-select: none;
@@ -852,7 +852,7 @@
 
 .concentration-card.active {
   border-color: #d6aa23;
-  background: #fff3cd;
+  background: var(--theme-warning-bg);
   color: #725800;
 }
 
@@ -927,7 +927,7 @@
 }
 
 .muted-label {
-  color: #555;
+  color: var(--theme-text-muted);
 }
 
 .resource-max,
@@ -1174,18 +1174,18 @@
 .equipment-tag,
 .item-tag {
   display: inline-block;
-  background-color: #f0f0f0;
+  background-color: var(--theme-bg-muted);
   border: 1px solid #ccc;
   border-radius: 4px;
   padding: 0.1em 0.3em;
   margin: 0.1em;
   font-size: 0.8em;
-  color: #333;
+  color: var(--theme-text);
 }
 
 .weight-info {
   font-weight: normal;
-  color: #666;
+  color: var(--theme-text-muted);
   font-size: 0.9em;
 }
 

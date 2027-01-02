@@ -741,7 +741,7 @@ onUpdated(() => {
   flex: 0 0 auto;
   font-size: 13px;
   font-weight: 650;
-  color: #555;
+  color: var(--theme-text-muted);
 }
 
 .status-creature-select {
@@ -752,7 +752,7 @@ onUpdated(() => {
   padding: 4px 9px;
   border: 1px solid #cfcfcf;
   border-radius: 4px;
-  background: #f7f7f7;
+  background: var(--theme-bg-soft);
   color: inherit;
   font: inherit;
   font-size: 13px;
@@ -769,7 +769,7 @@ onUpdated(() => {
   overflow: hidden;
   border: 1px solid #cfcfcf;
   border-radius: 4px;
-  background: #f7f7f7;
+  background: var(--theme-bg-soft);
 }
 
 .status-creature-identity strong {
@@ -784,7 +784,7 @@ onUpdated(() => {
   overflow: hidden;
   padding: 1px 4px;
   background: #e8e8e8;
-  color: #555;
+  color: var(--theme-text-muted);
   font-size: 0.85em;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -796,7 +796,7 @@ onUpdated(() => {
   overflow: hidden;
   border: 1px solid #d8d8d8;
   border-radius: 6px;
-  background-color: #fff;
+  background-color: var(--theme-surface);
 }
 
 .status-tab-button {
@@ -907,27 +907,27 @@ onUpdated(() => {
   padding: 0.35em 0.75em;
   border: 1px solid #d0d0d0;
   border-radius: 4px;
-  background: #f2f2f2;
-  color: #666;
+  background: var(--theme-bg-muted);
+  color: var(--theme-text-muted);
   vertical-align: middle;
 }
 
 .round-indicator.active {
-  border-color: #2e7d32;
-  background: #e8f5e9;
-  color: #1b5e20;
+  border-color: color-mix(in srgb, var(--theme-success-text) 45%, transparent);
+  background: var(--theme-success-bg);
+  color: var(--theme-success-text);
   font-weight: 600;
 }
 
 .field-status-row td {
-  background: #f4f7fb;
-  color: #263238;
+  background: var(--theme-surface-soft);
+  color: var(--theme-text);
   font-weight: 600;
 }
 
 .weather-status-row td {
-  background: #fff8e1;
-  color: #3e2723;
+  background: var(--theme-focus-bg);
+  color: var(--theme-focus-text);
   font-weight: 600;
 }
 
@@ -936,8 +936,8 @@ onUpdated(() => {
 }
 
 .manual-convert-button {
-  color: #5f4300 !important;
-  border-color: #d6aa2b !important;
-  background: #fff8df !important;
+  color: var(--theme-focus-text);
+  border-color: #d6aa2b;
+  background: var(--theme-focus-bg);
 }
 </style>

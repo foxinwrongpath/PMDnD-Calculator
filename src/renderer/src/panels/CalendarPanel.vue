@@ -204,7 +204,7 @@ function formatLocalDate(dateString: string): string {
 .date-text {
   font-size: 1.5em;
   font-weight: bold;
-  color: #333;
+  color: var(--theme-text);
 }
 .info-row {
   display: flex;
@@ -231,13 +231,13 @@ function formatLocalDate(dateString: string): string {
 }
 .info-label {
   font-size: 0.9em;
-  color: #666;
+  color: var(--theme-text-muted);
   margin-bottom: 0.2em;
 }
 .info-value {
   font-size: 1.2em;
   font-weight: bold;
-  color: #333;
+  color: var(--theme-text);
   word-break: break-word;
   padding: 0 0.2em;
 }

@@ -123,8 +123,8 @@ const mapShortcuts = [
   overflow: hidden;
   border: 1px solid #d9dde5;
   border-radius: 14px;
-  background: #ffffff;
-  color: #242936;
+  background: var(--theme-surface);
+  color: var(--theme-text);
   box-shadow: 0 18px 48px rgba(20, 26, 38, 0.28);
 }
 
@@ -145,7 +145,7 @@ const mapShortcuts = [
 
 .shortcut-header p {
   margin: 5px 0 0;
-  color: #687184;
+  color: var(--theme-text-muted);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -167,8 +167,8 @@ const mapShortcuts = [
 }
 
 .shortcut-close:hover {
-  background: #eef0f5;
-  color: #242936;
+  background: var(--theme-hover);
+  color: var(--theme-text);
 }
 
 .shortcut-body {
@@ -246,8 +246,8 @@ kbd {
   gap: 12px;
   padding: 12px 20px;
   border-top: 1px solid #e4e8ef;
-  background: #f8f9fc;
-  color: #687184;
+  background: var(--theme-surface-soft);
+  color: var(--theme-text-muted);
   font-size: 12px;
 }
 

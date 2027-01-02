@@ -43,8 +43,8 @@ import { dismissToast, toasts } from '../toast'
   border: 1px solid #cfd5df;
   border-left-width: 4px;
   border-radius: 10px;
-  background: #ffffff;
-  color: #242936;
+  background: var(--theme-surface);
+  color: var(--theme-text);
   box-shadow: 0 8px 24px rgba(25, 34, 50, 0.18);
   font-size: 13px;
   line-height: 1.45;
@@ -89,7 +89,7 @@ import { dismissToast, toasts } from '../toast'
 
 .toast-close:hover {
   background: rgba(0, 0, 0, 0.07);
-  color: #242936;
+  color: var(--theme-text);
 }
 
 @keyframes toast-in {

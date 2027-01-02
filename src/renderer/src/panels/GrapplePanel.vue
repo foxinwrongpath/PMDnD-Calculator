@@ -435,6 +435,6 @@ function outcomeColor(): string {
 
 .hint {
   margin-top: 0.55em;
-  color: #555;
+  color: var(--theme-text-muted);
 }
 </style>

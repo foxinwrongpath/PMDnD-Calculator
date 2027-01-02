@@ -55,7 +55,7 @@ const licenseUrl = `${repositoryUrl}/blob/main/LICENSE`
 }
 
 .version {
-  color: #666;
+  color: var(--theme-text-muted);
 }
 
 .about-details {

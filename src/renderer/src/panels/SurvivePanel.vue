@@ -789,7 +789,7 @@ for (const c of thisCreatures.value) {
   height: 100%;
   min-height: 0;
   display: flex;
-  background: #f7f7f5;
+  background: var(--theme-bg-soft);
   container-type: inline-size;
 }
 
@@ -810,8 +810,8 @@ for (const c of thisCreatures.value) {
 }
 
 .survive-card {
-  background: #fff;
-  border: 1px solid #dcdcdc;
+  background: var(--theme-surface);
+  border: 1px solid var(--theme-border);
   border-radius: 6px;
   padding: 10px;
   box-sizing: border-box;
@@ -826,17 +826,17 @@ for (const c of thisCreatures.value) {
 
 .mode-tabs {
   display: inline-flex;
-  border: 1px solid #d4d4d4;
+  border: 1px solid var(--theme-border);
   border-radius: 5px;
   overflow: hidden;
-  background: #f3f3f3;
+  background: var(--theme-bg-muted);
 }
 
 .mode-button {
   border: 0;
-  border-right: 1px solid #d4d4d4;
+  border-right: 1px solid var(--theme-border);
   background: transparent;
-  color: #333;
+  color: var(--theme-text-secondary);
   min-height: 30px;
   padding: 0 12px;
   cursor: pointer;
@@ -848,17 +848,17 @@ for (const c of thisCreatures.value) {
 }
 
 .mode-button.active {
-  background: #222;
+  background: var(--theme-accent);
   color: #fff;
 }
 
 .initiative-mode-action {
   min-height: 32px;
   padding: 5px 14px;
-  border: 1px solid #b8c6d8;
+  border: 1px solid color-mix(in srgb, var(--theme-accent) 40%, transparent);
   border-radius: 5px;
-  background: #e8f0fe;
-  color: #1f4f8a;
+  background: var(--theme-accent-soft);
+  color: var(--theme-accent);
   font-weight: 650;
   white-space: nowrap;
 }
@@ -873,14 +873,14 @@ for (const c of thisCreatures.value) {
   margin-left: auto;
   padding: 4px 8px;
   border-radius: 999px;
-  background: #eee;
-  color: #333;
+  background: var(--theme-bg-muted);
+  color: var(--theme-text-secondary);
   font-size: 12px;
 }
 
 .selected-summary {
   margin-top: 8px;
-  color: #555;
+  color: var(--theme-text-tertiary);
   font-size: 12px;
   line-height: 1.45;
   overflow-wrap: anywhere;
@@ -889,9 +889,9 @@ for (const c of thisCreatures.value) {
 .initiative-editor {
   margin-top: 8px;
   overflow: hidden;
-  border: 1px solid #d7dee8;
+  border: 1px solid var(--theme-border);
   border-radius: 5px;
-  background: #f8fbff;
+  background: var(--theme-surface-soft);
 }
 
 .initiative-editor-header {
@@ -900,11 +900,11 @@ for (const c of thisCreatures.value) {
   align-items: center;
   gap: 8px;
   padding: 4px 8px;
-  border-bottom: 1px solid #d7dee8;
+  border-bottom: 1px solid var(--theme-border);
 }
 
 .initiative-editor-header > span {
-  color: #667085;
+  color: var(--theme-text-muted);
   font-size: 11px;
 }
 
@@ -928,7 +928,7 @@ for (const c of thisCreatures.value) {
 }
 
 .initiative-editor-row + .initiative-editor-row {
-  border-top: 1px solid #e5eaf0;
+  border-top: 1px solid var(--theme-border);
 }
 
 .initiative-actor-name {
@@ -940,15 +940,15 @@ for (const c of thisCreatures.value) {
 }
 
 .initiative-actor-name small {
-  color: #777;
+  color: var(--theme-text-muted);
   font-weight: 400;
 }
 
 .initiative-copy-warning {
   padding: 4px 8px;
-  border-top: 1px solid #efdca4;
-  background: #fff3cd;
-  color: #8a5a00;
+  border-top: 1px solid color-mix(in srgb, var(--theme-warning-text) 25%, transparent);
+  background: var(--theme-warning-bg);
+  color: var(--theme-warning-text);
   font-size: 11px;
   text-align: center;
 }
@@ -969,7 +969,7 @@ for (const c of thisCreatures.value) {
   min-width: 0;
   display: grid;
   gap: 4px;
-  color: #333;
+  color: var(--theme-text-secondary);
   font-size: 12px;
 }
 
@@ -1008,7 +1008,7 @@ for (const c of thisCreatures.value) {
 }
 
 .inline-note {
-  color: #666;
+  color: var(--theme-text-muted);
   font-size: 12px;
 }
 

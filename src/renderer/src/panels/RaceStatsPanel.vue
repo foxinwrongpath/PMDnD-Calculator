@@ -556,7 +556,7 @@ function applyPaste(): void {
 
 .control-label,
 .exception-control > span {
-  color: #555;
+  color: var(--theme-text-muted);
   font-size: 12px;
   font-weight: 600;
 }
@@ -610,7 +610,7 @@ function applyPaste(): void {
 }
 
 .adjustment-input small {
-  color: #777;
+  color: var(--theme-text-muted);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
 }
@@ -657,7 +657,7 @@ function applyPaste(): void {
 .race-explainer {
   max-width: 55em;
   margin-top: 1em;
-  color: #555;
+  color: var(--theme-text-muted);
   font-size: small;
   line-height: 1.8;
 }

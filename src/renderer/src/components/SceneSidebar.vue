@@ -454,8 +454,8 @@ watch(
 
 .sidebar-collapse:hover {
   border-color: #d4d8e2;
-  background: #fff;
-  color: #493c88;
+  background: var(--theme-surface);
+  color: var(--theme-accent);
 }
 
 .sidebar-scroll {
@@ -508,8 +508,8 @@ watch(
 
 .sidebar-primary-button:hover,
 .sidebar-primary-button.active {
-  background: #e8e5f6;
-  color: #493c88;
+  background: var(--theme-accent-soft);
+  color: var(--theme-accent);
 }
 
 .sidebar-search-button {

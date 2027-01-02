@@ -196,7 +196,7 @@ function updateRenderScale(event: Event): void {
 
 .setting-hint {
   margin: -6px 0 0;
-  color: #687184;
+  color: var(--theme-text-muted);
   font-size: 12px;
   line-height: 1.6;
 }
@@ -244,8 +244,8 @@ function updateRenderScale(event: Event): void {
   padding: 5px 10px;
   border: 0;
   border-right: 1px solid #d1d1d1;
-  background: #fff;
-  color: #444;
+  background: var(--theme-surface);
+  color: var(--theme-text-secondary);
   font: inherit;
   cursor: pointer;
   white-space: nowrap;

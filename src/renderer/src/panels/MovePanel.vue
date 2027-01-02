@@ -1234,8 +1234,8 @@ onUpdated(() => {
   height: 100%;
   min-height: 0;
   display: flex;
-  background: #fff;
-  color: #222;
+  background: var(--theme-surface);
+  color: var(--theme-text);
 }
 
 .move-panel-main {
@@ -1249,8 +1249,8 @@ onUpdated(() => {
   position: sticky;
   top: 0;
   z-index: 10;
-  background: #fff;
-  border-bottom: 1px solid #eee;
+  background: var(--theme-surface);
+  border-bottom: 1px solid var(--theme-border);
 }
 
 .move-panel-content {

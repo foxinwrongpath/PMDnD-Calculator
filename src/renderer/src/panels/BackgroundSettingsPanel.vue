@@ -286,7 +286,7 @@ function importBackground(event: Event): void {
   flex-direction: column;
   gap: 0.25em;
   font-size: 13px;
-  color: #555;
+  color: var(--theme-text-muted);
 }
 
 .section-line select {
@@ -314,12 +314,12 @@ function importBackground(event: Event): void {
   max-width: 100%;
   max-height: 160px;
   object-fit: contain;
-  background: #f5f5f5;
+  background: var(--theme-bg-soft);
   border: 1px solid #ddd;
 }
 
 .muted {
-  color: #777;
+  color: var(--theme-text-muted);
   margin-bottom: 0.35em;
 }
 

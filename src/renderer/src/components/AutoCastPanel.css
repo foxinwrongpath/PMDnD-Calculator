@@ -562,13 +562,13 @@
   padding: 2px 9px;
   border: 1px solid rgba(217, 119, 6, 0.55);
   border-radius: 999px;
-  background: #fffbeb;
-  color: #92400e;
+  background: var(--theme-warning-bg);
+  color: var(--theme-warning-text);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
 }
 
 .auto-reaction-btn:hover {
-  background: #fef3c7;
+  filter: brightness(0.96);
 }

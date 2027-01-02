@@ -294,7 +294,7 @@ function deleteCharacter(c: Creature): void {
 }
 
 .drag-handle {
-  color: #777;
+  color: var(--theme-text-muted);
   cursor: grab;
   font-size: 14px;
   line-height: 1;
