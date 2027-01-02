@@ -3,6 +3,14 @@ import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import fs from 'fs'
+import {
+  deleteQuickSaveMetaEntry,
+  externalizeQuickSaveAssets,
+  hydrateQuickSaveAssets,
+  readQuickSaveMeta,
+  updateQuickSaveMetaEntry,
+  writeQuickSaveMeta
+} from './assetStore'
 
 const title = 'PMDnD计算器'
 
@@ -40,20 +48,40 @@ function getQuickSaveSlots(): {
   characterCount?: number
   fileSizeBytes?: number
 }[] {
-  return Array.from({ length: quickSlotCount }, (_, i) => {
+  const meta = readQuickSaveMeta(saveDir)
+  let metaDirty = false
+  const slots = Array.from({ length: quickSlotCount }, (_, i) => {
     const slot = i + 1
+    const fileName = quickSlotFileName(slot)
     const filePath = quickSlotPath(slot)
-    if (!fs.existsSync(filePath)) return { slot, exists: false }
+    if (!fs.existsSync(filePath)) {
+      if (fileName in meta) {
+        delete meta[fileName]
+        metaDirty = true
+      }
+      return { slot, exists: false }
+    }
     const stat = fs.statSync(filePath)
+    const cached = meta[fileName]
+    let characterCount: number
+    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+      characterCount = cached.characterCount
+    } else {
+      characterCount = quickSaveCharacterCount(filePath)
+      meta[fileName] = { mtimeMs: stat.mtimeMs, size: stat.size, characterCount }
+      metaDirty = true
+    }
     return {
       slot,
       exists: true,
       updatedAt: stat.mtimeMs,
-      fileName: quickSlotFileName(slot),
-      characterCount: quickSaveCharacterCount(filePath),
+      fileName,
+      characterCount,
       fileSizeBytes: stat.size
     }
   })
+  if (metaDirty) writeQuickSaveMeta(saveDir, meta)
+  return slots
 }
 
 function chooseQuickSaveSlot(requestedSlot?: number): number {
@@ -112,6 +140,7 @@ ipcMain.handle('deleteQuickSave', async (_event, slot: number) => {
   try {
     const filePath = quickSlotPath(normalized)
     if (fs.existsSync(filePath)) fs.unlinkSync(filePath)
+    deleteQuickSaveMetaEntry(saveDir, quickSlotFileName(normalized))
     return { success: true }
   } catch (error) {
     return { success: false, message: String(error) }
@@ -125,7 +154,8 @@ ipcMain.handle('quickLoad', async (_event, slot?: number) => {
     if (target == null) return { success: false, message: '快速存档位中没有存档' }
     const filePath = quickSlotPath(target)
     if (!fs.existsSync(filePath)) return { success: false, message: '该存档位为空' }
-    const data = fs.readFileSync(filePath, 'utf-8')
+    const rawData = fs.readFileSync(filePath, 'utf-8')
+    const data = hydrateQuickSaveAssets(rawData, saveDir)
     return { success: true, data, fileName: quickSlotFileName(target), slot: target }
   } catch (error) {
     return { success: false, message: String(error) }
@@ -157,10 +187,17 @@ ipcMain.handle('quickSave', async (_event, data: string, slot?: number) => {
   try {
     fs.mkdirSync(saveDir, { recursive: true })
     const target = chooseQuickSaveSlot(slot)
+    const fileName = quickSlotFileName(target)
     const filePath = quickSlotPath(target)
-    fs.writeFileSync(filePath, data)
-    const updatedAt = fs.statSync(filePath).mtimeMs
-    return { success: true, filePath, slot: target, updatedAt }
+    const { json, characterCount } = externalizeQuickSaveAssets(data, saveDir)
+    fs.writeFileSync(filePath, json)
+    const stat = fs.statSync(filePath)
+    updateQuickSaveMetaEntry(saveDir, fileName, {
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      characterCount
+    })
+    return { success: true, filePath, slot: target, updatedAt: stat.mtimeMs }
   } catch (error) {
     return { success: false, message: String(error) }
   }

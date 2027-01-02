@@ -1180,6 +1180,10 @@ function characterPortraitAssetKey(code: string): string {
   return `portrait:${code}`
 }
 
+const TOKEN_IMAGE_MAX_EDGE = 256
+const PORTRAIT_IMAGE_MAX_HEIGHT = 768
+const SHEET_IMAGE_WEBP_QUALITY = 0.85
+
 async function importCharacterSheetImages(
   creature: Creature,
   buffer: ArrayBuffer
@@ -1192,13 +1196,14 @@ async function importCharacterSheetImages(
   const tokenSource = sorted.length == 1 ? sorted[0] : sorted[1]
   const code = creature.code()
 
+  const tokenImage = await compressTokenImage(tokenSource)
   const tokenAsset = upsertMapAsset(
     mm,
     code,
-    tokenSource.dataUrl,
+    tokenImage.dataUrl,
     'token',
-    tokenSource.width,
-    tokenSource.height
+    tokenImage.width,
+    tokenImage.height
   )
   tokenAsset.tokenForCode = code
 
@@ -1216,6 +1221,47 @@ async function importCharacterSheetImages(
   return true
 }
 
+function encodeCanvasWebp(
+  canvas: HTMLCanvasElement,
+  fallbackDataUrl: string,
+  preferSmaller: boolean
+): string {
+  const webp = canvas.toDataURL('image/webp', SHEET_IMAGE_WEBP_QUALITY)
+  if (!webp.startsWith('data:image/webp')) {
+    return preferSmaller && fallbackDataUrl.length < canvas.toDataURL('image/png').length
+      ? fallbackDataUrl
+      : canvas.toDataURL('image/png')
+  }
+  return preferSmaller && fallbackDataUrl.length < webp.length ? fallbackDataUrl : webp
+}
+
+async function compressTokenImage(
+  source: XlsxSheetImage
+): Promise<{ dataUrl: string; width: number; height: number }> {
+  try {
+    const img = await loadDataUrlImage(source.dataUrl)
+    const sourceWidth = img.naturalWidth || source.width
+    const sourceHeight = img.naturalHeight || source.height
+    const maxEdge = Math.max(sourceWidth, sourceHeight, 1)
+    const scale = maxEdge > TOKEN_IMAGE_MAX_EDGE ? TOKEN_IMAGE_MAX_EDGE / maxEdge : 1
+    const width = Math.max(1, Math.round(sourceWidth * scale))
+    const height = Math.max(1, Math.round(sourceHeight * scale))
+
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return { dataUrl: source.dataUrl, width: sourceWidth, height: sourceHeight }
+
+    ctx.clearRect(0, 0, width, height)
+    ctx.drawImage(img, 0, 0, width, height)
+    const dataUrl = encodeCanvasWebp(canvas, source.dataUrl, scale == 1)
+    return { dataUrl, width, height }
+  } catch {
+    return { dataUrl: source.dataUrl, width: source.width, height: source.height }
+  }
+}
+
 async function normalizePortraitToThreeFour(
   source: XlsxSheetImage
 ): Promise<{ dataUrl: string; width: number; height: number }> {
@@ -1224,11 +1270,15 @@ async function normalizePortraitToThreeFour(
     const sourceWidth = img.naturalWidth || source.width
     const sourceHeight = img.naturalHeight || source.height
     const unit = Math.max(Math.ceil(sourceWidth / 3), Math.ceil(sourceHeight / 4), 1)
-    const width = unit * 3
-    const height = unit * 4
-    if (width - sourceWidth <= 2 && height - sourceHeight <= 2) {
-      return { dataUrl: source.dataUrl, width: sourceWidth, height: sourceHeight }
-    }
+    const paddedWidth = unit * 3
+    const paddedHeight = unit * 4
+    const scale =
+      paddedHeight > PORTRAIT_IMAGE_MAX_HEIGHT ? PORTRAIT_IMAGE_MAX_HEIGHT / paddedHeight : 1
+    const width = Math.max(3, Math.round(paddedWidth * scale))
+    const height = Math.max(4, Math.round(paddedHeight * scale))
+    const drawWidth = Math.max(1, Math.round(sourceWidth * scale))
+    const drawHeight = Math.max(1, Math.round(sourceHeight * scale))
+    const alreadyExact = paddedWidth - sourceWidth <= 2 && paddedHeight - sourceHeight <= 2
 
     const canvas = document.createElement('canvas')
     canvas.width = width
@@ -1239,12 +1289,13 @@ async function normalizePortraitToThreeFour(
     ctx.clearRect(0, 0, width, height)
     ctx.drawImage(
       img,
-      (width - sourceWidth) / 2,
-      (height - sourceHeight) / 2,
-      sourceWidth,
-      sourceHeight
+      (width - drawWidth) / 2,
+      (height - drawHeight) / 2,
+      drawWidth,
+      drawHeight
     )
-    return { dataUrl: canvas.toDataURL('image/png'), width, height }
+    const dataUrl = encodeCanvasWebp(canvas, source.dataUrl, alreadyExact && scale == 1)
+    return { dataUrl, width, height }
   } catch {
     return { dataUrl: source.dataUrl, width: source.width, height: source.height }
   }
@@ -1278,6 +1329,7 @@ async function onXlsxChange(event: Event): Promise<void> {
 
   const nextCreatures = [...Creatures.value]
   const importedNames: string[] = []
+  const importedCodes: string[] = []
   let totalBound = 0
   let totalViaOrigin = 0
   let anyImagesImported = false
@@ -1297,7 +1349,7 @@ async function onXlsxChange(event: Event): Promise<void> {
       const idx = nextCreatures.findIndex((c) => c.code() == creature.code())
       if (idx >= 0) nextCreatures[idx] = creature
       else nextCreatures.push(creature)
-      ensureToken(creature.code())
+      importedCodes.push(creature.code())
       importedNames.push(creature.name())
     } catch (err) {
       showToast(err instanceof Error ? err.message : '导入失败', 'error')
@@ -1306,7 +1358,8 @@ async function onXlsxChange(event: Event): Promise<void> {
 
   if (importedNames.length == 0) return
 
-  Creatures.value = nextCreatures
+  Creatures.value.splice(0, Creatures.value.length, ...nextCreatures)
+  for (const code of importedCodes) ensureToken(code)
   if (anyImagesImported) loadTokenImages()
   captureHistory(importedNames.length == 1 ? '导入角色' : `导入 ${importedNames.length} 个角色`)
   nextTick(() => draw())
@@ -4072,6 +4125,10 @@ function ESSerializerSerialize(options: SerializeStateOptions = {}): string {
   const dedupeMoveAutos = options.dedupeMoveAutos ?? false
   const savedAutos: Array<Array<MoveProgram | null | undefined>> = []
   const historyAutoRefs: Array<Array<string | null>> = []
+  const moveAutoRefs: Array<Array<string | null>> = []
+  const moveProgramDict: Record<string, MoveProgram> = {}
+  const moveProgramJsonByKey = new Map<string, string>()
+  const keyByProgramObject = new WeakMap<object, string>()
   let serialized = ''
   try {
     if (dedupeMoveAutos) {
@@ -4092,9 +4149,44 @@ function ESSerializerSerialize(options: SerializeStateOptions = {}): string {
         savedAutos.push(savedRow)
         historyAutoRefs.push(refRow)
       }
+    } else {
+      for (let ci = 0; ci < Creatures.value.length; ci++) {
+        const moves = Creatures.value[ci].moves
+        const savedRow: Array<MoveProgram | null | undefined> = new Array(moves.length)
+        const refRow: Array<string | null> = new Array(moves.length).fill(null)
+        for (let mi = 0; mi < moves.length; mi++) {
+          const rawMove = toRaw(moves[mi])
+          const auto = rawMove.auto
+          if (auto != null) {
+            savedRow[mi] = auto
+            const existingKey = keyByProgramObject.get(auto)
+            if (existingKey) {
+              refRow[mi] = existingKey
+            } else {
+              const autoJson = JSON.stringify(auto)
+              const baseKey = auto.id || 'program'
+              let key = baseKey
+              let suffix = 2
+              while (moveProgramJsonByKey.has(key) && moveProgramJsonByKey.get(key) !== autoJson) {
+                key = `${baseKey}#${suffix++}`
+              }
+              if (!moveProgramJsonByKey.has(key)) {
+                moveProgramJsonByKey.set(key, autoJson)
+                moveProgramDict[key] = auto
+              }
+              keyByProgramObject.set(auto, key)
+              refRow[mi] = key
+            }
+            rawMove.auto = null
+          }
+        }
+        savedAutos.push(savedRow)
+        moveAutoRefs.push(refRow)
+      }
     }
+    const hasMoveProgramDict = !dedupeMoveAutos && Object.keys(moveProgramDict).length > 0
     const data: Record<string, unknown> = {
-      saveVersion: 3,
+      saveVersion: dedupeMoveAutos ? 3 : 4,
       creatures: Creatures.value,
       env: {
         climateBase: envMemory.value.climateBase,
@@ -4181,17 +4273,19 @@ function ESSerializerSerialize(options: SerializeStateOptions = {}): string {
           ...moveMemory.value
         }
       },
-      ...(dedupeMoveAutos ? { __historyAutoRefs: historyAutoRefs } : {})
+      ...(dedupeMoveAutos
+        ? { __historyAutoRefs: historyAutoRefs }
+        : hasMoveProgramDict
+          ? { __movePrograms: moveProgramDict, __moveAutoRefs: moveAutoRefs }
+          : {})
     }
     serialized = ESSerializer.serialize(data)
   } finally {
-    if (dedupeMoveAutos) {
-      for (let ci = 0; ci < savedAutos.length; ci++) {
-        const moves = Creatures.value[ci].moves
-        const savedRow = savedAutos[ci]
-        for (let mi = 0; mi < savedRow.length; mi++) {
-          if (savedRow[mi] != null) toRaw(moves[mi]).auto = savedRow[mi]
-        }
+    for (let ci = 0; ci < savedAutos.length; ci++) {
+      const moves = Creatures.value[ci].moves
+      const savedRow = savedAutos[ci]
+      for (let mi = 0; mi < savedRow.length; mi++) {
+        if (savedRow[mi] != null) toRaw(moves[mi]).auto = savedRow[mi]
       }
     }
   }
@@ -4334,16 +4428,36 @@ function loadFromJson(json: string, options: LoadJsonOptions = {}): void {
         const autoRefs = Array.isArray(data.__historyAutoRefs)
           ? (data.__historyAutoRefs as Array<Array<string | null>>)
           : null
+        const moveProgramDict =
+          data.__movePrograms && typeof data.__movePrograms === 'object'
+            ? (data.__movePrograms as Record<string, MoveProgram>)
+            : null
+        const moveAutoRefs = Array.isArray(data.__moveAutoRefs)
+          ? (data.__moveAutoRefs as Array<Array<string | null>>)
+          : null
+        const usedProgramKeys = new Set<string>()
         const nextCreatures: Creature[] = new Array(arr.length)
         for (let ci = 0; ci < arr.length; ci++) {
           const c = arr[ci]
           const refRow = autoRefs?.[ci]
+          const moveRefRow = moveAutoRefs?.[ci]
           if (Array.isArray(c.moves)) {
             for (let mi = 0; mi < c.moves.length; mi++) {
               const mv = c.moves[mi]
               if (refRow && mi < refRow.length) {
                 const refId = refRow[mi]
                 if (refId) mv.auto = historyAutoById.get(refId) ?? null
+              } else if (moveProgramDict && moveRefRow && mi < moveRefRow.length) {
+                const key = moveRefRow[mi]
+                const prog = key ? moveProgramDict[key] : undefined
+                if (prog && key) {
+                  if (usedProgramKeys.has(key)) {
+                    mv.auto = JSON.parse(JSON.stringify(prog)) as MoveProgram
+                  } else {
+                    usedProgramKeys.add(key)
+                    mv.auto = prog
+                  }
+                }
               }
               if (mv.auto) mv.auto = markRaw(mv.auto)
             }
@@ -4351,7 +4465,7 @@ function loadFromJson(json: string, options: LoadJsonOptions = {}): void {
           c.validate()
           nextCreatures[ci] = c
         }
-        Creatures.value = nextCreatures
+        Creatures.value.splice(0, Creatures.value.length, ...nextCreatures)
         // 招式内嵌程序携带的自定义状态在读档后重新注册
         registerStatusesFromCreatures(Creatures.value)
       }
