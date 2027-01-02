@@ -29,6 +29,7 @@ import {
 } from '@renderer/automation/turnLedger'
 import { showToast } from '@renderer/toast'
 import { setNextHistoryLabel } from '@renderer/automation/historyLabel'
+import ConfirmDialog, { type ConfirmDialogOption } from '@renderer/components/ConfirmDialog.vue'
 import {
   FACTION_BG,
   FACTION_COLOR,
@@ -85,10 +86,66 @@ function handleCardMenuSelect(action: string): void {
   } else if (action == 'delete') {
     const c = thisCreatures.value.find((x) => x.code() == code)
     if (!c) return
-    if (!window.confirm(`确定删除角色“${c.name()}”（${c.code()}）吗？`)) return
-    const index = Creatures.value.findIndex((creature) => creature.code() == c.code())
-    if (index >= 0) Creatures.value.splice(index, 1)
+    openConfirm({
+      title: `删除角色「${c.name()}」`,
+      description: `确定删除角色“${c.name()}”（${c.code()}）吗？此操作可通过撤销恢复。`,
+      confirmText: '删除',
+      danger: true,
+      onConfirm: () => {
+        const index = Creatures.value.findIndex((creature) => creature.code() == c.code())
+        if (index >= 0) Creatures.value.splice(index, 1)
+      }
+    })
   }
+}
+
+const confirmDialog = ref<{
+  open: boolean
+  title: string
+  description: string
+  confirmText: string
+  danger: boolean
+  options: ConfirmDialogOption[]
+  onConfirm: ((values: Record<string, boolean>) => void) | null
+}>({
+  open: false,
+  title: '',
+  description: '',
+  confirmText: '确定',
+  danger: false,
+  options: [],
+  onConfirm: null
+})
+
+function openConfirm(cfg: {
+  title: string
+  description?: string
+  confirmText?: string
+  danger?: boolean
+  options?: ConfirmDialogOption[]
+  onConfirm: (values: Record<string, boolean>) => void
+}): void {
+  confirmDialog.value = {
+    open: true,
+    title: cfg.title,
+    description: cfg.description ?? '',
+    confirmText: cfg.confirmText ?? '确定',
+    danger: cfg.danger ?? false,
+    options: cfg.options ?? [],
+    onConfirm: cfg.onConfirm
+  }
+}
+
+function handleConfirmSubmit(values: Record<string, boolean>): void {
+  const fn = confirmDialog.value.onConfirm
+  confirmDialog.value.open = false
+  confirmDialog.value.onConfirm = null
+  fn?.(values)
+}
+
+function handleConfirmCancel(): void {
+  confirmDialog.value.open = false
+  confirmDialog.value.onConfirm = null
 }
 
 const pendingReadyCount = computed(
@@ -103,16 +160,56 @@ function openPendingPanel(): void {
 }
 
 function endEncounter(): void {
-  if (!window.confirm('结束当前战斗？\n将回收所有 encounter 生命周期的招式变量，并重置本轮回合计数。')) {
-    return
-  }
-  setNextHistoryLabel('先攻：结束战斗（回收 encounter 变量）')
-  const cleared = cleanupEncounterVars()
-  resetTurnLedger(turnLedger)
-  for (const c of thisCreatures.value) {
-    c.endTurnMarked = false
-  }
-  showToast(`战斗已结束：已回收 ${cleared} 个 encounter 变量`, 'info', 4000)
+  openConfirm({
+    title: '结束当前战斗',
+    description: '将回收所有 encounter 生命周期的招式变量，并重置本轮回合计数。',
+    confirmText: '结束战斗',
+    options: [
+      {
+        key: 'clearConcentration',
+        label: '同时结束所有角色的专注',
+        hint: '清空专注中状态（适用于战斗结束后无需继续维持的短时专注）。',
+        checked: true
+      },
+      {
+        key: 'clearStatuses',
+        label: '同时清除所有角色的状态',
+        hint: '勾选后将清空全体角色身上全部状态（包括中毒、灼伤等持久状态）。',
+        checked: false
+      }
+    ],
+    onConfirm: (values) => {
+      setNextHistoryLabel('先攻：结束战斗')
+      const clearedVars = cleanupEncounterVars()
+      resetTurnLedger(turnLedger)
+      let clearedConcentrate = 0
+      let clearedStatusCount = 0
+      for (const c of thisCreatures.value) {
+        c.endTurnMarked = false
+        if (values.clearConcentration && c.concentrating) {
+          c.concentrating = false
+          clearedConcentrate++
+        }
+        if (values.clearStatuses && c.status?.status?.length > 0) {
+          let active = 0
+          for (const s of c.status.status) {
+            if (s.stack > 0) {
+              s.stack = 0
+              active++
+            }
+          }
+          if (active > 0) {
+            clearedStatusCount += active
+            c.status.refreshList()
+          }
+        }
+      }
+      const parts = [`已回收 ${clearedVars} 个 encounter 变量`]
+      if (values.clearConcentration) parts.push(`结束 ${clearedConcentrate} 名角色专注`)
+      if (values.clearStatuses) parts.push(`清除 ${clearedStatusCount} 个状态`)
+      showToast(`战斗已结束：${parts.join('，')}`, 'info', 4000)
+    }
+  })
 }
 const activeCodes = ref<Set<string>>(new Set())
 const initiativeRollText = ref('')
@@ -479,12 +576,14 @@ function prevTurn(): void {
 
 function newRound(): void {
   if (initiativeList.value.length == 0) return
-  if (
-    isRoundActive() &&
-    !window.confirm(
-      '当前轮尚未结束，确定手动开始新一轮吗？\n将触发本轮结束（onRoundEnd）、推进场地剩余回合，并从首位重新开始（首个行动组会重新结算状态/冷却/资源）。'
-    )
-  ) {
+  if (isRoundActive()) {
+    openConfirm({
+      title: '手动开始新一轮',
+      description:
+        '当前轮尚未结束，确定手动开始新一轮吗？\n将触发本轮结束（onRoundEnd）、推进场地剩余回合，并从首位重新开始（首个行动组会重新结算状态/冷却/资源）。',
+      confirmText: '开始新一轮',
+      onConfirm: () => startNewRound()
+    })
     return
   }
   startNewRound()
@@ -509,13 +608,18 @@ async function copyInitiativeResults(): Promise<void> {
 
 async function makeInitiative(): Promise<void> {
   if (thisCreatures.value.length == 0) return
-  if (
-    !window.confirm(
-      '重掷先攻会为所有角色重新掷 d10，覆盖当前先攻加值（含手动调整值），并自动开始新一轮（若当前轮已开始会先触发本轮结束并推进场地剩余回合）。确定继续？'
-    )
-  ) {
-    return
-  }
+  openConfirm({
+    title: '重掷先攻',
+    description:
+      '重掷先攻会为所有角色重新掷 d10，覆盖当前先攻加值（含手动调整值），并自动开始新一轮（若当前轮已开始会先触发本轮结束并推进场地剩余回合）。确定继续？',
+    confirmText: '重掷并开始',
+    onConfirm: async () => {
+      await executeMakeInitiative()
+    }
+  })
+}
+
+async function executeMakeInitiative(): Promise<void> {
   setNextHistoryLabel('先攻：重掷先攻')
   initiativeCopyState.value = 'idle'
   for (const creature of thisCreatures.value) {
@@ -839,6 +943,17 @@ function getTokenImg(code: string, name: string): string | null {
         @close="cardMenu = null"
       />
     </Teleport>
+
+    <ConfirmDialog
+      :open="confirmDialog.open"
+      :title="confirmDialog.title"
+      :description="confirmDialog.description"
+      :confirm-text="confirmDialog.confirmText"
+      :danger="confirmDialog.danger"
+      :options="confirmDialog.options"
+      @confirm="handleConfirmSubmit"
+      @cancel="handleConfirmCancel"
+    />
   </div>
 </template>
 

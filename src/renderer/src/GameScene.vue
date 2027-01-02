@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, nextTick, provide, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, nextTick, provide, toRaw, watch } from 'vue'
 import Creatures, { Creature } from './model/Creature'
 import { showHP } from './model/Damage'
 import {
@@ -36,6 +36,7 @@ import { useMapSidebar } from './gameScene/useMapSidebar'
 import { createMapKeyDownHandler } from './gameScene/useMapShortcuts'
 import { drawMapCastOverlay, drawMapZones } from './gameScene/mapCastRendering'
 import { executeReactionOffer, type ReactionOffer } from './automation/plan'
+import type { MoveProgram } from './automation/ir'
 import {
   findOpportunityLeavingCreatures,
   formatElevationBadge,
@@ -4008,97 +4009,156 @@ function statusMemorySaveData(): Record<string, unknown> {
 interface SerializeStateOptions {
   includeView?: boolean
   includeAssets?: boolean
+  /** 仅用于撤销/重做历史快照：以内存引用 ID 代替 move.auto 完整 JSON，大幅降耗时与内存 */
+  dedupeMoveAutos?: boolean
+}
+
+let historyAutoNextId = 1
+const historyAutoIds = new WeakMap<object, string>()
+const historyAutoById = new Map<string, MoveProgram>()
+
+function getHistoryAutoId(auto: MoveProgram): string {
+  const existing = historyAutoIds.get(auto)
+  if (existing) {
+    if (!historyAutoById.has(existing)) historyAutoById.set(existing, auto)
+    return existing
+  }
+  const id = String(historyAutoNextId++)
+  historyAutoIds.set(auto, id)
+  historyAutoById.set(id, auto)
+  return id
 }
 
 function ESSerializerSerialize(options: SerializeStateOptions = {}): string {
   const includeView = options.includeView ?? true
   const includeAssets = options.includeAssets ?? true
-  const data = {
-    saveVersion: 3,
-    creatures: Creatures.value,
-    env: {
-      climateBase: envMemory.value.climateBase,
-      weatherLayers: envMemory.value.weatherLayers,
-      fieldLayers: envMemory.value.fieldLayers,
-      surfaceLayers: envMemory.value.surfaceLayers
-    },
-    map: {
-      ...(includeView
-        ? {
-            viewUnit: 'css',
-            viewX: mm.viewX / currentRenderScale(),
-            viewY: mm.viewY / currentRenderScale(),
-            viewScale: mm.viewScale / currentRenderScale()
+  const dedupeMoveAutos = options.dedupeMoveAutos ?? false
+  const savedAutos: Array<Array<MoveProgram | null | undefined>> = []
+  const historyAutoRefs: Array<Array<string | null>> = []
+  let serialized = ''
+  try {
+    if (dedupeMoveAutos) {
+      for (let ci = 0; ci < Creatures.value.length; ci++) {
+        const moves = Creatures.value[ci].moves
+        const savedRow: Array<MoveProgram | null | undefined> = new Array(moves.length)
+        const refRow: Array<string | null> = new Array(moves.length).fill(null)
+        for (let mi = 0; mi < moves.length; mi++) {
+          const rawMove = toRaw(moves[mi])
+          const auto = rawMove.auto
+          if (auto != null) {
+            savedRow[mi] = auto
+            refRow[mi] = getHistoryAutoId(auto)
+            // 必须写 raw 对象：避免触发 Vue 响应式 setter，导致 watchCreatureHistory 死循环重拍快照。
+            rawMove.auto = null
           }
-        : {}),
-      tokens: mm.tokens,
-      cellSize: mm.cellSize,
-      offsetX: mm.offsetX,
-      offsetY: mm.offsetY,
-      bgWorldW: mm.bgWorldW,
-      bgWorldH: mm.bgWorldH,
-      gridColor: mm.gridColor,
-      gridAlpha: mm.gridAlpha,
-      gridDashLength: mm.gridDashLength,
-      gridLineWidth: mm.gridLineWidth,
-      fogPolygons: mm.fogPolygons,
-      fogAlpha: mm.fogAlpha,
-      drawings: mm.drawings,
-      ...(includeAssets ? { assets: mm.assets } : {}),
-      currentBackgroundKey: mm.currentBackgroundKey,
-      hpDisplayLevels: mm.hpDisplayLevels,
-      collapsedSections: mm.collapsedSections,
-      initiativeBarEnabled: mm.initiativeBarEnabled,
-      fogVisible: mm.fogVisible
-    },
-    status: {
-      curCode: statusMemory.value.cur?.code() ?? '',
-      pageNumber: statusMemory.value.pageNumber,
-      selectedPowerIdx: statusMemory.value.selectedPowerIdx,
-      initMode: statusMemory.value.initMode,
-      currentInitiativeIdx: statusMemory.value.currentInitiativeIdx,
-      activeInitiativeCodes: Creatures.value.filter((c) => c.inRound).map((c) => c.code()),
-      initiativeTransparent: statusMemory.value.initiativeTransparent,
-      initiativeControlsExpanded: statusMemory.value.initiativeControlsExpanded,
-      initiativeCardScale: statusMemory.value.initiativeCardScale,
-      newStatus: statusMemory.value.newStatus
-    },
-    main: {
-      pageNumber: mainMemory.value.pageNumber
-    },
-    tools: {
-      ...toolsMemory.value
-    },
-    fieldEdit: {
-      ...fieldEditMemory.value
-    },
-    survive: {
-      ...surviveMemory.value,
-      chosen: Array.from(surviveMemory.value.chosen),
-      prevChosen: Array.from(surviveMemory.value.prevChosen)
-    },
-    character: characterMemorySaveData(),
-    auto: {
-      battleVars: { ...autoMemory.value.battleVars },
-      moveVars: { ...autoMemory.value.moveVars },
-      mapControl: autoMemory.value.mapControl,
-      lastProgramId: autoMemory.value.lastProgramId,
-      pendingEffects: JSON.parse(JSON.stringify(autoMemory.value.pendingEffects ?? []))
-    },
-    battle: {
-      attack: battleMemorySaveData(battleMemory.value),
-      heal: battleMemorySaveData(battleMemoryHeal.value),
-      status: battleMemorySaveData(battleMemoryStatus.value),
-      move: {
-        ...moveMemory.value
+        }
+        savedAutos.push(savedRow)
+        historyAutoRefs.push(refRow)
+      }
+    }
+    const data: Record<string, unknown> = {
+      saveVersion: 3,
+      creatures: Creatures.value,
+      env: {
+        climateBase: envMemory.value.climateBase,
+        weatherLayers: envMemory.value.weatherLayers,
+        fieldLayers: envMemory.value.fieldLayers,
+        surfaceLayers: envMemory.value.surfaceLayers
+      },
+      map: {
+        ...(includeView
+          ? {
+              viewUnit: 'css',
+              viewX: mm.viewX / currentRenderScale(),
+              viewY: mm.viewY / currentRenderScale(),
+              viewScale: mm.viewScale / currentRenderScale()
+            }
+          : {}),
+        tokens: mm.tokens,
+        cellSize: mm.cellSize,
+        offsetX: mm.offsetX,
+        offsetY: mm.offsetY,
+        bgWorldW: mm.bgWorldW,
+        bgWorldH: mm.bgWorldH,
+        gridColor: mm.gridColor,
+        gridAlpha: mm.gridAlpha,
+        gridDashLength: mm.gridDashLength,
+        gridLineWidth: mm.gridLineWidth,
+        fogPolygons: mm.fogPolygons,
+        fogAlpha: mm.fogAlpha,
+        drawings: mm.drawings,
+        ...(includeAssets ? { assets: mm.assets } : {}),
+        currentBackgroundKey: mm.currentBackgroundKey,
+        hpDisplayLevels: mm.hpDisplayLevels,
+        collapsedSections: mm.collapsedSections,
+        initiativeBarEnabled: mm.initiativeBarEnabled,
+        fogVisible: mm.fogVisible
+      },
+      status: {
+        curCode: statusMemory.value.cur?.code() ?? '',
+        pageNumber: statusMemory.value.pageNumber,
+        selectedPowerIdx: statusMemory.value.selectedPowerIdx,
+        initMode: statusMemory.value.initMode,
+        currentInitiativeIdx: statusMemory.value.currentInitiativeIdx,
+        activeInitiativeCodes: Creatures.value.filter((c) => c.inRound).map((c) => c.code()),
+        initiativeTransparent: statusMemory.value.initiativeTransparent,
+        initiativeControlsExpanded: statusMemory.value.initiativeControlsExpanded,
+        initiativeCardScale: statusMemory.value.initiativeCardScale,
+        newStatus: statusMemory.value.newStatus
+      },
+      main: {
+        pageNumber: mainMemory.value.pageNumber
+      },
+      tools: {
+        ...toolsMemory.value
+      },
+      fieldEdit: {
+        ...fieldEditMemory.value
+      },
+      survive: {
+        ...surviveMemory.value,
+        chosen: Array.from(surviveMemory.value.chosen),
+        prevChosen: Array.from(surviveMemory.value.prevChosen)
+      },
+      character: characterMemorySaveData(),
+      auto: {
+        battleVars: { ...autoMemory.value.battleVars },
+        moveVars: { ...autoMemory.value.moveVars },
+        mapControl: autoMemory.value.mapControl,
+        lastProgramId: autoMemory.value.lastProgramId,
+        pendingEffects: JSON.parse(JSON.stringify(autoMemory.value.pendingEffects ?? []))
+      },
+      battle: {
+        attack: battleMemorySaveData(battleMemory.value),
+        heal: battleMemorySaveData(battleMemoryHeal.value),
+        status: battleMemorySaveData(battleMemoryStatus.value),
+        move: {
+          ...moveMemory.value
+        }
+      },
+      ...(dedupeMoveAutos ? { __historyAutoRefs: historyAutoRefs } : {})
+    }
+    serialized = ESSerializer.serialize(data)
+  } finally {
+    if (dedupeMoveAutos) {
+      for (let ci = 0; ci < savedAutos.length; ci++) {
+        const moves = Creatures.value[ci].moves
+        const savedRow = savedAutos[ci]
+        for (let mi = 0; mi < savedRow.length; mi++) {
+          if (savedRow[mi] != null) toRaw(moves[mi]).auto = savedRow[mi]
+        }
       }
     }
   }
-  return ESSerializer.serialize(data)
+  return serialized
 }
 
 function historySnapshot(): string {
-  return ESSerializerSerialize({ includeView: false, includeAssets: false })
+  return ESSerializerSerialize({
+    includeView: false,
+    includeAssets: false,
+    dedupeMoveAutos: true
+  })
 }
 
 function historyTrackedMapState(): unknown[] {
@@ -4216,8 +4276,19 @@ function loadFromJson(json: string, options: LoadJsonOptions = {}): void {
       const data = loaded as Record<string, unknown>
       if (data.creatures) {
         const arr = data.creatures as Creature[]
+        const autoRefs = Array.isArray(data.__historyAutoRefs)
+          ? (data.__historyAutoRefs as Array<Array<string | null>>)
+          : null
         Creatures.value.length = 0
-        for (const c of arr) {
+        for (let ci = 0; ci < arr.length; ci++) {
+          const c = arr[ci]
+          const refRow = autoRefs?.[ci]
+          if (refRow && Array.isArray(c.moves)) {
+            for (let mi = 0; mi < c.moves.length && mi < refRow.length; mi++) {
+              const refId = refRow[mi]
+              if (refId) c.moves[mi].auto = historyAutoById.get(refId) ?? null
+            }
+          }
           c.validate()
           Creatures.value.push(c)
         }
@@ -4244,6 +4315,7 @@ function loadFromJson(json: string, options: LoadJsonOptions = {}): void {
     drawingMoveOffset = { x: 0, y: 0 }
     draw()
     if (clearHistory) {
+      historyAutoById.clear()
       history.clear(historySnapshot())
       isDirty.value = false
       lastSavedAt.value = Date.now()

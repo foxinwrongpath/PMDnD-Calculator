@@ -3,6 +3,7 @@
  * 供招式程序「推演（dry-run）」使用，保证与真实执行行为一致。
  */
 import ESSerializer from 'esserializer'
+import { toRaw } from 'vue'
 import type { Creature } from '../model/Creature'
 import { ESS_CLASSES } from '../model/essClasses'
 import type { MoveProgram } from './ir'
@@ -24,10 +25,12 @@ export function cloneCreatures(creatures: Creature[]): Creature[] {
       const moves = creatures[ci].moves
       const row: Array<MoveProgram | null | undefined> = new Array(moves.length)
       for (let mi = 0; mi < moves.length; mi++) {
-        const auto = moves[mi].auto
+        const rawMove = toRaw(moves[mi])
+        const auto = rawMove.auto
         if (auto != null) {
           row[mi] = auto
-          moves[mi].auto = null
+          // 写 raw 对象，避免在推演克隆期间误触 Vue 响应式 setter。
+          rawMove.auto = null
         }
       }
       savedAutos.push(row)
@@ -39,7 +42,7 @@ export function cloneCreatures(creatures: Creature[]): Creature[] {
       const row = savedAutos[ci]
       for (let mi = 0; mi < row.length; mi++) {
         if (row[mi] != null) {
-          moves[mi].auto = row[mi]
+          toRaw(moves[mi]).auto = row[mi]
         }
       }
     }

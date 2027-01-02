@@ -393,6 +393,23 @@ export function detectBareFunctionScript(source: string): BareFunctionKind | nul
 
 export type SandboxFn = (api: unknown, ...args: unknown[]) => unknown
 
+interface CompiledSandboxEntry {
+  raw: (...args: unknown[]) => unknown
+  argCount: number
+  shadowCount: number
+}
+
+const MAX_COMPILE_CACHE = 1024
+const compileCache = new Map<string, CompiledSandboxEntry>()
+
+function makeCompileCacheKey(
+  source: string,
+  argNames: string[],
+  options: CompileOptions
+): string {
+  return `${argNames.join('\0')}\n${options.prefix ?? ''}\n${options.suffix ?? ''}\n${source}`
+}
+
 /** 把脚本源码编译成函数：签名 (api, ...argNames, ...被遮蔽的宿主全局, __loopGuard) */
 export function compileSandboxFunction(
   source: string,
@@ -403,37 +420,51 @@ export function compileSandboxFunction(
   if (source.length > MAX_SOURCE_LENGTH) {
     throw new ScriptError(`脚本过长（超过 ${MAX_SOURCE_LENGTH} 字符）`)
   }
-  const { ast, wrappedExpr, primaryError } = parseScriptAst(source)
-  if (wrappedExpr) {
-    // 编译目标是「函数体（语句列表）」：只能整体加括号才合法的源码（如匿名 function(){}）
-    // 不是合法的函数体，直接抛出带行列的原始语法错误
-    throw primaryError ?? new ScriptError('脚本语法错误：不是合法的语句序列')
-  }
-  checkAstSafety(ast, wrappedExpr)
-  for (const name of argNames) {
-    if (!isValidIdentifier(name)) throw new ScriptError(`非法的参数/变量名：${name}`)
-    if (name == 'api' || name == LOOP_GUARD_NAME) {
-      throw new ScriptError(`${name} 是保留名，不能用作参数或输出名`)
+  const cacheKey = makeCompileCacheKey(source, argNames, options)
+  let entry = compileCache.get(cacheKey)
+  if (entry) {
+    // 命中时刷新 LRU 顺序
+    compileCache.delete(cacheKey)
+    compileCache.set(cacheKey, entry)
+  } else {
+    const { ast, wrappedExpr, primaryError } = parseScriptAst(source)
+    if (wrappedExpr) {
+      // 编译目标是「函数体（语句列表）」：只能整体加括号才合法的源码（如匿名 function(){}）
+      // 不是合法的函数体，直接抛出带行列的原始语法错误
+      throw primaryError ?? new ScriptError('脚本语法错误：不是合法的语句序列')
     }
+    checkAstSafety(ast, wrappedExpr)
+    for (const name of argNames) {
+      if (!isValidIdentifier(name)) throw new ScriptError(`非法的参数/变量名：${name}`)
+      if (name == 'api' || name == LOOP_GUARD_NAME) {
+        throw new ScriptError(`${name} 是保留名，不能用作参数或输出名`)
+      }
+    }
+    const guardedSource = injectLoopGuardsFromAst(source, ast)
+    const body = `"use strict";\n${options.prefix ? options.prefix + '\n' : ''}${guardedSource}\n${
+      options.suffix ? '\n' + options.suffix : ''
+    }`
+    // 与用户参数/变量同名的宿主全局不再重复声明（由用户参数遮蔽，函数内无法访问宿主全局）
+    const shadowNames = SHADOW_NAMES.filter((n) => !argNames.includes(n))
+    let raw: (...args: unknown[]) => unknown
+    try {
+      raw = new Function('api', ...argNames, ...shadowNames, LOOP_GUARD_NAME, body) as (
+        ...args: unknown[]
+      ) => unknown
+    } catch (e) {
+      throw new ScriptError(`脚本语法错误：${e instanceof Error ? e.message : String(e)}`)
+    }
+    entry = { raw, argCount: argNames.length, shadowCount: shadowNames.length }
+    if (compileCache.size >= MAX_COMPILE_CACHE) {
+      const oldestKey = compileCache.keys().next().value
+      if (oldestKey !== undefined) compileCache.delete(oldestKey)
+    }
+    compileCache.set(cacheKey, entry)
   }
-  const guardedSource = injectLoopGuardsFromAst(source, ast)
-  const body = `"use strict";\n${options.prefix ? options.prefix + '\n' : ''}${guardedSource}\n${
-    options.suffix ? '\n' + options.suffix : ''
-  }`
-  // 与用户参数/变量同名的宿主全局不再重复声明（由用户参数遮蔽，函数内无法访问宿主全局）
-  const shadowNames = SHADOW_NAMES.filter((n) => !argNames.includes(n))
-  let raw: (...args: unknown[]) => unknown
-  try {
-    raw = new Function('api', ...argNames, ...shadowNames, LOOP_GUARD_NAME, body) as (
-      ...args: unknown[]
-    ) => unknown
-  } catch (e) {
-    throw new ScriptError(`脚本语法错误：${e instanceof Error ? e.message : String(e)}`)
-  }
-  const shadowCount = shadowNames.length
+  const { raw, argCount, shadowCount } = entry
   return (api, ...args) => {
-    const padded: unknown[] = args.slice(0, argNames.length)
-    while (padded.length < argNames.length) padded.push(undefined)
+    const padded: unknown[] = args.slice(0, argCount)
+    while (padded.length < argCount) padded.push(undefined)
     const shadows: unknown[] = new Array(shadowCount).fill(undefined)
     let steps = 0
     const loopGuard = (): void => {

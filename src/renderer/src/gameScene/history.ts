@@ -28,7 +28,18 @@ export function watchCreatureHistory(
         Object.keys(creature)
           // 必须先排除再读取，避免 HP 修改也触发复杂数据的深度遍历。
           .filter((key) => !creatureResourceKeySet.has(key))
-          .map((key) => creature[key as keyof Creature])
+          .map((key) => {
+            if (key === 'moves') {
+              // 避免 Vue 深度遍历每个招式的 MoveProgram（仅追踪 auto 标识与其余字段）。
+              return creature.moves.map((mv) => [
+                mv.auto ? mv.auto.id : '',
+                ...Object.keys(mv)
+                  .filter((k) => k !== 'auto')
+                  .map((k) => mv[k as keyof typeof mv])
+              ])
+            }
+            return creature[key as keyof Creature]
+          })
       ),
     onChange,
     { deep: true, flush: 'post' }
