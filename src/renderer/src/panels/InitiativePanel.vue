@@ -176,6 +176,12 @@ function endEncounter(): void {
         label: '同时清除所有角色的状态',
         hint: '勾选后将清空全体角色身上全部状态（包括中毒、灼伤等持久状态）。',
         checked: false
+      },
+      {
+        key: 'clearPending',
+        label: '同时清空后续效果 / 计时板',
+        hint: '勾选后将移除所有延迟触发效果与提醒卡片。',
+        checked: false
       }
     ],
     onConfirm: (values) => {
@@ -184,6 +190,7 @@ function endEncounter(): void {
       resetTurnLedger(turnLedger)
       let clearedConcentrate = 0
       let clearedStatusCount = 0
+      let clearedPendingCount = 0
       for (const c of thisCreatures.value) {
         c.endTurnMarked = false
         if (values.clearConcentration && c.concentrating) {
@@ -204,13 +211,31 @@ function endEncounter(): void {
           }
         }
       }
+      if (values.clearPending && (autoMemory.value.pendingEffects?.length ?? 0) > 0) {
+        clearedPendingCount = autoMemory.value.pendingEffects!.length
+        autoMemory.value.pendingEffects = []
+      }
       const parts = [`已回收 ${clearedVars} 个 encounter 变量`]
       if (values.clearConcentration) parts.push(`结束 ${clearedConcentrate} 名角色专注`)
       if (values.clearStatuses) parts.push(`清除 ${clearedStatusCount} 个状态`)
+      if (values.clearPending) parts.push(`清空 ${clearedPendingCount} 条后续效果`)
       showToast(`战斗已结束：${parts.join('，')}`, 'info', 4000)
     }
   })
 }
+
+watch(pendingReadyCount, (next, prev) => {
+  if (next <= prev) return
+  const ready = (autoMemory.value.pendingEffects ?? []).filter(
+    (r) => r.state == 'ready' || r.state == 'expired'
+  )
+  const names = ready
+    .slice(0, 3)
+    .map((r) => r.label)
+    .join('、')
+  const suffix = ready.length > 3 ? ` 等 ${ready.length} 条` : ''
+  showToast(`有 ${ready.length} 条后续效果待处理：${names}${suffix}`, 'info', 4500)
+})
 const activeCodes = ref<Set<string>>(new Set())
 const initiativeRollText = ref('')
 const initiativeCopyState = ref<'idle' | 'copied' | 'failed'>('idle')
@@ -963,6 +988,16 @@ function getTokenImg(code: string, name: string): string | null {
   color: #1f2937;
   border-color: #d97706;
   font-weight: 600;
+  animation: initPendingPulse 2.2s ease-in-out infinite;
+}
+@keyframes initPendingPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(245, 158, 11, 0);
+  }
 }
 .init-pending-badge:hover {
   background: #fbbf24;

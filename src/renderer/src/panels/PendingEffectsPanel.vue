@@ -10,6 +10,9 @@ import {
   updatePendingEffect
 } from '@renderer/automation/triggers'
 import { showToast } from '@renderer/toast'
+import { FACTION_COLOR } from '@renderer/composables/initiativeHelpers'
+
+const stateFilter = ref<'all' | 'ready' | 'waiting' | 'expired'>('all')
 
 const showCreate = ref(false)
 const newLabel = ref('')
@@ -34,6 +37,14 @@ const editState = ref<'waiting' | 'ready' | 'expired'>('waiting')
 const creatureName = (code: string): string =>
   Creatures.value.find((c) => c.code() == code)?.name() ?? code
 
+const creatureColor = (code: string): string => {
+  const f = Creatures.value.find((c) => c.code() == code)?.faction
+  return f ? (FACTION_COLOR[f] ?? '#94a3b8') : '#94a3b8'
+}
+
+const isSoonExpiring = (rec: PendingEffectRecord): boolean =>
+  (rec.state ?? 'waiting') == 'waiting' && (rec.remaining ?? 0) <= 1
+
 const stateOrder: Record<string, number> = { ready: 0, waiting: 1, expired: 2 }
 
 const cards = computed<PendingEffectRecord[]>(() => {
@@ -49,6 +60,22 @@ const cards = computed<PendingEffectRecord[]>(() => {
 const readyCount = computed(() => cards.value.filter((c) => c.state == 'ready').length)
 const waitingCount = computed(() => cards.value.filter((c) => (c.state ?? 'waiting') == 'waiting').length)
 const expiredCount = computed(() => cards.value.filter((c) => c.state == 'expired').length)
+
+const filteredCards = computed<PendingEffectRecord[]>(() => {
+  if (stateFilter.value == 'all') return cards.value
+  return cards.value.filter((c) => (c.state ?? 'waiting') == stateFilter.value)
+})
+
+function clearExpiredCards(): void {
+  const expired = cards.value.filter((c) => c.state == 'expired')
+  if (expired.length == 0) return
+  for (const rec of expired) {
+    if (editingId.value == rec.id) editingId.value = null
+    cancelPendingEffect(rec.id)
+  }
+  if (stateFilter.value == 'expired') stateFilter.value = 'all'
+  showToast(`已清空 ${expired.length} 条已过期卡片`, 'info')
+}
 
 function hasProgram(rec: PendingEffectRecord): boolean {
   return Boolean(rec.program && (rec.fnName || rec.code))
@@ -182,15 +209,55 @@ function submitCreate(): void {
     <header class="pp-head">
       <div class="pp-title-wrap">
         <h2 class="pp-title">后续效果 / 计时板</h2>
-        <span class="pp-counts">
-          <span v-if="readyCount > 0" class="pp-pill pp-pill--ready">待确认 {{ readyCount }}</span>
-          <span class="pp-pill">等待中 {{ waitingCount }}</span>
-          <span v-if="expiredCount > 0" class="pp-pill pp-pill--expired">已过期 {{ expiredCount }}</span>
-        </span>
+        <div class="pp-filters">
+          <button
+            type="button"
+            class="pp-filter-btn"
+            :class="{ active: stateFilter == 'all' }"
+            @click="stateFilter = 'all'"
+          >
+            全部 {{ cards.length }}
+          </button>
+          <button
+            type="button"
+            class="pp-filter-btn pp-filter-btn--ready"
+            :class="{ active: stateFilter == 'ready' }"
+            @click="stateFilter = 'ready'"
+          >
+            待确认 {{ readyCount }}
+          </button>
+          <button
+            type="button"
+            class="pp-filter-btn"
+            :class="{ active: stateFilter == 'waiting' }"
+            @click="stateFilter = 'waiting'"
+          >
+            等待中 {{ waitingCount }}
+          </button>
+          <button
+            type="button"
+            class="pp-filter-btn pp-filter-btn--expired"
+            :class="{ active: stateFilter == 'expired' }"
+            @click="stateFilter = 'expired'"
+          >
+            已过期 {{ expiredCount }}
+          </button>
+        </div>
       </div>
-      <button type="button" class="pp-btn pp-btn-primary" @click="openCreate">
-        {{ showCreate ? '收起' : '+ 新建提醒' }}
-      </button>
+      <div class="pp-head-actions">
+        <button
+          v-if="expiredCount > 0"
+          type="button"
+          class="pp-btn pp-btn-danger"
+          title="移除全部已过期卡片"
+          @click="clearExpiredCards"
+        >
+          清空已过期
+        </button>
+        <button type="button" class="pp-btn pp-btn-primary" @click="openCreate">
+          {{ showCreate ? '收起' : '+ 新建提醒' }}
+        </button>
+      </div>
     </header>
 
     <section v-if="showCreate" class="pp-create">
@@ -250,12 +317,15 @@ function submitCreate(): void {
 
     <ul v-else class="pp-list">
       <li
-        v-for="rec in cards"
+        v-for="rec in filteredCards"
         :key="rec.id"
         class="pp-card"
         :class="[
           'pp-card--' + (rec.state ?? 'waiting'),
-          { 'pp-card--expanded': editingId == rec.id }
+          {
+            'pp-card--expanded': editingId == rec.id,
+            'pp-card--soon': isSoonExpiring(rec)
+          }
         ]"
         @click="openEdit(rec)"
       >
@@ -263,6 +333,7 @@ function submitCreate(): void {
           <span class="pp-badge" :class="'pp-badge--' + (rec.state ?? 'waiting')">
             {{ badgeText(rec) }}
           </span>
+          <span v-if="isSoonExpiring(rec)" class="pp-soon-tag">即将到期</span>
           <span v-if="rec.confirmMode == 'ask' && isExecutable(rec)" class="pp-sub">DM确认</span>
           <span class="pp-edit-hint">{{ editingId == rec.id ? '▾ 收起' : '设置' }}</span>
         </div>
@@ -271,9 +342,15 @@ function submitCreate(): void {
 
         <div v-if="editingId != rec.id" class="pp-card-meta">
           <span class="pp-meta-text">
+            <span class="pp-faction-dot" :style="{ backgroundColor: creatureColor(rec.casterCode) }" />
             {{ creatureName(rec.casterCode) }}
             <template v-if="rec.targetCodes.length > 0">
-              → {{ rec.targetCodes.map(creatureName).join('、') }}
+              →
+              <template v-for="(tc, tidx) in rec.targetCodes" :key="tc">
+                <span v-if="tidx > 0">、</span>
+                <span class="pp-faction-dot" :style="{ backgroundColor: creatureColor(tc) }" />
+                {{ creatureName(tc) }}
+              </template>
             </template>
           </span>
         </div>
@@ -360,8 +437,21 @@ function submitCreate(): void {
           <button type="button" class="pp-btn pp-btn-sm" @click="extendCard(rec)">
             +1{{ rec.unit == 'turn' ? '回合' : '轮' }}
           </button>
-          <button type="button" class="pp-btn pp-btn-danger pp-btn-sm" @click="removeCard(rec)">
-            {{ rec.kind == 'note' ? '完成/移除' : '✕' }}
+          <button
+            v-if="rec.kind == 'note'"
+            type="button"
+            class="pp-btn pp-btn-primary pp-btn-sm"
+            @click="removeCard(rec)"
+          >
+            ✓ 已处理
+          </button>
+          <button
+            v-else
+            type="button"
+            class="pp-btn pp-btn-danger pp-btn-sm"
+            @click="removeCard(rec)"
+          >
+            ✕
           </button>
         </div>
       </li>
@@ -666,5 +756,69 @@ function submitCreate(): void {
   font-size: 12px;
   line-height: 1.6;
   color: var(--theme-text-muted, #687184);
+}
+
+.pp-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pp-filters {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.pp-filter-btn {
+  padding: 2px 8px;
+  border: 1px solid var(--theme-border, #d9dde5);
+  border-radius: 999px;
+  background: var(--theme-surface, #ffffff);
+  color: var(--theme-text-muted, #687184);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.pp-filter-btn.active {
+  border-color: var(--theme-accent, #6652be);
+  background: var(--theme-accent-soft, #e8e5f6);
+  color: var(--theme-accent, #6652be);
+  font-weight: 600;
+}
+
+.pp-filter-btn--ready.active {
+  border-color: #d97706;
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.pp-filter-btn--expired.active {
+  border-color: #dc2626;
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.pp-card--soon {
+  border-color: rgba(217, 119, 6, 0.65) !important;
+}
+
+.pp-soon-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.pp-faction-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 3px;
+  vertical-align: middle;
 }
 </style>
