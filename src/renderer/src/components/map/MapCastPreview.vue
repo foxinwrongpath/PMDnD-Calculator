@@ -59,6 +59,20 @@ function onSubmitManualRoll(): void {
   emit('submitManualRoll', text)
 }
 
+const groupedReactionOffers = computed(() => {
+  const offers = props.plan?.reactionOffers ?? []
+  const map = new Map<string, { ownerCode: string; ownerName: string; offers: ReactionOffer[] }>()
+  for (const offer of offers) {
+    let g = map.get(offer.ownerCode)
+    if (!g) {
+      g = { ownerCode: offer.ownerCode, ownerName: offer.ownerName, offers: [] }
+      map.set(offer.ownerCode, g)
+    }
+    g.offers.push(offer)
+  }
+  return Array.from(map.values())
+})
+
 const reportText = computed(() =>
   props.plan?.ok
     ? formatPlanReport(props.plan, {
@@ -253,21 +267,28 @@ const emit = defineEmits<{
         </div>
       </div>
       <div
-        v-if="!plan?.pendingRoll && plan?.reactionOffers && plan.reactionOffers.length > 0"
+        v-if="!plan?.pendingRoll && groupedReactionOffers.length > 0"
         class="mcp-reaction-bar"
       >
         <span class="mcp-reaction-label">⚡ 可用反应</span>
-        <div class="mcp-reaction-buttons">
-          <button
-            v-for="offer in plan.reactionOffers"
-            :key="`${offer.ownerCode}::${offer.moveName}`"
-            type="button"
-            class="mcp-btn mcp-btn-xs mcp-reaction-btn"
-            :title="offer.reason"
-            @click="emit('triggerReaction', offer)"
+        <div class="mcp-reaction-groups">
+          <div
+            v-for="group in groupedReactionOffers"
+            :key="group.ownerCode"
+            class="mcp-reaction-group"
           >
-            让 {{ offer.ownerName }} 使用「{{ offer.moveName }}」并重算
-          </button>
+            <span class="mcp-reaction-owner">{{ group.ownerName }}</span>
+            <button
+              v-for="offer in group.offers"
+              :key="`${offer.ownerCode}::${offer.moveName}`"
+              type="button"
+              class="mcp-btn mcp-btn-xs mcp-reaction-btn"
+              :title="`让 ${offer.ownerName} 使用「${offer.moveName}」并重算\n${offer.reason}`"
+              @click="emit('triggerReaction', offer)"
+            >
+              {{ offer.moveName }}
+            </button>
+          </div>
         </div>
       </div>
       <PlanView v-if="!plan?.pendingRoll" :plan="plan" />
@@ -593,7 +614,30 @@ const emit = defineEmits<{
   gap: 6px;
 }
 
+.mcp-reaction-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mcp-reaction-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.mcp-reaction-owner {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--theme-text);
+  margin-right: 2px;
+}
+
 .mcp-reaction-btn {
+  padding: 2px 9px;
+  font-size: 12px;
+  border-radius: 999px;
   border-color: rgba(217, 119, 6, 0.55);
   background: #fffbeb;
   color: #92400e;

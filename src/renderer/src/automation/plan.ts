@@ -47,6 +47,10 @@ export interface PlanRequest {
   manualRolls?: number[]
   /** 动作资源消耗方式：auto / action / attackAction / bonusAction / reaction */
   actionCostMode?: 'auto' | 'action' | 'attackAction' | 'bonusAction' | 'reaction'
+  /** 待定反应队列：先在推演世界模拟，点击「执行」时才按序提交到真实世界 */
+  stagedReactions?: ReactionOffer[]
+  /** 触发首个待定反应之前的掷骰记录（用于在日志中展示反应前→反应后的对比） */
+  preReactionRolls?: RollRecord[]
 }
 
 export interface Plan {
@@ -59,6 +63,8 @@ export interface Plan {
   logs: string[]
   trace: string[]
   rolls: RollRecord[]
+  /** 反应前的掷骰记录（仅当存在待定反应时填充） */
+  preReactionRolls?: RollRecord[]
   warnings: string[]
   reactionOffers?: ReactionOffer[]
 }
@@ -139,10 +145,88 @@ export function newSeed(): number {
   return Math.floor(Math.random() * 0xffffffff) >>> 0
 }
 
+function buildReactionRequest(world: RuntimeWorld, offer: ReactionOffer): PlanRequest | null {
+  const owner = world.creatures.find((c) => c.code() == offer.ownerCode)
+  if (!owner) return null
+  const move = owner.moves.find((m) => m.name == offer.moveName)
+  if (!move?.auto) return null
+  const baseRing = Math.max(0, Math.min(12, Math.round(Number(move.ring) || 0)))
+  return {
+    program: move.auto,
+    casterCode: owner.code(),
+    targetCodes: [owner.code()],
+    moveName: move.name,
+    powerIdx: 0,
+    mapControl: true,
+    ring: baseRing,
+    baseRing
+  }
+}
+
+function executeWithStagedReactions(
+  world: RuntimeWorld,
+  req: PlanRequest,
+  seed: number,
+  mode: 'dry' | 'live'
+): Plan {
+  const offers = req.stagedReactions ?? []
+  const preDiffs: DiffEntry[] = []
+  const preLogs: string[] = []
+  const preTrace: string[] = []
+  const preWarnings: string[] = []
+  for (let i = 0; i < offers.length; i++) {
+    const offer = offers[i]
+    const rReq = buildReactionRequest(world, offer)
+    if (!rReq) {
+      return {
+        ok: false,
+        error: `待定反应执行失败：${offer.ownerName} 的「${offer.moveName}」不可用`,
+        seed,
+        diffs: [],
+        logs: [],
+        trace: [],
+        rolls: [],
+        warnings: []
+      }
+    }
+    const rRes = executeOn(world, rReq, (seed + i + 1) >>> 0, mode)
+    if (!rRes.ok) {
+      return {
+        ok: false,
+        error: `待定反应「${offer.moveName}」失败：${rRes.error ?? '未知错误'}`,
+        seed,
+        diffs: [],
+        logs: [],
+        trace: [],
+        rolls: [],
+        warnings: []
+      }
+    }
+    preDiffs.push(...rRes.diffs)
+    preLogs.push(`${offer.ownerName}使用了${offer.moveName}。`)
+    preLogs.push(...rRes.logs)
+    preTrace.push(...rRes.trace)
+    preWarnings.push(...rRes.warnings)
+  }
+  const main = executeOn(world, req, seed, mode)
+  if (offers.length === 0) return main
+  return {
+    ...main,
+    diffs: [...preDiffs, ...main.diffs],
+    logs: [...preLogs, ...main.logs],
+    trace: [...preTrace, ...main.trace],
+    warnings: [...preWarnings, ...main.warnings],
+    preReactionRolls:
+      req.preReactionRolls && req.preReactionRolls.length > 0
+        ? req.preReactionRolls.slice()
+        : undefined
+  }
+}
+
 /** 推演：不改动真实状态 */
 export function previewPlan(req: PlanRequest, seed: number = newSeed()): Plan {
   try {
-    return executeOn(buildDryWorld(), req, seed, 'dry')
+    return executeWithStagedReactions(buildDryWorld(), req, seed, 'dry')
   } catch (e) {
     return {
       ok: false,
@@ -157,11 +241,16 @@ export function previewPlan(req: PlanRequest, seed: number = newSeed()): Plan {
   }
 }
 
-/** 提交：在真实世界上以同一 seed 重跑 */
+/** 提交：在真实世界上以同一 seed 重跑（如有待定反应则先按序落地） */
 export function commitPlan(req: PlanRequest, seed: number): Plan {
   try {
-    const result = executeOn(buildLiveWorld(), req, seed, 'live')
-    if (result.ok) setNextHistoryLabel(`自动招式：${req.program.name}`)
+    const result = executeWithStagedReactions(buildLiveWorld(), req, seed, 'live')
+    if (result.ok) {
+      const rx = req.stagedReactions?.length
+        ? `（含反应：${req.stagedReactions.map((o) => o.moveName).join('、')}）`
+        : ''
+      setNextHistoryLabel(`自动招式：${req.program.name}${rx}`)
+    }
     return result
   } catch (e) {
     return {
@@ -280,7 +369,15 @@ function formatDiffValue(label: string, before: string, after: string, reason?: 
   return `${before} → ${after}`
 }
 
-const REDUNDANT_REASONS = new Set(['开始专注', '结束专注', '获得护盾', '属性修正', '能力变化等级', '变量变化'])
+const REDUNDANT_REASONS = new Set([
+  '开始专注',
+  '结束专注',
+  '获得护盾',
+  '属性修正',
+  '能力变化等级',
+  '变量变化',
+  '施加状态'
+])
 
 function formatDiffLine(d: DiffEntry): string {
   const val = formatDiffValue(d.label, d.before, d.after, d.reason)
@@ -288,7 +385,10 @@ function formatDiffLine(d: DiffEntry): string {
   const label = d.reason == '能力变化等级' ? d.label.replace(/等级$/, '') : d.label
   const sep = isMod ? ' ' : '：'
   const showReason =
-    Boolean(d.reason) && !REDUNDANT_REASONS.has(d.reason!) && d.reason != d.label
+    Boolean(d.reason) &&
+    !REDUNDANT_REASONS.has(d.reason!) &&
+    !d.reason!.startsWith('使用招式') &&
+    d.reason != d.label
   const suffix = showReason ? `（${d.reason}）` : ''
   return `${d.owner} ${label}${sep}${val}${suffix}`
 }
@@ -338,23 +438,69 @@ export function formatPlanReport(plan: Plan, meta: PlanReportMeta): string {
   for (const r of plan.rolls) pushOwner(rollTarget(r))
   for (const d of visibleDiffs) pushOwner(d.owner)
 
+  const preRolls = plan.preReactionRolls ?? []
+  const hasReaction = preRolls.length > 0
+  if (hasReaction) {
+    for (const r of preRolls) {
+      lines.push(`【骰子】${r.label}：${formatRollDetail(r.detail)}`)
+    }
+  }
   const handledRolls = new Set<RollRecord>()
   const handledDiffs = new Set<DiffEntry>()
+  const emittedLogs = new Set<string>()
+  const reactionLines = plan.logs.filter(
+    (l) => Boolean(l) && /使用了.+。$/.test(l)
+  )
   for (const owner of orderedOwners) {
     let missed = false
     let hpChanged = false
-    for (const r of plan.rolls) {
-      if (rollTarget(r) != owner) continue
-      const formatted = formatRollDetail(r.detail)
-      lines.push(`【骰子】${r.label}：${formatted}`)
-      handledRolls.add(r)
-      if (/未命中/.test(formatted)) missed = true
+    if (!hasReaction) {
+      for (const r of plan.rolls) {
+        if (rollTarget(r) != owner) continue
+        const formatted = formatRollDetail(r.detail)
+        lines.push(`【骰子】${r.label}：${formatted}`)
+        handledRolls.add(r)
+        if (/未命中/.test(formatted)) missed = true
+      }
     }
-    for (const d of visibleDiffs) {
-      if (d.owner != owner) continue
-      lines.push(formatDiffLine(d))
-      handledDiffs.add(d)
-      if (d.label == 'HP') hpChanged = true
+    // 将该目标触发的反应声明紧跟在投掷之后、状态/扣血变化之前输出
+    for (const rl of reactionLines) {
+      if (rl.startsWith(`${owner}使用了`) && !emittedLogs.has(rl)) {
+        lines.push(rl)
+        emittedLogs.add(rl)
+      }
+    }
+    if (hasReaction) {
+      // 反应后先展示该目标的状态/资源变化，再输出重算后的骰子与 HP 结算
+      const hpDiffs: DiffEntry[] = []
+      for (const d of visibleDiffs) {
+        if (d.owner != owner) continue
+        if (d.label == 'HP' || d.label == '护盾') {
+          hpDiffs.push(d)
+          continue
+        }
+        lines.push(formatDiffLine(d))
+        handledDiffs.add(d)
+      }
+      for (const r of plan.rolls) {
+        if (rollTarget(r) != owner) continue
+        const formatted = formatRollDetail(r.detail)
+        lines.push(`【骰子】${r.label}：${formatted}`)
+        handledRolls.add(r)
+        if (/未命中/.test(formatted)) missed = true
+      }
+      for (const d of hpDiffs) {
+        lines.push(formatDiffLine(d))
+        handledDiffs.add(d)
+        if (d.label == 'HP') hpChanged = true
+      }
+    } else {
+      for (const d of visibleDiffs) {
+        if (d.owner != owner) continue
+        lines.push(formatDiffLine(d))
+        handledDiffs.add(d)
+        if (d.label == 'HP') hpChanged = true
+      }
     }
     if (missed && !hpChanged) {
       lines.push(`${owner}没有受到伤害（未命中）。`)
@@ -370,7 +516,7 @@ export function formatPlanReport(plan: Plan, meta: PlanReportMeta): string {
   }
   const includeWarnings = meta.includeWarnings !== false
   for (const log of plan.logs) {
-    if (!log) continue
+    if (!log || emittedLogs.has(log)) continue
     if (!includeWarnings && log.startsWith('[提醒]')) continue
     if (!lines.includes(log)) lines.push(log)
   }

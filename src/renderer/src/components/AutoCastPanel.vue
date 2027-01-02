@@ -17,7 +17,6 @@ import { getMoveActionCostOptions } from '@renderer/automation/kernel/stats'
 import type { ActionCostMode } from '@renderer/automation/kernel/types'
 import {
   commitPlan,
-  executeReactionOffer,
   formatPlanReport,
   previewPlan,
   type Plan,
@@ -49,6 +48,8 @@ const lastParamsMemory = new Map<string, Record<string, number | boolean | strin
 const hideDeadTargets = ref(true)
 const manageMenuOpen = ref(false)
 const manualDice = ref(false)
+const stagedReactions = ref<ReactionOffer[]>([])
+const preReactionRolls = ref<Plan['rolls']>([])
 const actionCostMode = ref<ActionCostMode>('auto')
 const actionCostOptions = computed(() =>
   getMoveActionCostOptions(move.value, castRing.value, program.value)
@@ -344,9 +345,25 @@ function buildRequest(): PlanRequest | null {
     ring: castRing.value,
     manualDice: manualDice.value,
     manualRolls: manualDice.value ? [...manualRolls.value] : undefined,
-    actionCostMode: actionCostOptions.value.length > 0 ? actionCostMode.value : undefined
+    actionCostMode: actionCostOptions.value.length > 0 ? actionCostMode.value : undefined,
+    stagedReactions: stagedReactions.value.length > 0 ? stagedReactions.value.slice() : undefined,
+    preReactionRolls: preReactionRolls.value.length > 0 ? preReactionRolls.value.slice() : undefined
   }
 }
+
+const groupedReactionOffers = computed(() => {
+  const offers = displayPlan.value?.reactionOffers ?? []
+  const map = new Map<string, { ownerCode: string; ownerName: string; offers: ReactionOffer[] }>()
+  for (const offer of offers) {
+    let g = map.get(offer.ownerCode)
+    if (!g) {
+      g = { ownerCode: offer.ownerCode, ownerName: offer.ownerName, offers: [] }
+      map.set(offer.ownerCode, g)
+    }
+    g.offers.push(offer)
+  }
+  return Array.from(map.values())
+})
 
 const displayPlan = computed<Plan | null>(() => plan.value ?? executedPlan.value)
 const isShowingExecuted = computed(() => !plan.value && executedPlan.value !== null)
@@ -383,12 +400,18 @@ function clearExecuted(): void {
 }
 
 function onTriggerReaction(offer: ReactionOffer): void {
-  const res = executeReactionOffer(offer)
-  if (!res.ok) {
-    showToast(res.error ?? '反应执行失败', 'error', 3500)
+  if (
+    stagedReactions.value.some(
+      (o) => o.ownerCode == offer.ownerCode && o.moveName == offer.moveName
+    )
+  ) {
     return
   }
-  showToast(`已让 ${offer.ownerName} 施放「${offer.moveName}」，正在重新推演`, 'success', 2500)
+  if (stagedReactions.value.length === 0 && displayPlan.value?.rolls) {
+    preReactionRolls.value = displayPlan.value.rolls.slice()
+  }
+  stagedReactions.value = [...stagedReactions.value, offer]
+  showToast(`已将 ${offer.ownerName} 的「${offer.moveName}」加入本次推演（执行时一并生效）`, 'info', 3000)
   runPreview(true)
 }
 
@@ -958,21 +981,28 @@ watch(actionCostMode, () => {
         </button>
       </div>
       <div
-        v-if="!isShowingExecuted && displayPlan?.reactionOffers && displayPlan.reactionOffers.length > 0"
+        v-if="!isShowingExecuted && groupedReactionOffers.length > 0"
         class="auto-reaction-bar"
       >
         <span class="auto-reaction-label">⚡ 可用反应</span>
-        <div class="auto-reaction-buttons">
-          <button
-            v-for="offer in displayPlan.reactionOffers"
-            :key="`${offer.ownerCode}::${offer.moveName}`"
-            type="button"
-            class="auto-btn auto-reaction-btn"
-            :title="offer.reason"
-            @click="onTriggerReaction(offer)"
+        <div class="auto-reaction-groups">
+          <div
+            v-for="group in groupedReactionOffers"
+            :key="group.ownerCode"
+            class="auto-reaction-group"
           >
-            让 {{ offer.ownerName }} 使用「{{ offer.moveName }}」并重算
-          </button>
+            <span class="auto-reaction-owner">{{ group.ownerName }}</span>
+            <button
+              v-for="offer in group.offers"
+              :key="`${offer.ownerCode}::${offer.moveName}`"
+              type="button"
+              class="auto-btn auto-reaction-btn"
+              :title="`让 ${offer.ownerName} 使用「${offer.moveName}」并重算\n${offer.reason}`"
+              @click="onTriggerReaction(offer)"
+            >
+              {{ offer.moveName }}
+            </button>
+          </div>
         </div>
       </div>
       <PlanView :plan="displayPlan" />
@@ -1530,10 +1560,30 @@ watch(actionCostMode, () => {
   gap: 6px;
 }
 
+.auto-reaction-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.auto-reaction-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.auto-reaction-owner {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--theme-text);
+  margin-right: 2px;
+}
+
 .auto-reaction-btn {
-  padding: 4px 10px;
+  padding: 2px 9px;
   border: 1px solid rgba(217, 119, 6, 0.55);
-  border-radius: 6px;
+  border-radius: 999px;
   background: #fffbeb;
   color: #92400e;
   font-size: 12px;

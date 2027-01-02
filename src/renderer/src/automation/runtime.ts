@@ -706,7 +706,6 @@ class Runner {
         this.trace.push(...res.trace)
         this.diffs.push(...res.diffs)
         this.rolls.push(...res.rolls)
-        this.warnings.push(...res.warnings)
         if (res.reactionOffers && res.reactionOffers.length > 0) {
           for (const offer of res.reactionOffers) {
             if (
@@ -718,22 +717,29 @@ class Runner {
             }
           }
         }
+        let promotedHint: string | undefined
         if (event == 'onAttacked' || event == 'onDamageIncoming') {
           const hintLine = res.warnings.find((w) => w.startsWith('[提示]'))
-          if (
-            hintLine &&
-            !this.reactionOffers.some(
-              (o) => o.ownerCode == cand.owner.code() && o.moveName == cand.moveName
-            )
-          ) {
-            this.reactionOffers.push({
-              ownerCode: cand.owner.code(),
-              ownerName: cand.owner.name(),
-              moveName: cand.moveName,
-              reason: hintLine.replace(/^\[提示\]\s*/, ''),
-              event
-            })
+          if (hintLine) {
+            promotedHint = hintLine
+            if (
+              !this.reactionOffers.some(
+                (o) => o.ownerCode == cand.owner.code() && o.moveName == cand.moveName
+              )
+            ) {
+              this.reactionOffers.push({
+                ownerCode: cand.owner.code(),
+                ownerName: cand.owner.name(),
+                moveName: cand.moveName,
+                reason: hintLine.replace(/^\[提示\]\s*/, ''),
+                event
+              })
+            }
           }
+        }
+        for (const w of res.warnings) {
+          if (promotedHint && w === promotedHint) continue
+          this.warnings.push(w)
         }
         if (!res.ok) {
           throw new ScriptError(`反应招式「${cand.program.name}」触发失败：${res.error ?? '执行失败'}`)

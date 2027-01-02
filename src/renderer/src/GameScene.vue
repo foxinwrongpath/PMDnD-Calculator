@@ -35,7 +35,7 @@ import { useMapCasting } from './gameScene/useMapCasting'
 import { useMapSidebar } from './gameScene/useMapSidebar'
 import { createMapKeyDownHandler } from './gameScene/useMapShortcuts'
 import { drawMapCastOverlay, drawMapZones } from './gameScene/mapCastRendering'
-import { executeReactionOffer, type ReactionOffer } from './automation/plan'
+import type { ReactionOffer } from './automation/plan'
 import type { MoveProgram } from './automation/ir'
 import {
   findOpportunityLeavingCreatures,
@@ -1288,13 +1288,9 @@ function onXlsxChange(event: Event): void {
 }
 
 function onMapReactionOffer(offer: ReactionOffer): void {
-  const res = executeReactionOffer(offer)
-  if (!res.ok) {
-    showToast(res.error ?? '反应执行失败', 'error', 3500)
-    return
-  }
-  showToast(`已让 ${offer.ownerName} 施放「${offer.moveName}」，正在重新推演`, 'success', 2500)
-  mapCast.rerollSeed()
+  const added = mapCast.stageReaction(offer)
+  if (!added) return
+  showToast(`已将 ${offer.ownerName} 的「${offer.moveName}」加入本次推演（执行时一并生效，取消不影响）`, 'info', 3000)
 }
 
 function handleMenuSelect(action: string): void {

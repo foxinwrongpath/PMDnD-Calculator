@@ -9,7 +9,7 @@ import { creatureInDrawing } from '../automation/geometry'
 import type { MoveProgram } from '../automation/ir'
 import { getMoveActionCostOptions, type MoveActionCostOption } from '../automation/kernel/stats'
 import type { ActionCostMode } from '../automation/kernel/types'
-import { commitPlan, formatPlanReport, newSeed, previewPlan, type Plan, type PlanRequest } from '../automation/plan'
+import { commitPlan, formatPlanReport, newSeed, previewPlan, type Plan, type PlanRequest, type ReactionOffer } from '../automation/plan'
 import { defaultParams, resolveAutoTargets } from '../automation/runtime'
 import { isAllyOf, isEnemyOf } from '../automation/targeting'
 import { buildAimDrawing, calcAimAngleDeg } from './mapOverlayHelpers'
@@ -41,7 +41,31 @@ export function useMapCasting(opts: MapCastOptions = {}) {
   const manualDice = ref(false)
   const manualRolls = ref<number[]>([])
   const manualRollHistory = ref<{ label: string; formula: string; value: number }[]>([])
+  const stagedReactions = ref<ReactionOffer[]>([])
+  const preReactionRolls = ref<Plan['rolls']>([])
   const mapControl = computed(() => autoMemory.value.mapControl)
+
+  function stageReaction(offer: ReactionOffer): boolean {
+    if (
+      stagedReactions.value.some(
+        (o) => o.ownerCode == offer.ownerCode && o.moveName == offer.moveName
+      )
+    ) {
+      return false
+    }
+    if (stagedReactions.value.length === 0 && plan.value?.rolls) {
+      preReactionRolls.value = plan.value.rolls.slice()
+    }
+    stagedReactions.value = [...stagedReactions.value, offer]
+    resetManualRolls()
+    if (state.value == 'preview') runPreview()
+    return true
+  }
+
+  function clearStagedReactions(): void {
+    stagedReactions.value = []
+    preReactionRolls.value = []
+  }
 
   function setMapControl(enabled: boolean): void {
     autoMemory.value.mapControl = enabled
@@ -154,7 +178,9 @@ export function useMapCasting(opts: MapCastOptions = {}) {
       aimLength: aimLength.value ?? undefined,
       manualDice: manualDice.value,
       manualRolls: manualDice.value ? [...manualRolls.value] : undefined,
-      actionCostMode: actionCostOptions.value.length > 0 ? actionCostMode.value : undefined
+      actionCostMode: actionCostOptions.value.length > 0 ? actionCostMode.value : undefined,
+      stagedReactions: stagedReactions.value.length > 0 ? stagedReactions.value.slice() : undefined,
+      preReactionRolls: preReactionRolls.value.length > 0 ? preReactionRolls.value.slice() : undefined
     }
   }
 
@@ -204,6 +230,7 @@ export function useMapCasting(opts: MapCastOptions = {}) {
     seed.value = newSeed()
     rangeNote.value = ''
     resetManualRolls()
+    clearStagedReactions()
 
     // 带声明式 aim（圆/锥/线/矩形/冲刺）时优先进入地图瞄准态
     if (program.value.aim) {
@@ -370,6 +397,7 @@ export function useMapCasting(opts: MapCastOptions = {}) {
     state.value = 'aiming'
     plan.value = null
     resetManualRolls()
+    clearStagedReactions()
     opts.onRedraw?.()
   }
 
@@ -433,6 +461,7 @@ export function useMapCasting(opts: MapCastOptions = {}) {
     plan.value = null
     rangeNote.value = ''
     resetManualRolls()
+    clearStagedReactions()
     opts.onRedraw?.()
   }
 
@@ -464,6 +493,9 @@ export function useMapCasting(opts: MapCastOptions = {}) {
     canChooseAttackAction,
     actionCostNote,
     setActionCostMode,
+    stagedReactions,
+    stageReaction,
+    clearStagedReactions,
     setManualDice,
     submitManualRoll,
     autoRollCurrentStep,
