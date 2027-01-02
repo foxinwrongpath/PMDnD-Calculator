@@ -22,6 +22,14 @@ export class StatusMemory {
   initiativeTransparent: boolean
   initiativeControlsExpanded: boolean
   initiativeCardScale: number
+  inCombat: boolean
+  rosterView: 'card' | 'list'
+  rosterSort: 'custom' | 'name' | 'code' | 'faction' | 'initiative'
+  rosterFilterFaction: string
+  rosterShowCode: boolean
+  rosterShowHP: boolean
+  rosterShowPP: boolean
+  rosterShowInitiative: boolean
 
   newStatus: Status
 
@@ -34,6 +42,14 @@ export class StatusMemory {
     this.initiativeTransparent = false
     this.initiativeControlsExpanded = true
     this.initiativeCardScale = 1
+    this.inCombat = false
+    this.rosterView = 'card'
+    this.rosterSort = 'custom'
+    this.rosterFilterFaction = '全部'
+    this.rosterShowCode = true
+    this.rosterShowHP = true
+    this.rosterShowPP = true
+    this.rosterShowInitiative = false
     this.newStatus = S_Null.duplicate()
   }
 }

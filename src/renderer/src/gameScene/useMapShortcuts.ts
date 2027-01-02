@@ -78,8 +78,8 @@ export function createMapKeyDownHandler<DrawMode extends string>(
       const panelShortcuts: Record<string, () => void> = {
         '1': () => deps.openPanel('MultiTargetPanel', 'panel-multi', '施法', {}),
         '2': () => deps.togglePanel('SurvivePanel', 'panel-survive', '检定与豁免', {}),
-        '3': () => deps.openPanel('InitiativePanel', 'panel-initiative', '先攻', {}),
-        '4': () => deps.openPanel('CharacterListPanel', 'panel-chars', '角色列表', {}),
+        '3': () => deps.openPanel('InitiativePanel', 'panel-initiative', '角色/先攻', {}),
+        '4': () => deps.openPanel('InitiativePanel', 'panel-initiative', '角色/先攻', {}),
         '5': () => {
           deps.prepareBattlePanelFromCastingTargets()
           deps.openPanel('BattlePanel', 'panel-battle', '单目标详算', {})

@@ -51,14 +51,159 @@ const centerOnToken = inject<((code: string) => void) | undefined>('centerOnToke
 const openStatusPanel = inject<((code: string) => void) | undefined>('openStatusPanel', undefined)
 
 const cardMenu = ref<{ x: number; y: number; code: string } | null>(null)
-const cardMenuActions: ContextMenuAction[] = [
-  { label: '设为当前行动组', action: 'select' },
-  { label: '定位到地图', action: 'center' },
-  { label: '打开角色详情', action: 'detail' },
-  { label: '状态管理', action: 'status' },
-  { label: '', action: '', separator: true },
-  { label: '删除角色', action: 'delete', danger: true }
-]
+const cardMenuActions = computed<ContextMenuAction[]>(() => {
+  const actions: ContextMenuAction[] = []
+  if (memory.value.inCombat) {
+    actions.push({ label: '设为当前行动组', action: 'select' })
+  }
+  actions.push(
+    { label: '定位到地图', action: 'center' },
+    { label: '打开角色详情', action: 'detail' },
+    { label: '状态管理', action: 'status' },
+    { label: '', action: '', separator: true },
+    { label: '删除角色', action: 'delete', danger: true }
+  )
+  return actions
+})
+
+const factionOrder: Record<string, number> = { 玩家: 0, 友方: 1, 中立: 2, 敌方: 3 }
+const factionHpBg: Record<string, string> = {
+  玩家: '#b3d9ff',
+  友方: '#b3ffb3',
+  中立: '#ffe0b3',
+  敌方: '#ffb3b3'
+}
+
+const draggedCode = ref('')
+const dragOverCode = ref('')
+const dropPosition = ref<'before' | 'after'>('before')
+
+const canDragReorder = computed(
+  () => !memory.value.inCombat && memory.value.rosterSort === 'custom'
+)
+
+/** 面板实际展示的角色列表（战斗模式始终按先攻排序，探索模式按筛选与排序规则） */
+const displayList = computed<Creature[]>(() => {
+  let list = memory.value.inCombat ? [...initiativeList.value] : [...thisCreatures.value]
+  if (memory.value.rosterFilterFaction && memory.value.rosterFilterFaction !== '全部') {
+    list = list.filter((c) => c.faction == memory.value.rosterFilterFaction)
+  }
+  if (!memory.value.inCombat) {
+    const sortBy = memory.value.rosterSort
+    if (sortBy == 'name') {
+      list.sort((a, b) => a.name().localeCompare(b.name(), 'zh-CN'))
+    } else if (sortBy == 'code') {
+      list.sort((a, b) => a.code().localeCompare(b.code(), 'en-US'))
+    } else if (sortBy == 'initiative') {
+      list.sort((a, b) => {
+        const diff = b.initiative() + b.tempInitiative - (a.initiative() + a.tempInitiative)
+        if (diff != 0) return diff
+        return (factionOrder[a.faction] ?? 4) - (factionOrder[b.faction] ?? 4)
+      })
+    } else if (sortBy == 'faction') {
+      list.sort((a, b) => (factionOrder[a.faction] ?? 4) - (factionOrder[b.faction] ?? 4))
+    }
+  }
+  return list
+})
+
+function startRowDrag(c: Creature, event: DragEvent): void {
+  if (!canDragReorder.value) return
+  draggedCode.value = c.code()
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', c.code())
+  }
+}
+
+function updateRowDragTarget(c: Creature, event: DragEvent): void {
+  if (!draggedCode.value || draggedCode.value == c.code()) {
+    dragOverCode.value = ''
+    return
+  }
+  const row = event.currentTarget as HTMLElement
+  dragOverCode.value = c.code()
+  dropPosition.value =
+    event.clientY < row.getBoundingClientRect().top + row.offsetHeight / 2 ? 'before' : 'after'
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+}
+
+function dropRowCharacter(c: Creature): void {
+  const sourceIndex = Creatures.value.findIndex((item) => item.code() == draggedCode.value)
+  if (sourceIndex < 0 || draggedCode.value == c.code()) {
+    finishRowDrag()
+    return
+  }
+  const [dragged] = Creatures.value.splice(sourceIndex, 1)
+  const targetIndex = Creatures.value.findIndex((item) => item.code() == c.code())
+  Creatures.value.splice(targetIndex + (dropPosition.value == 'after' ? 1 : 0), 0, dragged)
+  finishRowDrag()
+}
+
+function finishRowDrag(): void {
+  draggedCode.value = ''
+  dragOverCode.value = ''
+}
+
+function confirmDeleteCharacter(c: Creature): void {
+  openConfirm({
+    title: `删除角色「${c.name()}」`,
+    description: `确定删除角色“${c.name()}”（${c.code()}）吗？此操作可通过撤销恢复。`,
+    confirmText: '删除',
+    danger: true,
+    onConfirm: () => {
+      const index = Creatures.value.findIndex((creature) => creature.code() == c.code())
+      if (index >= 0) Creatures.value.splice(index, 1)
+    }
+  })
+}
+
+function handleItemClick(code: string): void {
+  if (memory.value.inCombat) {
+    selectCreature(code)
+  } else {
+    openCharacter(code)
+  }
+}
+
+function hpTextColor(c: Creature): string {
+  const pct = c.hpRatio()
+  if (c.currentHP <= 0) return 'hsl(0, 100%, 50%)'
+  return `hsl(${Math.max(0, Math.min(120, 120 * pct))}, 70%, 40%)`
+}
+
+function hpListText(c: Creature): string {
+  const hp = Math.round(c.currentHP)
+  const sh = Math.round(c.tempHP)
+  const max = Math.round(c.maxHP())
+  return sh > 0 ? `${hp}+${sh}/${max}` : `${hp}/${max}`
+}
+
+function startCombat(): void {
+  if (thisCreatures.value.length == 0) return
+  openConfirm({
+    title: '开始战斗',
+    description: '进入战斗模式后，角色将按先攻排序，战术地图将启用移动力消耗、借机提醒与拖拽自动攻击。',
+    confirmText: '开始战斗',
+    options: [
+      {
+        key: 'reroll',
+        label: '同时重掷所有角色先攻（d10）',
+        hint: '会覆盖当前先攻加值（含手动调整值）并复制结果到剪贴板。',
+        checked: true
+      }
+    ],
+    onConfirm: async (values) => {
+      memory.value.inCombat = true
+      if (values.reroll) {
+        await executeMakeInitiative()
+      } else {
+        startNewRound()
+      }
+      showToast('已进入战斗模式', 'info', 2500)
+    }
+  })
+}
 
 function openCharacter(code: string): void {
   const c = thisCreatures.value.find((x) => x.code() == code)
@@ -193,6 +338,7 @@ function endEncounter(): void {
       let clearedPendingCount = 0
       for (const c of thisCreatures.value) {
         c.endTurnMarked = false
+        c.inRound = false
         if (values.clearConcentration && c.concentrating) {
           c.concentrating = false
           clearedConcentrate++
@@ -215,6 +361,7 @@ function endEncounter(): void {
         clearedPendingCount = autoMemory.value.pendingEffects!.length
         autoMemory.value.pendingEffects = []
       }
+      memory.value.inCombat = false
       const parts = [`已回收 ${clearedVars} 个 encounter 变量`]
       if (values.clearConcentration) parts.push(`结束 ${clearedConcentrate} 名角色专注`)
       if (values.clearStatuses) parts.push(`清除 ${clearedStatusCount} 个状态`)
@@ -526,6 +673,7 @@ function startNewRound(): void {
     return
   }
   setNextHistoryLabel('先攻：新一轮')
+  memory.value.inCombat = true
   if (isRoundActive()) {
     runTurnTrigger('onRoundEnd', null)
     advanceFieldRounds(mm)
@@ -720,19 +868,110 @@ function getTokenImg(code: string, name: string): string | null {
     :class="[densityClass, { 'initiative-panel--transparent': memory.initiativeTransparent }]"
     :style="layoutVars"
   >
-    <div v-if="initiativeList.length > 0" ref="cardsRef" class="init-cards">
+    <div class="init-roster-toolbar">
+      <span
+        class="init-mode-pill"
+        :class="memory.inCombat ? 'init-mode-pill--combat' : 'init-mode-pill--explore'"
+        :title="
+          memory.inCombat
+            ? '战斗中：战术地图已启用耗移、借机提醒与拖拽自动攻击'
+            : '探索模式：拖动 Token 自由移动，不消耗移动力、不触发借机与拖拽自动攻击'
+        "
+      >
+        <span class="init-mode-dot" />
+        {{ memory.inCombat ? '战斗中' : '探索模式' }}
+      </span>
+
+      <div class="init-view-switch" role="group" aria-label="视图切换">
+        <button
+          type="button"
+          :class="{ active: memory.rosterView === 'card' }"
+          title="卡片视图（立绘 + 血条/蓝条）"
+          @click="memory.rosterView = 'card'"
+        >
+          卡片
+        </button>
+        <button
+          type="button"
+          :class="{ active: memory.rosterView === 'list' }"
+          title="列表视图（紧凑行 + 筛选/排序/拖拽排序）"
+          @click="memory.rosterView = 'list'"
+        >
+          列表
+        </button>
+      </div>
+
+      <select
+        v-model="memory.rosterFilterFaction"
+        class="init-toolbar-select"
+        title="按阵营筛选"
+      >
+        <option value="全部">全部阵营</option>
+        <option value="玩家">玩家</option>
+        <option value="友方">友方</option>
+        <option value="中立">中立</option>
+        <option value="敌方">敌方</option>
+      </select>
+
+      <select
+        v-if="!memory.inCombat"
+        v-model="memory.rosterSort"
+        class="init-toolbar-select"
+        title="探索模式排序方式"
+      >
+        <option value="custom">自定义排序</option>
+        <option value="name">按名字</option>
+        <option value="code">按代号</option>
+        <option value="faction">按阵营</option>
+        <option value="initiative">按先攻</option>
+      </select>
+
+      <label
+        v-if="memory.rosterView === 'list'"
+        class="init-toolbar-check"
+        title="显示角色代号"
+      >
+        <input v-model="memory.rosterShowCode" type="checkbox" /> 代号
+      </label>
+      <label
+        v-if="!memory.inCombat"
+        class="init-toolbar-check"
+        title="探索模式下是否显示先攻数值"
+      >
+        <input v-model="memory.rosterShowInitiative" type="checkbox" /> 先攻
+      </label>
+
+      <span class="init-toolbar-spacer" />
+
+      <button
+        v-if="!memory.inCombat"
+        type="button"
+        class="init-start-combat-btn"
+        :disabled="thisCreatures.length === 0"
+        title="进入战斗模式：按先攻排序并启用战术地图耗移、借机提醒与拖拽自动攻击"
+        @click="startCombat"
+      >
+        开始战斗
+      </button>
+    </div>
+
+    <div v-if="displayList.length > 0 && memory.rosterView === 'card'" ref="cardsRef" class="init-cards">
       <div class="init-card-track">
         <div
-          v-for="c in initiativeList"
+          v-for="c in displayList"
           :key="c.code()"
           class="init-card"
           :class="{
-            'init-card-active': activeCodes.has(c.code()),
+            'init-card-active': memory.inCombat && activeCodes.has(c.code()),
             'init-card-ko': c.currentHP <= 0
           }"
           :style="{ '--init-faction-color': factionColor[c.faction] ?? '#888' }"
-          title="点击设为当前行动组，双击打开角色详情，右键查看更多操作"
-          @click="selectCreature(c.code())"
+          :title="
+            memory.inCombat
+              ? '点击设为当前行动组，双击打开角色详情，右键查看更多操作'
+              : '点击打开角色详情并定位到地图，右键查看更多操作'
+          "
+          @click="handleItemClick(c.code())"
           @dblclick="openCharacter(c.code())"
           @contextmenu.prevent="openCardMenu(c, $event)"
         >
@@ -789,6 +1028,7 @@ function getTokenImg(code: string, name: string): string | null {
             <div class="init-hp-overlay" :style="{ height: (1 - hpPct(c)) * 100 + '%' }"></div>
           </div>
           <div
+            v-if="memory.inCombat || memory.rosterShowInitiative"
             class="init-card-value"
             :title="`基础先攻 ${c.initiative()} + d10 ${c.tempInitiative}`"
           >
@@ -799,9 +1039,103 @@ function getTokenImg(code: string, name: string): string | null {
       </div>
     </div>
 
-    <div v-else class="init-empty">暂无角色</div>
+    <div v-else-if="displayList.length > 0 && memory.rosterView === 'list'" class="roster-list">
+      <div
+        v-for="c in displayList"
+        :key="c.code()"
+        class="roster-row"
+        :class="{
+          'roster-row-active': memory.inCombat && activeCodes.has(c.code()),
+          'roster-row-ko': c.currentHP <= 0,
+          dragging: draggedCode == c.code(),
+          'drop-before': dragOverCode == c.code() && dropPosition == 'before',
+          'drop-after': dragOverCode == c.code() && dropPosition == 'after'
+        }"
+        :title="
+          memory.inCombat
+            ? '点击设为当前行动组，双击打开详情，右键查看更多操作'
+            : '点击打开角色详情，右键查看更多操作'
+        "
+        @dragover.prevent="updateRowDragTarget(c, $event)"
+        @drop.prevent.stop="dropRowCharacter(c)"
+        @click="handleItemClick(c.code())"
+        @dblclick="openCharacter(c.code())"
+        @contextmenu.prevent.stop="openCardMenu(c, $event)"
+      >
+        <div
+          class="roster-row-hp-bg"
+          :style="{
+            width: `${hpPct(c) * 100}%`,
+            backgroundColor: factionHpBg[c.faction] ?? '#e0e0e0'
+          }"
+        />
+        <div
+          v-if="c.tempHP > 0"
+          class="roster-row-shield-bg"
+          :class="{ 'roster-row-shield-bg--heavy': c.tempHP > c.currentHP }"
+          :style="{ width: `${shieldPct(c) * 100}%` }"
+        />
+        <div class="roster-row-inner">
+          <span
+            v-if="!memory.inCombat"
+            class="roster-drag-handle"
+            :class="{ disabled: !canDragReorder }"
+            :draggable="canDragReorder"
+            :title="canDragReorder ? '拖动调整角色顺序' : '切换到自定义排序后可拖动'"
+            @click.stop
+            @dragstart.stop="startRowDrag(c, $event)"
+            @dragend="finishRowDrag"
+          >
+            ☰
+          </span>
+          <span
+            class="roster-faction-dot"
+            :style="{ backgroundColor: factionColor[c.faction] ?? '#888' }"
+          />
+          <span class="roster-row-name">{{ c.name() }}</span>
+          <span v-if="memory.rosterShowCode" class="roster-row-code">{{ c.code() }}</span>
+          <span
+            v-if="memory.inCombat || memory.rosterShowInitiative"
+            class="roster-row-init"
+            :title="`基础先攻 ${c.initiative()} + d10 ${c.tempInitiative}`"
+          >
+            {{ c.initiative() + c.tempInitiative }}
+          </span>
+          <span
+            v-if="c.endTurnMarked"
+            class="init-endturn-badge"
+            title="已被招式标记：本回合应立即结束"
+          >
+            结束
+          </span>
+          <span class="roster-row-spacer" />
+          <span
+            class="roster-row-hp"
+            :style="{ color: hpTextColor(c) }"
+            :title="hpTooltip(c)"
+          >
+            {{ hpListText(c) }}
+          </span>
+          <span class="roster-row-pp" :title="`PP ${Math.round(c.currentPP)} / ${Math.round(c.maxPP())}`">
+            {{ Math.round(c.currentPP) }}
+          </span>
+          <button
+            type="button"
+            class="roster-delete-btn"
+            :title="`删除角色 ${c.name()}`"
+            @click.stop="confirmDeleteCharacter(c)"
+          >
+            删除
+          </button>
+        </div>
+      </div>
+    </div>
 
-    <div class="init-footer">
+    <div v-else class="init-empty">
+      {{ thisCreatures.length === 0 ? '暂无角色' : '当前筛选条件下暂无角色' }}
+    </div>
+
+    <div v-if="memory.inCombat" class="init-footer">
       <div v-if="controlsExpanded" class="init-controls">
         <div class="init-control-group">
           <button
@@ -950,6 +1284,22 @@ function getTokenImg(code: string, name: string): string | null {
           </button>
         </div>
       </div>
+    </div>
+
+    <div v-else class="init-explore-footer">
+      <span class="init-explore-count">
+        共 {{ displayList.length }} / {{ thisCreatures.length }} 个角色
+      </span>
+      <span class="init-explore-hint">探索中 · 拖动 Token 不扣移动力</span>
+      <button
+        v-if="pendingReadyCount > 0"
+        type="button"
+        class="init-turn-button init-pending-badge"
+        title="有已到期或已过期的延迟效果 / 提醒卡片，点击打开「后续效果」面板处理"
+        @click="openPendingPanel"
+      >
+        待处理 {{ pendingReadyCount }}
+      </button>
     </div>
 
     <Teleport to="body">
@@ -1705,5 +2055,287 @@ function getTokenImg(code: string, name: string): string | null {
   font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
+}
+
+.init-roster-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  background: rgba(255, 255, 255, 0.85);
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
+.init-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.init-mode-pill--explore {
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+
+.init-mode-pill--combat {
+  background: #f3f0ff;
+  color: var(--theme-accent, #6652be);
+  border: 1px solid rgba(102, 82, 190, 0.35);
+}
+
+.init-mode-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.init-view-switch {
+  display: inline-flex;
+  border: 1px solid #d1d5db;
+  border-radius: 5px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.init-view-switch button {
+  padding: 1px 7px;
+  border: none;
+  background: #fff;
+  color: #4b5563;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.init-view-switch button + button {
+  border-left: 1px solid #d1d5db;
+}
+
+.init-view-switch button.active {
+  background: var(--theme-accent, #6652be);
+  color: #fff;
+  font-weight: 600;
+}
+
+.init-toolbar-select {
+  width: auto;
+  padding: 1px 4px;
+  font-size: 11px;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  background: #fff;
+  color: #374151;
+}
+
+.init-toolbar-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: #4b5563;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.init-toolbar-spacer {
+  flex: 1;
+}
+
+.init-start-combat-btn {
+  padding: 2px 10px;
+  border: 1px solid var(--theme-accent, #6652be);
+  border-radius: 5px;
+  background: var(--theme-accent, #6652be);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.init-start-combat-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.init-start-combat-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.roster-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.roster-row {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.04);
+}
+
+.roster-row:hover {
+  background: rgba(0, 0, 0, 0.03);
+}
+
+.roster-row-active {
+  box-shadow: inset 3px 0 0 var(--theme-accent, #6652be);
+  background: rgba(102, 82, 190, 0.08);
+}
+
+.roster-row-ko {
+  opacity: 0.6;
+}
+
+.roster-row.dragging {
+  opacity: 0.45;
+}
+
+.roster-row.drop-before {
+  box-shadow: inset 0 2px var(--theme-accent, #6652be);
+}
+
+.roster-row.drop-after {
+  box-shadow: inset 0 -2px var(--theme-accent, #6652be);
+}
+
+.roster-row-hp-bg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+.roster-row-shield-bg {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(56, 189, 248, 0.9);
+  pointer-events: none;
+}
+
+.roster-row-shield-bg--heavy {
+  background: rgba(168, 85, 247, 0.95);
+}
+
+.roster-row-inner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.roster-drag-handle {
+  color: #777;
+  cursor: grab;
+  font-size: 13px;
+  line-height: 1;
+  user-select: none;
+}
+
+.roster-drag-handle:active {
+  cursor: grabbing;
+}
+
+.roster-drag-handle.disabled {
+  color: #d1d5db;
+  cursor: not-allowed;
+}
+
+.roster-faction-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.roster-row-name {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.roster-row-code {
+  font-size: 11px;
+  color: #9ca3af;
+}
+
+.roster-row-init {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--theme-accent, #6652be);
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(102, 82, 190, 0.08);
+}
+
+.roster-row-spacer {
+  flex: 1;
+}
+
+.roster-row-hp {
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.roster-row-pp {
+  font-size: 11px;
+  color: steelblue;
+  min-width: 30px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.roster-delete-btn {
+  padding: 1px 6px;
+  border: 1px solid #fca5a5;
+  border-radius: 3px;
+  background: #fff;
+  color: #b91c1c;
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.roster-delete-btn:hover {
+  background: #fee2e2;
+}
+
+.init-explore-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+  background: rgba(255, 255, 255, 0.85);
+  font-size: 11px;
+  color: #6b7280;
+  flex-shrink: 0;
+}
+
+.init-explore-hint {
+  flex: 1;
+  color: #059669;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 </style>

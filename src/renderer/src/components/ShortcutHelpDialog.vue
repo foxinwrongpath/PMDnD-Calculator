@@ -5,8 +5,8 @@ const emit = defineEmits<{ close: [] }>()
 const panelShortcuts = [
   { keys: ['Ctrl/⌘', '1'], label: '施法' },
   { keys: ['Ctrl/⌘', '2'], label: '检定与豁免' },
-  { keys: ['Ctrl/⌘', '3'], label: '先攻' },
-  { keys: ['Ctrl/⌘', '4'], label: '角色列表' },
+  { keys: ['Ctrl/⌘', '3'], label: '角色/先攻' },
+  { keys: ['Ctrl/⌘', '4'], label: '角色/先攻' },
   { keys: ['Ctrl/⌘', '5'], label: '伤害详细编辑' },
   { keys: ['Ctrl/⌘', '6'], label: '战术地图' }
 ]

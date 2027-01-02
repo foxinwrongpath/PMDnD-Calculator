@@ -41,9 +41,9 @@ withDefaults(
 defineEmits<{ select: [action: string] }>()
 
 const layoutPresets = [
-  { id: 'battle', label: '战斗布局', description: '左先攻/角色 + 施法 + 右后续效果', action: 'layout-battle' },
-  { id: 'prep', label: '备团布局', description: '角色 + 规则/场景/招式库', action: 'layout-prep' },
-  { id: 'map', label: '地图布局', description: '左先攻 + 战术地图 + 后续/场景', action: 'layout-map' },
+  { id: 'battle', label: '战斗布局', description: '左角色/先攻 + 施法 + 右后续效果', action: 'layout-battle' },
+  { id: 'prep', label: '备团布局', description: '角色/先攻 + 规则/场景/招式库', action: 'layout-prep' },
+  { id: 'map', label: '地图布局', description: '左角色/先攻 + 战术地图 + 后续/场景', action: 'layout-map' },
   { id: 'author', label: '招式编写', description: '招式库 + 招式编辑器', action: 'layout-author' }
 ]
 
@@ -80,18 +80,11 @@ const primaryActions: WorkbenchAction[] = [
     shortcut: 'Ctrl/⌘+2'
   },
   {
-    label: '先攻',
-    description: '管理当前战斗的行动顺序',
+    label: '角色/先攻',
+    description: '探索列表、筛选排序、先攻与回合推进',
     action: 'panel-initiative',
-    accent: '#c37b24',
+    accent: '#6652be',
     shortcut: 'Ctrl/⌘+3'
-  },
-  {
-    label: '角色列表',
-    description: '导入、浏览并管理参战角色',
-    action: 'panel-characters',
-    accent: '#298267',
-    shortcut: 'Ctrl/⌘+4'
   },
   {
     label: '后续效果',

@@ -94,7 +94,7 @@ export const panelSizePresets: Record<string, PanelSizePreset> = {
   CraftingPanel: { width: 560, height: 480, minWidth: 240, minHeight: 320 },
   RestPanel: { width: 660, height: 520, minWidth: 260, minHeight: 340 },
   RaceStatsPanel: { width: 840, height: 680, minWidth: 280, minHeight: 420 },
-  InitiativePanel: { width: 820, height: 200, minWidth: 180, minHeight: 72 },
+  InitiativePanel: { width: 820, height: 260, minWidth: 220, minHeight: 140 },
   AssetManagerPanel: { width: 860, height: 620, minWidth: 280, minHeight: 420 },
   BackgroundSettingsPanel: { width: 700, height: 560, minWidth: 260, minHeight: 360 },
   AboutPanel: { width: 420, height: 300, minWidth: 220, minHeight: 220 },

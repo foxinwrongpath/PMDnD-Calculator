@@ -746,6 +746,23 @@ function saveDockLayoutSoon(): void {
   }, 300)
 }
 
+function normalizeSerializedLayout(layout: SerializedDockview): SerializedDockview {
+  const panels = layout?.panels
+  if (!panels || typeof panels !== 'object') return layout
+  for (const panel of Object.values(panels) as Array<{
+    contentComponent?: string
+    title?: string
+  }>) {
+    if (panel?.contentComponent === 'InitiativePanel') {
+      panel.title = '角色/先攻'
+    } else if (panel?.contentComponent === 'CharacterListPanel') {
+      panel.contentComponent = 'InitiativePanel'
+      panel.title = '角色/先攻'
+    }
+  }
+  return layout
+}
+
 function restoreDockLayout(): boolean {
   const api = dockviewApi.value
   if (!api) return false
@@ -754,7 +771,7 @@ function restoreDockLayout(): boolean {
   try {
     const data = JSON.parse(raw) as Partial<SerializedDockview>
     if (!data?.panels || Object.keys(data.panels).length == 0) return false
-    api.fromJSON(data as SerializedDockview)
+    api.fromJSON(normalizeSerializedLayout(data as SerializedDockview))
     calculatorHomeVisible.value = false
     return true
   } catch (err) {
@@ -815,11 +832,7 @@ function applyLayoutPreset(preset: LayoutPresetId): void {
     Math.round(Math.min(max, Math.max(min, value)))
 
   if (preset == 'battle') {
-    addPanelAt('InitiativePanel', 'panel-initiative', '先攻', {})
-    addPanelAt('CharacterListPanel', 'panel-chars', '角色列表', {}, {
-      referencePanel: 'panel-initiative',
-      direction: 'within'
-    })
+    addPanelAt('InitiativePanel', 'panel-initiative', '角色/先攻', {})
     addPanelAt('MultiTargetPanel', 'panel-multi', '施法', {}, {
       referencePanel: 'panel-initiative',
       direction: 'right'
@@ -831,14 +844,14 @@ function applyLayoutPreset(preset: LayoutPresetId): void {
     api.getPanel('panel-initiative')?.focus()
     api.getPanel('panel-multi')?.focus()
     nextTick(() => {
-      api.getPanel('panel-initiative')?.group.api.setSize({ width: clampSize(totalW * 0.17, 200, 270) })
+      api.getPanel('panel-initiative')?.group.api.setSize({ width: clampSize(totalW * 0.2, 240, 340) })
       api.getPanel('panel-pending')?.group.api.setSize({ width: clampSize(totalW * 0.21, 250, 360) })
       fitCanvas()
     })
   } else if (preset == 'prep') {
-    addPanelAt('CharacterListPanel', 'panel-chars', '角色列表', {})
+    addPanelAt('InitiativePanel', 'panel-initiative', '角色/先攻', {})
     addPanelAt('ReferencePanel', 'panel-reference', '规则查阅', {}, {
-      referencePanel: 'panel-chars',
+      referencePanel: 'panel-initiative',
       direction: 'right'
     })
     addPanelAt('SceneSettingsPanel', 'panel-scene-settings', '场景设置', { tab: sceneSettingsTab.value }, {
@@ -851,7 +864,7 @@ function applyLayoutPreset(preset: LayoutPresetId): void {
     })
     api.getPanel('panel-reference')?.focus()
     nextTick(() => {
-      api.getPanel('panel-chars')?.group.api.setSize({ width: clampSize(totalW * 0.24, 280, 420) })
+      api.getPanel('panel-initiative')?.group.api.setSize({ width: clampSize(totalW * 0.24, 280, 420) })
     })
   } else if (preset == 'author') {
     addPanelAt('MoveLibraryPanel', 'panel-move-library', '招式库', {})
@@ -864,7 +877,7 @@ function applyLayoutPreset(preset: LayoutPresetId): void {
       api.getPanel('panel-move-library')?.group.api.setSize({ width: clampSize(totalW * 0.25, 300, 440) })
     })
   } else {
-    addPanelAt('InitiativePanel', 'panel-initiative', '先攻', {})
+    addPanelAt('InitiativePanel', 'panel-initiative', '角色/先攻', {})
     addPanelAt('TacticalMapPanel', 'panel-map', '战术地图', {}, {
       referencePanel: 'panel-initiative',
       direction: 'right'
@@ -1038,7 +1051,7 @@ function applyCustomLayout(id: string): void {
   if (!target) return
   try {
     if (!calculatorMode.value) setWorkspaceMode('calculator')
-    api.fromJSON(target.layout)
+    api.fromJSON(normalizeSerializedLayout(target.layout))
     activeLayoutPreset.value = target.id
     localStorage.setItem(layoutPresetStorageKey, target.id)
     calculatorHomeVisible.value = false
@@ -1418,7 +1431,7 @@ function handleMenuSelect(action: string): void {
     return
   }
   if (action == 'panel-characters') {
-    openPanel('CharacterListPanel', 'panel-chars', '角色列表', {})
+    openPanel('InitiativePanel', 'panel-initiative', '角色/先攻', {})
   } else if (action == 'panel-scene-settings') {
     openPanel('SceneSettingsPanel', 'panel-scene-settings', '场景设置', { tab: sceneSettingsTab.value })
   } else if (action == 'panel-dungeon-editor') {
@@ -1468,7 +1481,7 @@ function handleMenuSelect(action: string): void {
     prepareBattlePanelFromCastingTargets()
     openPanel('BattlePanel', 'panel-battle', '单目标详算', {})
   } else if (action == 'panel-initiative') {
-    openPanel('InitiativePanel', 'panel-initiative', '先攻', {})
+    openPanel('InitiativePanel', 'panel-initiative', '角色/先攻', {})
   } else if (action == 'panel-multi') {
     openPanel('MultiTargetPanel', 'panel-multi', '施法', {})
   } else if (action == 'panel-status') {
@@ -2333,7 +2346,7 @@ function renderCanvas(): void {
     if (dragMode == 'token') {
       dx = dragTokenPreview ? dragTokenPreview.x - dragTokenStartX : 0
       dy = dragTokenPreview ? dragTokenPreview.y - dragTokenStartY : 0
-      if (dragTokenPreview && !dragMoveCost) {
+      if (dragTokenPreview && !dragMoveCost && statusMemory.value.inCombat) {
         autoAttackTarget = findAutoAttackTarget(dragCode, {
           x: dragTokenDropX,
           y: dragTokenDropY
@@ -2397,7 +2410,7 @@ function renderCanvas(): void {
               [6 / s, 4 / s]
             )
           }
-          const mover = creatureByCode.value.get(dragCode)
+          const mover = statusMemory.value.inCombat ? creatureByCode.value.get(dragCode) : undefined
           if (mover) {
             const oppList = findOpportunityLeavingCreatures(
               dragCode,
@@ -3413,7 +3426,8 @@ function canvasMouseDown(e: MouseEvent): void {
       dragTokenDropY = (wy - oy) / cs
       dragTokenDropCellX = gridCellCenter(dragTokenDropX)
       dragTokenDropCellY = gridCellCenter(dragTokenDropY)
-      dragMoveCost = e.ctrlKey || e.metaKey || touchMoveCostMode.value
+      dragMoveCost =
+        e.ctrlKey || e.metaKey || (touchMoveCostMode.value && statusMemory.value.inCombat)
       if (dragMoveCost) {
         const c = creatureByCode.value.get(t.code)
         dragMoveStartPoints = c ? c.currentMov : 0
@@ -3621,7 +3635,7 @@ function canvasMouseUp(): void {
         dragTokenPreview.y - dragTokenStartY
       ) > 1e-8
     const defenderToken =
-      attackerToken && wasDragged && !dragMoveCost
+      attackerToken && wasDragged && !dragMoveCost && statusMemory.value.inCombat
         ? findAutoAttackTarget(dragCode, {
             x: dragTokenDropX,
             y: dragTokenDropY
@@ -4102,6 +4116,14 @@ function ESSerializerSerialize(options: SerializeStateOptions = {}): string {
         initiativeTransparent: statusMemory.value.initiativeTransparent,
         initiativeControlsExpanded: statusMemory.value.initiativeControlsExpanded,
         initiativeCardScale: statusMemory.value.initiativeCardScale,
+        inCombat: statusMemory.value.inCombat,
+        rosterView: statusMemory.value.rosterView,
+        rosterSort: statusMemory.value.rosterSort,
+        rosterFilterFaction: statusMemory.value.rosterFilterFaction,
+        rosterShowCode: statusMemory.value.rosterShowCode,
+        rosterShowHP: statusMemory.value.rosterShowHP,
+        rosterShowPP: statusMemory.value.rosterShowPP,
+        rosterShowInitiative: statusMemory.value.rosterShowInitiative,
         newStatus: statusMemory.value.newStatus
       },
       main: {
@@ -4355,6 +4377,10 @@ function loadStatusData(data: Record<string, unknown>): void {
     0.5,
     2
   )
+  statusMemory.value.inCombat = Boolean(statusMemory.value.inCombat)
+  if (statusMemory.value.rosterView !== 'card' && statusMemory.value.rosterView !== 'list') {
+    statusMemory.value.rosterView = 'card'
+  }
   if (Array.isArray(activeInitiativeCodes)) {
     const active = new Set(activeInitiativeCodes)
     for (const creature of Creatures.value) creature.inRound = active.has(creature.code())

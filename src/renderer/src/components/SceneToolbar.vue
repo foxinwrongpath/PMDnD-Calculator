@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { autoMemory, type MapMemory } from '../model/GlobalMemory'
+import { autoMemory, statusMemory, type MapMemory } from '../model/GlobalMemory'
 import {
   drawModeLabels,
   drawModes,
@@ -207,12 +207,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onDocKeydown))
         </button>
         <button
           type="button"
-          :class="{ active: moveCostMode }"
+          :class="{ active: moveCostMode && statusMemory.inCombat }"
           :aria-pressed="moveCostMode"
-          title="移动力消耗模式：开启后直接拖动 Token 会扣除移动力并在超出时标红（未开启时也可按住 Ctrl/Command + 左键临时触发）"
+          :title="
+            moveCostMode
+              ? statusMemory.inCombat
+                ? '移动力消耗模式（战斗中已生效）：拖动 Token 会扣除移动力并在超出时标红'
+                : '移动力消耗模式（探索中暂免）：当前处于探索模式，拖动 Token 自由移动不扣移动力；点击「开始战斗」后自动生效，或按住 Ctrl/Command + 左键临时触发'
+              : '移动力消耗模式（已关闭）：拖动 Token 不扣除移动力（按住 Ctrl/Command + 左键可临时触发）'
+          "
           @click="emit('move-cost-mode-change', !moveCostMode)"
         >
-          耗移{{ moveCostMode ? '：开' : '：关' }}
+          {{ moveCostMode ? (statusMemory.inCombat ? '耗移：开' : '耗移：待战') : '耗移：关' }}
         </button>
         <button
           type="button"
