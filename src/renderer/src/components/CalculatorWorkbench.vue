@@ -113,6 +113,7 @@ const ruleActions: WorkbenchAction[] = [
   { label: '单目标详算', description: '精细拆解单目标伤害、抗性与手调覆盖', action: 'panel-battle', accent: '#c85450' },
   { label: '招式库', description: '浏览、绑定与导入自动招式', action: 'panel-move-library', accent: '#6d5bd0' },
   { label: '场景设置', description: '天气、场地、背景与资产', action: 'panel-scene-settings', accent: '#298267' },
+  { label: '迷宫编辑器', description: 'PMD 迷宫格子编辑与原版图标摆放', action: 'panel-dungeon-editor', accent: '#1d7a8a' },
   { label: '小工具', description: '休息、日历、擒抱、坠落、打造、种族值', action: 'panel-toolbox', accent: '#557a95' },
   { label: '规则查阅', description: '状态与规则图鉴速查', action: 'panel-reference', accent: '#2176ae' }
 ]

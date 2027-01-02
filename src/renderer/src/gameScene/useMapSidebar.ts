@@ -37,6 +37,7 @@ export function useMapSidebar(deps: UseMapSidebarDeps) {
         label: '场景',
         items: [
           { label: '战术地图', shortcut: 'Ctrl/⌘+6', action: 'workspace-map' },
+          { label: '迷宫编辑器', action: 'panel-dungeon-editor' },
           { label: '场景设置', action: 'panel-scene-settings' }
         ]
       },

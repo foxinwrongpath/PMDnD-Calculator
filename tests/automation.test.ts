@@ -7,6 +7,15 @@ import {
 } from '../src/renderer/src/automation/sandbox'
 import { isAllyOf, isEnemyOf, resolveAutoTargets } from '../src/renderer/src/automation/targeting'
 import {
+  buildDungeonFogPolygons,
+  createEmptyDungeon,
+  generateDungeon
+} from '../src/renderer/src/gameScene/dungeonGenerator'
+import {
+  buildMaskLookup,
+  normalizeBlobMask
+} from '../src/renderer/src/gameScene/dungeonTilesetPack'
+import {
   buildAimDrawing,
   calcAimAngleDeg,
   findOpportunityLeavingCreatures,
@@ -2428,4 +2437,158 @@ test('manualDice: 手动投骰磁带逐步暂停、生成菠萝公式、分支�
   assert.equal(sMiss.ok, true, sMiss.error)
   assert.equal(sMiss.pendingRoll, undefined)
   assert.deepEqual(sMiss.logs, ['miss:1'])
+})
+
+test('dungeonGenerator: deterministic seed, all 3 modes, and fog polygons', () => {
+  const a = generateDungeon({
+    mode: 'pmd',
+    width: 30,
+    height: 20,
+    seed: 'PMD42',
+    sectorsX: 3,
+    sectorsY: 2,
+    corridorWidth: 1,
+    extraLoops: 2,
+    hazardDensity: 0.3,
+    hazardTile: 'water',
+    obstacleDensity: 0.2,
+    monsterHouse: true,
+    treasureCount: 2,
+    trapCount: 2,
+    placeStairsAndSpawn: true
+  })
+  const b = generateDungeon({
+    mode: 'pmd',
+    width: 30,
+    height: 20,
+    seed: 'PMD42',
+    sectorsX: 3,
+    sectorsY: 2,
+    corridorWidth: 1,
+    extraLoops: 2,
+    hazardDensity: 0.3,
+    hazardTile: 'water',
+    obstacleDensity: 0.2,
+    monsterHouse: true,
+    treasureCount: 2,
+    trapCount: 2,
+    placeStairsAndSpawn: true
+  })
+  assert.deepEqual(a, b)
+  assert.ok(a.rooms.length >= 2)
+  assert.ok(a.markers.some((m) => m.kind === 'spawn'))
+  assert.ok(a.markers.some((m) => m.kind === 'stairs_down'))
+  assert.ok(a.rooms.some((r) => r.isMonsterHouse))
+
+  const fog = buildDungeonFogPolygons(a)
+  assert.equal(fog.length, a.rooms.filter((r) => !r.isStart).length)
+
+  const large = generateDungeon({
+    mode: 'large',
+    width: 24,
+    height: 16,
+    seed: 'BOSS1',
+    monsterHouse: true,
+    placeStairsAndSpawn: true
+  })
+  assert.equal(large.rooms.length, 1)
+  assert.equal(large.rooms[0].isMonsterHouse, true)
+  assert.equal(buildDungeonFogPolygons(large).length, 1)
+
+  const cave = generateDungeon({
+    mode: 'cave',
+    width: 28,
+    height: 18,
+    seed: 'CAVE7',
+    placeStairsAndSpawn: true
+  })
+  let floorCount = 0
+  for (const row of cave.tiles) {
+    for (const tile of row) {
+      if (tile === 'floor') floorCount++
+    }
+  }
+  assert.ok(floorCount > 30)
+  assert.equal(buildDungeonFogPolygons(cave).length, 1)
+})
+
+test('dungeonTilesetPack: normalizeBlobMask drops orphaned diagonals', () => {
+  // NE (16) without both N (1) and E (2) must be cleared
+  assert.equal(normalizeBlobMask(16), 0)
+  assert.equal(normalizeBlobMask(1 | 16), 1)
+  assert.equal(normalizeBlobMask(1 | 2 | 16), 1 | 2 | 16)
+  // Full 8 neighbors stays 255
+  assert.equal(normalizeBlobMask(255), 255)
+  const { maskToCoord, fullCoord } = buildMaskLookup([
+    { row: 0, col: 0, mask: 2 | 4 | 32 },
+    { row: 1, col: 1, mask: 255 }
+  ])
+  assert.deepEqual(maskToCoord.get(2 | 4 | 32), { row: 0, col: 0 })
+  assert.deepEqual(fullCoord, { row: 1, col: 1 })
+})
+
+test('createEmptyDungeon: builds walled blank room ready for painting', () => {
+  const m = createEmptyDungeon(20, 14, 'BLANK', 'floor')
+  assert.equal(m.width, 20)
+  assert.equal(m.height, 14)
+  assert.equal(m.tiles[0][0], 'wall')
+  assert.equal(m.tiles[13][19], 'wall')
+  assert.equal(m.tiles[5][5], 'floor')
+  assert.equal(m.markers.length, 0)
+})
+
+test('dungeonGenerator: traps stay inside open room interior and away from spawn/stairs', () => {
+  for (let i = 0; i < 20; i++) {
+    const m = generateDungeon({
+      mode: 'pmd',
+      width: 30,
+      height: 20,
+      seed: `TRAP-${i}`,
+      sectorsX: 3,
+      sectorsY: 2,
+      corridorWidth: 1,
+      trapCount: 6,
+      placeStairsAndSpawn: true
+    })
+    const spawn = m.markers.find((mk) => mk.kind === 'spawn')
+    const exit = m.markers.find((mk) => mk.kind === 'stairs_down')
+    const traps = m.markers.filter((mk) => mk.kind === 'trap')
+    for (const t of traps) {
+      // Must be strictly inside some room
+      assert.ok(
+        m.rooms.some((r) => t.x > r.x && t.x < r.x + r.w - 1 && t.y > r.y && t.y < r.y + r.h - 1),
+        `trap (${t.x},${t.y}) should be inside room interior`
+      )
+      // Must keep safe distance from spawn and stairs
+      if (spawn) assert.ok(Math.abs(t.x - spawn.x) + Math.abs(t.y - spawn.y) > 2)
+      if (exit) assert.ok(Math.abs(t.x - exit.x) + Math.abs(t.y - exit.y) > 1)
+    }
+  }
+})
+
+test('dungeonGenerator: room merging, edge doorways, and water islands remain valid', () => {
+  let sawWideMergedRoom = false
+  let sawWater = false
+  for (let i = 0; i < 25; i++) {
+    const m = generateDungeon({
+      mode: 'pmd',
+      width: 44,
+      height: 30,
+      seed: `ADV-${i}`,
+      sectorsX: 4,
+      sectorsY: 3,
+      corridorWidth: i % 2 === 0 ? 1 : 2,
+      extraLoops: 2,
+      hazardTile: 'water',
+      hazardDensity: 0.7,
+      monsterHouse: true,
+      placeStairsAndSpawn: true,
+      trapCount: 4
+    })
+    assert.ok(m.rooms.length >= 1)
+    if (m.rooms.some((r) => r.w >= 14 || r.h >= 12)) sawWideMergedRoom = true
+    if (m.tiles.some((row) => row.some((t) => t === 'water'))) sawWater = true
+  }
+  assert.ok(sawWideMergedRoom, 'expected at least one merged larger room across 25 seeds')
+  assert.ok(sawWater, 'expected water features across 25 seeds')
 })

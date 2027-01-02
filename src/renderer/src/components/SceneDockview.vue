@@ -30,6 +30,7 @@ import MoveLibraryPanel from '../panels/MoveLibraryPanel.vue'
 import MoveEditorPanel from '../panels/MoveEditorPanel.vue'
 import PendingEffectsPanel from '../panels/PendingEffectsPanel.vue'
 import SceneSettingsPanel from '../panels/SceneSettingsPanel.vue'
+import DungeonEditorPanel from '../panels/DungeonEditorPanel.vue'
 import ToolboxPanel from '../panels/ToolboxPanel.vue'
 import DockviewPanelTab from './DockviewPanelTab.vue'
 
@@ -70,6 +71,7 @@ const dockviewComponents = {
   MoveEditorPanel,
   PendingEffectsPanel,
   SceneSettingsPanel,
+  DungeonEditorPanel,
   ToolboxPanel
 }
 </script>

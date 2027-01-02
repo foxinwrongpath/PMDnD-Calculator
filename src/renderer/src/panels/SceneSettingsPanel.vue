@@ -4,6 +4,7 @@ import { sceneSettingsTab, type SceneSettingsTab } from '@renderer/gameScene/pan
 import WeatherFieldPanel from './WeatherFieldPanel.vue'
 import FieldEditPanel from './FieldEditPanel.vue'
 import BackgroundSettingsPanel from './BackgroundSettingsPanel.vue'
+import DungeonGeneratorPanel from './DungeonGeneratorPanel.vue'
 import AssetManagerPanel from './AssetManagerPanel.vue'
 
 const props = defineProps<{ params?: { tab?: SceneSettingsTab } }>()
@@ -12,6 +13,7 @@ const tabs: { id: SceneSettingsTab; label: string }[] = [
   { id: 'weather', label: '天气环境' },
   { id: 'field', label: '地图场地' },
   { id: 'background', label: '背景设置' },
+  { id: 'dungeon', label: '迷宫生成' },
   { id: 'assets', label: '资产管理' }
 ]
 
@@ -44,6 +46,7 @@ watch(
       <WeatherFieldPanel v-if="sceneSettingsTab == 'weather'" />
       <FieldEditPanel v-else-if="sceneSettingsTab == 'field'" />
       <BackgroundSettingsPanel v-else-if="sceneSettingsTab == 'background'" />
+      <DungeonGeneratorPanel v-else-if="sceneSettingsTab == 'dungeon'" />
       <AssetManagerPanel v-else-if="sceneSettingsTab == 'assets'" />
     </div>
   </div>

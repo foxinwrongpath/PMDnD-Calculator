@@ -1421,6 +1421,8 @@ function handleMenuSelect(action: string): void {
     openPanel('CharacterListPanel', 'panel-chars', '角色列表', {})
   } else if (action == 'panel-scene-settings') {
     openPanel('SceneSettingsPanel', 'panel-scene-settings', '场景设置', { tab: sceneSettingsTab.value })
+  } else if (action == 'panel-dungeon-editor') {
+    openPanel('DungeonEditorPanel', 'panel-dungeon-editor', '迷宫编辑器', {})
   } else if (action == 'panel-weather') {
     sceneSettingsTab.value = 'weather'
     openPanel('SceneSettingsPanel', 'panel-scene-settings', '场景设置', { tab: 'weather' })
