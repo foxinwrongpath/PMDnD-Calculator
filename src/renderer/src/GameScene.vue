@@ -88,6 +88,7 @@ import {
 import { coneTrianglePoints } from './model/DrawingGeometry'
 import { drawFallbackToken, isUsableTokenImage } from './gameScene/tokenRendering'
 import { useSceneDockview } from './gameScene/useSceneDockview'
+import { useSaveManager } from './gameScene/useSaveManager'
 import { HistoryManager, watchCreatureHistory } from './gameScene/history'
 import { appSettings, normalizeRenderScale, setWorkspaceMode } from './appSettings'
 import { roundedCreatureTokenDistance } from './model/CreatureDistance'
@@ -1101,22 +1102,30 @@ const saveStatusText = computed(() => {
   return '尚未保存'
 })
 
-const recentQuickSaves = computed(() =>
-  quickSaveSlots.value
-    .filter((slot) => slot.exists && slot.updatedAt)
-    .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
-    .slice(0, 3)
-)
-
 function markSaved(): void {
   isDirty.value = false
   lastSavedAt.value = Date.now()
 }
 
-function currentQuickSlots(): QuickSaveSlotInfo[] {
-  if (quickSaveSlots.value.length > 0) return quickSaveSlots.value
-  return Array.from({ length: 10 }, (_, idx) => ({ slot: idx + 1, exists: false }))
-}
+const {
+  recentQuickSaves,
+  currentQuickSlots,
+  quickSlotText,
+  refreshQuickSaveSlots,
+  saveQuickSlot,
+  loadQuickSlot,
+  deleteQuickSlot,
+  loadFromQuickSave,
+  saveToFile,
+  loadFromFile,
+  buildSaveJson
+} = useSaveManager({
+  quickSaveSlots,
+  hasContent,
+  serialize: ESSerializerSerialize,
+  loadFromJson: (data) => loadFromJson(data),
+  markSaved
+})
 
 const { menuGroups, footerGroups, paletteCommands, openedSidebarActions, activeSidebarAction } =
   useMapSidebar({
@@ -1128,57 +1137,6 @@ const { menuGroups, footerGroups, paletteCommands, openedSidebarActions, activeS
 
 function importXlsx(): void {
   xlsxFileInput.value?.click()
-}
-
-function quickSlotText(slot: QuickSaveSlotInfo | undefined): string {
-  if (!slot) return ''
-  if (!slot.exists || !slot.updatedAt) return `${slot.slot}: 空`
-  const date = new Date(slot.updatedAt)
-  const text = `${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
-  const characterCount = slot.characterCount ?? 0
-  return `${slot.slot}: ${text} · ${characterCount}角色 · ${formatFileSize(slot.fileSizeBytes ?? 0)}`
-}
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) {
-    const kb = bytes / 1024
-    return `${kb >= 100 ? kb.toFixed(0) : kb.toFixed(1)} KB`
-  }
-  const mb = bytes / (1024 * 1024)
-  return `${mb >= 100 ? mb.toFixed(0) : mb.toFixed(2)} MB`
-}
-
-async function refreshQuickSaveSlots(): Promise<void> {
-  if (!window.api?.quickSaveSlots) return
-  quickSaveSlots.value = await window.api.quickSaveSlots()
-}
-
-async function saveQuickSlot(slot: number): Promise<void> {
-  if (!window.api || !hasContent()) return
-  await window.api.quickSave(ESSerializerSerialize(), slot)
-  await refreshQuickSaveSlots()
-  markSaved()
-  showToast(`已快速存档到槽位 ${slot}`, 'success')
-}
-
-async function loadQuickSlot(slot: number): Promise<void> {
-  if (!window.api) return
-  if (hasContent() && !window.confirm('读取快速存档会覆盖当前进度，确定继续吗？')) return
-  const result = await window.api.quickLoad(slot)
-  if (result.success && result.data) {
-    loadFromJson(result.data)
-    showToast(`已读取槽位 ${slot} 的快速存档`, 'success')
-  } else if (result.message) {
-    showToast(result.message, 'error')
-  }
-}
-
-async function deleteQuickSlot(slot: number): Promise<void> {
-  if (!window.api?.deleteQuickSave) return
-  await window.api.deleteQuickSave(slot)
-  await refreshQuickSaveSlots()
-  showToast(`已删除槽位 ${slot} 的快速存档`, 'info')
 }
 
 function characterPortraitAssetKey(code: string): string {
@@ -3893,13 +3851,21 @@ onMounted(() => {
   window.addEventListener('pointerup', handleGlobalPointerFinished, true)
   window.addEventListener('pointercancel', handleGlobalPointerFinished, true)
   if (window.api) {
-    window.api.onAutoSave(async () => {
-      if (hasContent()) {
-        await window.api.quickSave(ESSerializerSerialize())
-        await refreshQuickSaveSlots()
-      }
-      window.api.autoSaveDone()
-    })
+    window.api.onAutoSave(
+      async () => {
+        try {
+          if (hasContent()) {
+            const res = await window.api.quickSave(ESSerializerSerialize())
+            if (res.success) await refreshQuickSaveSlots()
+          }
+        } catch (error) {
+          console.error('Auto-save failed:', error)
+        } finally {
+          window.api.autoSaveDone()
+        }
+      },
+      () => isDirty.value
+    )
   }
 
   // 所有入口统一交给 requestAnimationFrame 合并，同一帧最多重绘一次。
@@ -4350,15 +4316,6 @@ function redoHistory(): void {
   loadFromJson(snapshot, { clearHistory: false, preserveView: true, preserveAssets: true })
 }
 
-async function loadFromQuickSave(): Promise<void> {
-  if (hasContent() && !window.confirm('快速读取会覆盖当前进度，确定继续吗？')) return
-  const result = await window.api.quickLoad()
-  if (result.success && result.data) {
-    loadFromJson(result.data)
-    showToast('已读取快速存档', 'success')
-  } else if (result.message) showToast(result.message, 'error')
-}
-
 function markWheelInteraction(): void {
   wheelInteracting = true
   if (wheelInteractionTimer != null) window.clearTimeout(wheelInteractionTimer)
@@ -4381,26 +4338,6 @@ function canvasWheel(e: WheelEvent): void {
   mm.viewY = point.my - (point.my - mm.viewY) * (mm.viewScale / oldScale)
   markWheelInteraction()
   draw()
-}
-
-async function saveToFile(): Promise<void> {
-  if (!window.api || !hasContent()) return
-  const result = await window.api.saveState(ESSerializerSerialize())
-  if (result.success) {
-    console.log('Saved to:', result.filePath)
-    markSaved()
-    showToast('已保存到文件', 'success')
-  } else if (result.message) showToast(result.message, 'error')
-}
-
-async function loadFromFile(): Promise<void> {
-  if (!window.api) return
-  if (hasContent() && !window.confirm('从文件读取会覆盖当前进度，确定继续吗？')) return
-  const result = await window.api.openLoadDialog()
-  if (result.success && result.data) {
-    loadFromJson(result.data)
-    showToast('已读取存档文件', 'success')
-  }
 }
 
 interface LoadJsonOptions {
@@ -4697,15 +4634,6 @@ function hasContent(): boolean {
   if (mm.fogPolygons.length > 0) return true
   if (backgroundDataUrl.value) return true
   return false
-}
-
-async function buildSaveJson(): Promise<void> {
-  if (window.api && hasContent()) {
-    await window.api.quickSave(ESSerializerSerialize())
-    await refreshQuickSaveSlots()
-    markSaved()
-    showToast('已快速存档', 'success')
-  }
 }
 
 provide('tacticalMapContext', {

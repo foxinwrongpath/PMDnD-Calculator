@@ -718,7 +718,12 @@ class Runner {
           }
         }
         let promotedHint: string | undefined
-        if (event == 'onAttacked' || event == 'onDamageIncoming') {
+        if (
+          event == 'onAttacked' ||
+          event == 'onDamageIncoming' ||
+          event == 'onEnemyCast' ||
+          event == 'onBeforeAttack'
+        ) {
           const hintLine = res.warnings.find((w) => w.startsWith('[提示]'))
           if (hintLine) {
             promotedHint = hintLine
@@ -727,12 +732,15 @@ class Runner {
                 (o) => o.ownerCode == cand.owner.code() && o.moveName == cand.moveName
               )
             ) {
+              const defaultTargetCode =
+                event == 'onEnemyCast' ? ctx.target.code() : ctx.attacker?.code()
               this.reactionOffers.push({
                 ownerCode: cand.owner.code(),
                 ownerName: cand.owner.name(),
                 moveName: cand.moveName,
                 reason: hintLine.replace(/^\[提示\]\s*/, ''),
-                event
+                event,
+                ...(defaultTargetCode ? { defaultTargetCode } : {})
               })
             }
           }
@@ -1054,6 +1062,15 @@ class Runner {
       if (delta !== 0) {
         ctx.attackModifier = (ctx.attackModifier ?? 0) + delta
         this.trace.push(`[反应] ${owner}：本次攻击伤害修正 ${delta >= 0 ? '+' : ''}${round2(delta)}`)
+      }
+    } else if (op == 'attackCritThreshold') {
+      if (ctx.event != 'onBeforeAttack' && ctx.event != 'onAttacked') {
+        throw new ScriptError('本次攻击暴击阈值偏移（attackCritThreshold）只能在「即将发起攻击 / 即将被攻击」事件中使用（掷骰前）')
+      }
+      const delta = toNumber(args[0] ?? 0)
+      if (delta !== 0) {
+        ctx.attackCritThresholdDelta = (ctx.attackCritThresholdDelta ?? 0) + delta
+        this.trace.push(`[反应] ${owner}：本次攻击暴击阈值 ${delta >= 0 ? '+' : ''}${round2(delta)}`)
       }
     } else if (op == 'modify') {
       const delta = toNumber(args[0])
@@ -1632,6 +1649,8 @@ class Runner {
           naturalFloor: o.naturalFloor !== undefined ? Number(o.naturalFloor) : undefined,
           naturalBonus: o.naturalBonus !== undefined ? Number(o.naturalBonus) : undefined,
           critThreshold: o.critThreshold !== undefined ? Number(o.critThreshold) : undefined,
+          critThresholdDelta:
+            o.critThresholdDelta !== undefined ? Number(o.critThresholdDelta) : undefined,
           critRollBonus: o.critRollBonus !== undefined ? Number(o.critRollBonus) : undefined,
           noFumble: o.noFumble !== undefined ? Boolean(o.noFumble) : undefined,
           ignoreMissPenalty: o.ignoreMissPenalty !== undefined ? Boolean(o.ignoreMissPenalty) : undefined,
@@ -1940,6 +1959,8 @@ class Runner {
       ignoreDis: () => this.applyReact('ignoreDis', []),
       attackModifier: (delta?: unknown) =>
         this.applyReact('attackModifier', [delta === undefined ? 0 : toNumber(delta)]),
+      attackCritThreshold: (delta?: unknown) =>
+        this.applyReact('attackCritThreshold', [delta === undefined ? 0 : toNumber(delta)]),
       dice: (expr: unknown) => this.rollDice(String(expr ?? '1d6')),
       d20: () =>
         this.rollNaturalFn

@@ -65,6 +65,8 @@ export interface Plan {
   rolls: RollRecord[]
   /** 反应前的掷骰记录（仅当存在待定反应时填充） */
   preReactionRolls?: RollRecord[]
+  /** 待定反应按执行顺序分组的日志头与变更（用于战斗日志按时序输出） */
+  preReactionEntries?: Array<{ header: string; diffs: DiffEntry[] }>
   warnings: string[]
   reactionOffers?: ReactionOffer[]
 }
@@ -145,6 +147,12 @@ export function newSeed(): number {
   return Math.floor(Math.random() * 0xffffffff) >>> 0
 }
 
+function reactionTargetCodes(ownerCode: string, program: MoveProgram, offer: ReactionOffer): string[] {
+  if (program.target?.mode == 'self') return [ownerCode]
+  if (offer.defaultTargetCode) return [offer.defaultTargetCode]
+  return [ownerCode]
+}
+
 function buildReactionRequest(world: RuntimeWorld, offer: ReactionOffer): PlanRequest | null {
   const owner = world.creatures.find((c) => c.code() == offer.ownerCode)
   if (!owner) return null
@@ -154,7 +162,7 @@ function buildReactionRequest(world: RuntimeWorld, offer: ReactionOffer): PlanRe
   return {
     program: move.auto,
     casterCode: owner.code(),
-    targetCodes: [owner.code()],
+    targetCodes: reactionTargetCodes(owner.code(), move.auto, offer),
     moveName: move.name,
     powerIdx: 0,
     mapControl: true,
@@ -174,6 +182,7 @@ function executeWithStagedReactions(
   const preLogs: string[] = []
   const preTrace: string[] = []
   const preWarnings: string[] = []
+  const preReactionEntries: Array<{ header: string; diffs: DiffEntry[] }> = []
   for (let i = 0; i < offers.length; i++) {
     const offer = offers[i]
     const rReq = buildReactionRequest(world, offer)
@@ -202,9 +211,11 @@ function executeWithStagedReactions(
         warnings: []
       }
     }
+    const header = `${offer.ownerName}使用了${offer.moveName}。`
     preDiffs.push(...rRes.diffs)
-    preLogs.push(`${offer.ownerName}使用了${offer.moveName}。`)
+    preLogs.push(header)
     preLogs.push(...rRes.logs)
+    preReactionEntries.push({ header, diffs: rRes.diffs })
     preTrace.push(...rRes.trace)
     preWarnings.push(...rRes.warnings)
   }
@@ -216,6 +227,7 @@ function executeWithStagedReactions(
     logs: [...preLogs, ...main.logs],
     trace: [...preTrace, ...main.trace],
     warnings: [...preWarnings, ...main.warnings],
+    preReactionEntries,
     preReactionRolls:
       req.preReactionRolls && req.preReactionRolls.length > 0
         ? req.preReactionRolls.slice()
@@ -277,7 +289,7 @@ export function executeReactionOffer(offer: ReactionOffer): { ok: boolean; error
     {
       program: move.auto,
       casterCode: owner.code(),
-      targetCodes: [owner.code()],
+      targetCodes: reactionTargetCodes(owner.code(), move.auto, offer),
       moveName: move.name,
       powerIdx: 0,
       mapControl: true,
@@ -439,15 +451,28 @@ export function formatPlanReport(plan: Plan, meta: PlanReportMeta): string {
   for (const d of visibleDiffs) pushOwner(d.owner)
 
   const preRolls = plan.preReactionRolls ?? []
-  const hasReaction = preRolls.length > 0
-  if (hasReaction) {
-    for (const r of preRolls) {
-      lines.push(`【骰子】${r.label}：${formatRollDetail(r.detail)}`)
-    }
-  }
+  const reactionEntries = plan.preReactionEntries ?? []
+  const hasReaction = preRolls.length > 0 || reactionEntries.length > 0
+  const emittedRollLines = new Set<string>()
   const handledRolls = new Set<RollRecord>()
   const handledDiffs = new Set<DiffEntry>()
   const emittedLogs = new Set<string>()
+  if (hasReaction) {
+    for (const r of preRolls) {
+      const line = `【骰子】${r.label}：${formatRollDetail(r.detail)}`
+      lines.push(line)
+      emittedRollLines.add(line)
+    }
+    for (const entry of reactionEntries) {
+      lines.push(entry.header)
+      emittedLogs.add(entry.header)
+      for (const d of entry.diffs) {
+        if (consumedDiffs.has(d) || d.kind == 'var' || d.reason == '变量变化') continue
+        lines.push(formatDiffLine(d))
+        handledDiffs.add(d)
+      }
+    }
+  }
   const reactionLines = plan.logs.filter(
     (l) => Boolean(l) && /使用了.+。$/.test(l)
   )
@@ -458,7 +483,11 @@ export function formatPlanReport(plan: Plan, meta: PlanReportMeta): string {
       for (const r of plan.rolls) {
         if (rollTarget(r) != owner) continue
         const formatted = formatRollDetail(r.detail)
-        lines.push(`【骰子】${r.label}：${formatted}`)
+        const line = `【骰子】${r.label}：${formatted}`
+        if (!emittedRollLines.has(line)) {
+          lines.push(line)
+          emittedRollLines.add(line)
+        }
         handledRolls.add(r)
         if (/未命中/.test(formatted)) missed = true
       }
@@ -471,10 +500,10 @@ export function formatPlanReport(plan: Plan, meta: PlanReportMeta): string {
       }
     }
     if (hasReaction) {
-      // 反应后先展示该目标的状态/资源变化，再输出重算后的骰子与 HP 结算
+      // 反应后先展示主招式的非 HP 变化，再输出与反应前不同的骰子与 HP 结算
       const hpDiffs: DiffEntry[] = []
       for (const d of visibleDiffs) {
-        if (d.owner != owner) continue
+        if (d.owner != owner || handledDiffs.has(d)) continue
         if (d.label == 'HP' || d.label == '护盾') {
           hpDiffs.push(d)
           continue
@@ -485,7 +514,11 @@ export function formatPlanReport(plan: Plan, meta: PlanReportMeta): string {
       for (const r of plan.rolls) {
         if (rollTarget(r) != owner) continue
         const formatted = formatRollDetail(r.detail)
-        lines.push(`【骰子】${r.label}：${formatted}`)
+        const line = `【骰子】${r.label}：${formatted}`
+        if (!emittedRollLines.has(line)) {
+          lines.push(line)
+          emittedRollLines.add(line)
+        }
         handledRolls.add(r)
         if (/未命中/.test(formatted)) missed = true
       }
@@ -496,7 +529,7 @@ export function formatPlanReport(plan: Plan, meta: PlanReportMeta): string {
       }
     } else {
       for (const d of visibleDiffs) {
-        if (d.owner != owner) continue
+        if (d.owner != owner || handledDiffs.has(d)) continue
         lines.push(formatDiffLine(d))
         handledDiffs.add(d)
         if (d.label == 'HP') hpChanged = true
@@ -508,7 +541,11 @@ export function formatPlanReport(plan: Plan, meta: PlanReportMeta): string {
   }
   for (const r of plan.rolls) {
     if (handledRolls.has(r)) continue
-    lines.push(`【骰子】${r.label}：${formatRollDetail(r.detail)}`)
+    const line = `【骰子】${r.label}：${formatRollDetail(r.detail)}`
+    if (!emittedRollLines.has(line)) {
+      lines.push(line)
+      emittedRollLines.add(line)
+    }
   }
   for (const d of visibleDiffs) {
     if (handledDiffs.has(d)) continue

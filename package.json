@@ -43,7 +43,6 @@
     "@lezer/highlight": "^1.2.5",
     "acorn": "^8.19.2",
     "dockview-vue": "^6.6.1",
-    "electron-squirrel-startup": "^1.0.1",
     "esserializer": "^1.3.11",
     "lunarphase-js": "^2.0.3",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"

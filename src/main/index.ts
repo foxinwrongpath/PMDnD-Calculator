@@ -4,11 +4,13 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import fs from 'fs'
 import {
+  cleanupUnusedAssets,
   deleteQuickSaveMetaEntry,
   externalizeQuickSaveAssets,
   hydrateQuickSaveAssets,
   readQuickSaveMeta,
   updateQuickSaveMetaEntry,
+  writeFileAtomic,
   writeQuickSaveMeta
 } from './assetStore'
 
@@ -108,7 +110,7 @@ function chooseQuickLoadSlot(requestedSlot?: number): number | null {
 ipcMain.handle('getSaveDir', () => saveDir)
 
 ipcMain.handle('openSaveDir', () => {
-  if (saveDir) shell.openPath(saveDir)
+  shell.openPath(saveDir)
 })
 
 ipcMain.handle('openLoadDialog', async () => {
@@ -125,7 +127,6 @@ ipcMain.handle('openLoadDialog', async () => {
 })
 
 ipcMain.handle('quickSaveSlots', async () => {
-  if (!saveDir) return []
   try {
     fs.mkdirSync(saveDir, { recursive: true })
     return getQuickSaveSlots()
@@ -141,6 +142,7 @@ ipcMain.handle('deleteQuickSave', async (_event, slot: number) => {
     const filePath = quickSlotPath(normalized)
     if (fs.existsSync(filePath)) fs.unlinkSync(filePath)
     deleteQuickSaveMetaEntry(saveDir, quickSlotFileName(normalized))
+    cleanupUnusedAssets(saveDir)
     return { success: true }
   } catch (error) {
     return { success: false, message: String(error) }
@@ -148,7 +150,6 @@ ipcMain.handle('deleteQuickSave', async (_event, slot: number) => {
 })
 
 ipcMain.handle('quickLoad', async (_event, slot?: number) => {
-  if (!saveDir) return { success: false, message: '未指定存档文件夹' }
   try {
     const target = chooseQuickLoadSlot(slot)
     if (target == null) return { success: false, message: '快速存档位中没有存档' }
@@ -162,7 +163,6 @@ ipcMain.handle('quickLoad', async (_event, slot?: number) => {
   }
 })
 
-ipcMain.removeHandler('saveState')
 ipcMain.handle('saveState', async (_event, data) => {
   try {
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-').substring(0, 19)
@@ -183,24 +183,37 @@ ipcMain.handle('saveState', async (_event, data) => {
 })
 
 ipcMain.handle('quickSave', async (_event, data: string, slot?: number) => {
-  if (!saveDir) return { success: false, message: '未指定存档文件夹' }
   try {
     fs.mkdirSync(saveDir, { recursive: true })
     const target = chooseQuickSaveSlot(slot)
     const fileName = quickSlotFileName(target)
     const filePath = quickSlotPath(target)
     const { json, characterCount } = externalizeQuickSaveAssets(data, saveDir)
-    fs.writeFileSync(filePath, json)
+    writeFileAtomic(filePath, json)
     const stat = fs.statSync(filePath)
     updateQuickSaveMetaEntry(saveDir, fileName, {
       mtimeMs: stat.mtimeMs,
       size: stat.size,
       characterCount
     })
+    cleanupUnusedAssets(saveDir)
     return { success: true, filePath, slot: target, updatedAt: stat.mtimeMs }
   } catch (error) {
     return { success: false, message: String(error) }
   }
+})
+
+const pendingCloseTimers = new WeakMap<BrowserWindow, NodeJS.Timeout>()
+
+ipcMain.on('autoSaveDone', (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender)
+  if (!win) return
+  const timer = pendingCloseTimers.get(win)
+  if (timer) {
+    clearTimeout(timer)
+    pendingCloseTimers.delete(win)
+  }
+  if (!win.isDestroyed()) win.destroy()
 })
 
 function createWindow(): void {
@@ -239,20 +252,26 @@ function createWindow(): void {
   )
 
   mainWindow.on('close', (e) => {
-    if (saveDir) {
-      e.preventDefault()
-      mainWindow.webContents.send('autoSave')
+    e.preventDefault()
+    if (!pendingCloseTimers.has(mainWindow)) {
+      const timer = setTimeout(() => {
+        pendingCloseTimers.delete(mainWindow)
+        if (!mainWindow.isDestroyed()) mainWindow.destroy()
+      }, 5000)
+      pendingCloseTimers.set(mainWindow, timer)
     }
-  })
-
-  ipcMain.on('autoSaveDone', () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.destroy()
-    }
+    mainWindow.webContents.send('autoSave')
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    try {
+      const url = new URL(details.url)
+      if (url.protocol === 'https:' || url.protocol === 'http:') {
+        shell.openExternal(url.toString())
+      }
+    } catch {
+      // 忽略无效 URL
+    }
     return { action: 'deny' }
   })
 

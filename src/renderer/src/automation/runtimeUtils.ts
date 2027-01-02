@@ -85,6 +85,8 @@ export interface ReactionOffer {
   moveName: string
   reason: string
   event: string
+  /** 主动施放该反应时的默认目标（如 onEnemyCast 中正在施法的角色） */
+  defaultTargetCode?: string
 }
 
 export interface ExecResult {

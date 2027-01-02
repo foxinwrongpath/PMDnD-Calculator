@@ -32,6 +32,6 @@ export interface AppAPI {
   getSaveDir: () => Promise<string>
   openSaveDir: () => Promise<void>
   setZoomFactor: (factor: number) => void
-  onAutoSave: (cb: () => void) => void
+  onAutoSave: (cb: () => void, shouldPrompt?: () => boolean) => void
   autoSaveDone: () => void
 }

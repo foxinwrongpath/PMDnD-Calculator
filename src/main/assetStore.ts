@@ -50,13 +50,19 @@ export function readQuickSaveMeta(saveDir: string): Record<string, QuickSaveMeta
   }
 }
 
+export function writeFileAtomic(filePath: string, data: string): void {
+  const tmpPath = `${filePath}.tmp`
+  fs.writeFileSync(tmpPath, data)
+  fs.renameSync(tmpPath, filePath)
+}
+
 export function writeQuickSaveMeta(
   saveDir: string,
   meta: Record<string, QuickSaveMetaEntry>
 ): void {
   try {
     fs.mkdirSync(saveDir, { recursive: true })
-    fs.writeFileSync(getMetaFilePath(saveDir), JSON.stringify(meta, null, 2))
+    writeFileAtomic(getMetaFilePath(saveDir), JSON.stringify(meta, null, 2))
   } catch {
     // 元数据缓存写入失败不影响主存档
   }
@@ -157,5 +163,38 @@ export function hydrateQuickSaveAssets(json: string, saveDir: string): string {
     return changed ? JSON.stringify(parsed) : json
   } catch {
     return json
+  }
+}
+
+/**
+ * 清理 saveDir/assets/ 中不再被任何快速存档槽位引用的图片文件。
+ */
+export function cleanupUnusedAssets(saveDir: string): number {
+  try {
+    const assetsDir = getAssetsDir(saveDir)
+    if (!fs.existsSync(assetsDir)) return 0
+    const used = new Set<string>()
+    const refRe = /asset-ref:([^"\\/\s]+)/g
+    for (const entry of fs.readdirSync(saveDir)) {
+      if (!/^quick-slot-\d+\.json$/.test(entry)) continue
+      const content = fs.readFileSync(path.join(saveDir, entry), 'utf-8')
+      let match: RegExpExecArray | null
+      while ((match = refRe.exec(content)) !== null) {
+        used.add(path.basename(match[1]))
+      }
+    }
+    let removed = 0
+    for (const fileName of fs.readdirSync(assetsDir)) {
+      if (used.has(fileName)) continue
+      try {
+        fs.unlinkSync(path.join(assetsDir, fileName))
+        removed += 1
+      } catch {
+        // 单个文件删除失败不阻断其余清理
+      }
+    }
+    return removed
+  } catch {
+    return 0
   }
 }

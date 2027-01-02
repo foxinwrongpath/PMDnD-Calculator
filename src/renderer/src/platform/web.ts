@@ -4,6 +4,32 @@ const STORAGE_KEY = 'pmdnd-latest-save'
 const QUICK_SLOT_COUNT = 10
 const QUICK_SLOT_PREFIX = 'pmdnd-quick-slot-'
 const QUICK_SLOT_TIME_PREFIX = 'pmdnd-quick-slot-time-'
+const QUICK_SLOT_META_KEY = 'pmdnd-quick-slot-meta'
+
+interface WebSlotMeta {
+  updatedAt: number
+  characterCount: number
+  fileSizeBytes: number
+}
+
+function readSlotMeta(): Record<string, WebSlotMeta> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(QUICK_SLOT_META_KEY) ?? '{}')
+    return raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Record<string, WebSlotMeta>)
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeSlotMeta(meta: Record<string, WebSlotMeta>): void {
+  try {
+    localStorage.setItem(QUICK_SLOT_META_KEY, JSON.stringify(meta))
+  } catch {
+    // 元数据缓存失败不影响主存档
+  }
+}
 
 function timestamp(): string {
   return new Date().toISOString().replace(/[:.]/g, '-').substring(0, 19)
@@ -76,12 +102,25 @@ export const webPlatform: AppAPI = {
   },
 
   async quickSave(data, requestedSlot) {
-    const slots = await this.quickSaveSlots()
-    const target =
-      requestedSlot ??
-      slots.find((slot) => !slot.exists)?.slot ??
-      [...slots].sort((a, b) => (a.updatedAt ?? 0) - (b.updatedAt ?? 0))[0]?.slot ??
-      1
+    let target = requestedSlot
+    if (!target) {
+      let empty: number | undefined
+      let oldest = 1
+      let oldestTime = Infinity
+      for (let slot = 1; slot <= QUICK_SLOT_COUNT; slot++) {
+        const exists = localStorage.getItem(`${QUICK_SLOT_PREFIX}${slot}`) != null
+        if (!exists) {
+          empty = slot
+          break
+        }
+        const t = Number(localStorage.getItem(`${QUICK_SLOT_TIME_PREFIX}${slot}`)) || 0
+        if (t < oldestTime) {
+          oldestTime = t
+          oldest = slot
+        }
+      }
+      target = empty ?? oldest
+    }
     const updatedAt = Date.now()
     try {
       localStorage.setItem(STORAGE_KEY, data)
@@ -91,41 +130,88 @@ export const webPlatform: AppAPI = {
       alertQuota()
       return { success: false, message: 'localStorage 容量已满' }
     }
+    const meta = readSlotMeta()
+    meta[String(target)] = {
+      updatedAt,
+      characterCount: saveCharacterCount(data) ?? 0,
+      fileSizeBytes: utf8Size(data) ?? 0
+    }
+    writeSlotMeta(meta)
     return { success: true, slot: target, updatedAt }
   },
 
   async quickLoad(requestedSlot) {
-    const slots = await this.quickSaveSlots()
-    const target =
-      requestedSlot ??
-      [...slots]
-        .filter((slot) => slot.exists)
-        .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0]?.slot
+    let target = requestedSlot
+    if (!target) {
+      let latestTime = -1
+      for (let slot = 1; slot <= QUICK_SLOT_COUNT; slot++) {
+        if (localStorage.getItem(`${QUICK_SLOT_PREFIX}${slot}`) == null) continue
+        const t = Number(localStorage.getItem(`${QUICK_SLOT_TIME_PREFIX}${slot}`)) || 0
+        if (t > latestTime) {
+          latestTime = t
+          target = slot
+        }
+      }
+    }
     if (!target) return { success: false, message: '无存档' }
     const data = localStorage.getItem(`${QUICK_SLOT_PREFIX}${target}`)
     return data ? { success: true, data, slot: target } : { success: false, message: '该槽位为空' }
   },
 
   async quickSaveSlots() {
-    return Array.from({ length: QUICK_SLOT_COUNT }, (_, i) => {
+    const meta = readSlotMeta()
+    let metaDirty = false
+    const slots = Array.from({ length: QUICK_SLOT_COUNT }, (_, i) => {
       const slot = i + 1
-      const data = localStorage.getItem(`${QUICK_SLOT_PREFIX}${slot}`)
-      const updatedAt =
-        Number(localStorage.getItem(`${QUICK_SLOT_TIME_PREFIX}${slot}`)) || undefined
+      const key = String(slot)
+      const rawTime = Number(localStorage.getItem(`${QUICK_SLOT_TIME_PREFIX}${slot}`)) || undefined
+      const cached = meta[key]
+      const data = cached && cached.updatedAt === rawTime ? null : localStorage.getItem(`${QUICK_SLOT_PREFIX}${slot}`)
+      if (cached && cached.updatedAt === rawTime) {
+        return {
+          slot,
+          exists: true,
+          updatedAt: cached.updatedAt,
+          fileName: `slot-${slot}`,
+          characterCount: cached.characterCount,
+          fileSizeBytes: cached.fileSizeBytes
+        }
+      }
+      if (data == null) {
+        if (key in meta) {
+          delete meta[key]
+          metaDirty = true
+        }
+        return { slot, exists: false, updatedAt: rawTime }
+      }
+      const entry: WebSlotMeta = {
+        updatedAt: rawTime ?? 0,
+        characterCount: saveCharacterCount(data) ?? 0,
+        fileSizeBytes: utf8Size(data) ?? 0
+      }
+      meta[key] = entry
+      metaDirty = true
       return {
         slot,
-        exists: data != null,
-        updatedAt,
-        fileName: data != null ? `slot-${slot}` : undefined,
-        characterCount: saveCharacterCount(data),
-        fileSizeBytes: utf8Size(data)
+        exists: true,
+        updatedAt: rawTime,
+        fileName: `slot-${slot}`,
+        characterCount: entry.characterCount,
+        fileSizeBytes: entry.fileSizeBytes
       }
     })
+    if (metaDirty) writeSlotMeta(meta)
+    return slots
   },
 
   async deleteQuickSave(slot) {
     localStorage.removeItem(`${QUICK_SLOT_PREFIX}${slot}`)
     localStorage.removeItem(`${QUICK_SLOT_TIME_PREFIX}${slot}`)
+    const meta = readSlotMeta()
+    if (String(slot) in meta) {
+      delete meta[String(slot)]
+      writeSlotMeta(meta)
+    }
     return { success: true }
   },
 
@@ -144,6 +230,7 @@ export const webPlatform: AppAPI = {
           resolve({ success: false })
         }
       }
+      input.oncancel = () => resolve({ success: false })
       input.click()
     })
   },
@@ -164,8 +251,9 @@ export const webPlatform: AppAPI = {
     requestAnimationFrame(() => window.dispatchEvent(new Event('resize')))
   },
 
-  onAutoSave(cb) {
+  onAutoSave(cb, shouldPrompt) {
     window.addEventListener('beforeunload', (e) => {
+      if (shouldPrompt && !shouldPrompt()) return
       e.preventDefault()
       cb()
     })

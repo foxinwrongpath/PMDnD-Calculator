@@ -106,6 +106,7 @@ export class Creature {
     naturalFloor?: number
     naturalBonus?: number
     critThreshold?: number
+    critThresholdDelta?: number
     critRollBonus?: number
     noFumble?: boolean
     ignoreMissPenalty?: boolean

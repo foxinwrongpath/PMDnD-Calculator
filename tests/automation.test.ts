@@ -1,5 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import {
+  cleanupUnusedAssets,
+  externalizeQuickSaveAssets,
+  hydrateQuickSaveAssets,
+  writeFileAtomic
+} from '../src/main/assetStore'
+import { handleHP } from '../src/renderer/src/model/Damage'
 import {
   assertSafeScript,
   compileSandboxFunction,
@@ -44,6 +54,7 @@ import {
   findProgramForMove,
   importMovePackJson,
   importProgramJson,
+  saveProgram,
   userPrograms
 } from '../src/renderer/src/automation/library'
 import { CATALOG_PROGRAMS } from '../src/renderer/src/automation/catalog/commonMoves'
@@ -78,6 +89,7 @@ import {
   Attribute,
   BattleAbility,
   ElemType,
+  Move,
   Profile,
   Race,
   SizeAbility,
@@ -2591,4 +2603,300 @@ test('dungeonGenerator: room merging, edge doorways, and water islands remain va
   }
   assert.ok(sawWideMergedRoom, 'expected at least one merged larger room across 25 seeds')
   assert.ok(sawWater, 'expected water features across 25 seeds')
+})
+
+test('assetStore: 外置/还原图片往返一致且能清理无引用文件', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pmdnd-asset-test-'))
+  try {
+    const sampleDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII='
+    const raw = JSON.stringify({
+      creatures: [{ code: 'c1' }],
+      map: { assets: [{ key: 'bg', dataUrl: sampleDataUrl }] }
+    })
+    const { json, characterCount } = externalizeQuickSaveAssets(raw, dir)
+    assert.equal(characterCount, 1)
+    assert.ok(json.includes('asset-ref:'))
+    writeFileAtomic(path.join(dir, 'quick-slot-1.json'), json)
+
+    const hydrated = JSON.parse(hydrateQuickSaveAssets(json, dir)) as {
+      map: { assets: Array<{ dataUrl: string }> }
+    }
+    assert.equal(hydrated.map.assets[0].dataUrl, sampleDataUrl)
+
+    const orphan = path.join(dir, 'assets', 'orphan.png')
+    fs.writeFileSync(orphan, Buffer.from([1, 2, 3]))
+    assert.equal(cleanupUnusedAssets(dir), 1)
+    assert.equal(fs.existsSync(orphan), false)
+    assert.equal(cleanupUnusedAssets(dir), 0)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('handleHP: 护盾倍率、叠盾与临时降上限时治疗边界', () => {
+  assert.deepEqual(handleHP([50, 10], 100, [-6, 0], 2), [49, 0])
+  assert.deepEqual(handleHP([50, 10], 100, [0, 8], 1, true), [50, 18])
+  assert.deepEqual(handleHP([120, 0], 100, [20, 0]), [120, 0])
+  assert.deepEqual(handleHP([90, 0], 100, [20, 0]), [100, 0])
+})
+
+test('library: localStorage 配额满时 saveProgram / importMovePackJson 返回失败并回滚', () => {
+  const prevDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('QuotaExceededError')
+      },
+      removeItem: () => {}
+    }
+  })
+  try {
+    const beforeCount = userPrograms.value.length
+    const prog: MoveProgram = {
+      schema: IR_SCHEMA,
+      id: 'user.quota.test',
+      name: '配额测试招式',
+      params: [],
+      vars: [],
+      target: { mode: 'manual' },
+      handlers: [{ on: 'cast', code: 'hint("ok")' }]
+    }
+    const saveRes = saveProgram(prog)
+    assert.equal(saveRes.ok, false)
+    assert.equal(userPrograms.value.length, beforeCount)
+
+    const packRes = importMovePackJson(
+      JSON.stringify({ format: 'pmdnd-move-pack', version: 1, packName: '测试包', programs: [prog] }),
+      { allowScript: true }
+    )
+    assert.equal(packRes.ok, false)
+    assert.ok(packRes.error?.includes('localStorage'))
+    assert.equal(userPrograms.value.length, beforeCount)
+  } finally {
+    if (prevDescriptor) Object.defineProperty(globalThis, 'localStorage', prevDescriptor)
+    else delete (globalThis as { localStorage?: unknown }).localStorage
+  }
+})
+
+test('onEnemyCast: 第三方角色的 hint 反应会进入 reactionOffers 且默认目标指向施法者 A', () => {
+  const casterA = makeTestCreature('A', '角色A', '敌方')
+  const targetB = makeTestCreature('B', '角色B', '玩家')
+  const reactorC = makeTestCreature('C', '角色C', '玩家')
+
+  const atkProg: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.atk.a',
+    name: '撞击',
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    handlers: [{ on: 'cast', code: 'for (const t of targets) damage(t, 40)' }]
+  }
+  const nightShade: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.night.shade',
+    name: '黑夜魔影',
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    handlers: [
+      { on: 'cast', code: 'for (const t of targets) damage(t, 85, { type: "幽灵", attack: "特攻", def: "特防" })' },
+      { on: 'onEnemyCast', code: 'hint("黑夜魔影：看见 " + target.name + " 正在施放「" + moveName + "」")' }
+    ]
+  }
+  const mvC = new Move('是', 3, '黑夜魔影', '幽灵', '无加成', [], '', '', '', '', 0, '', '', '', '', 0, 0, '', '', '', '', '', '')
+  mvC.auto = nightShade
+  reactorC.moves.push(mvC)
+
+  const res = runProgram({
+    program: atkProg,
+    world: { creatures: [casterA, targetB, reactorC], battleVars: {}, moveVars: {} },
+    casterCode: 'A',
+    targetCodes: ['B'],
+    params: {},
+    moveName: '撞击',
+    powerIdx: 0,
+    moveKey: 'A::撞击',
+    seed: 1,
+    mapControl: false
+  })
+  assert.equal(res.ok, true)
+  const offer = res.reactionOffers?.find((o) => o.ownerCode === 'C' && o.moveName === '黑夜魔影')
+  assert.ok(offer, 'expected reaction offer for reactor C')
+  assert.equal(offer.event, 'onEnemyCast')
+  assert.equal(offer.defaultTargetCode, 'A')
+})
+
+test('formatPlanReport: 待定反应按时序输出且相同掷骰行不重复', () => {
+  const roll = { label: '攻击掷骰 → 冰晶', detail: 'D20=20+6=26 暴击，倍率 180%', value: 20 }
+  const rxDiffs = [
+    { kind: 'pp' as const, owner: '夜银河', label: 'PP', before: '1760', after: '1580', reason: '使用招式 黑夜魔影' },
+    { kind: 'resource' as const, owner: '夜银河', label: '反应', before: '1', after: '0', reason: '资源调整' },
+    { kind: 'status' as const, owner: '弗雷姆', label: '恍惚', before: '0', after: '3', reason: '施加状态' },
+    { kind: 'hp' as const, owner: '弗雷姆', label: 'HP', before: '5484', after: '5481', reason: '幽灵伤害' }
+  ]
+  const mainDiffs = [
+    { kind: 'hp' as const, owner: '冰晶', label: 'HP', before: '2314', after: '1895', reason: '火伤害（暴击）' },
+    { kind: 'resource' as const, owner: '弗雷姆', label: '动作', before: '1', after: '0', reason: '资源调整' }
+  ]
+  const report = formatPlanReport(
+    {
+      ok: true,
+      seed: 1,
+      rolls: [roll],
+      preReactionRolls: [roll],
+      preReactionEntries: [{ header: '夜银河使用了黑夜魔影。', diffs: rxDiffs }],
+      diffs: [...rxDiffs, ...mainDiffs],
+      logs: ['夜银河使用了黑夜魔影。'],
+      trace: [],
+      warnings: []
+    },
+    { casterName: '弗雷姆', moveName: '火花', targetNames: ['冰晶'], includeWarnings: false }
+  )
+  const lines = report.split('\n')
+  assert.equal(lines.filter((l) => l.includes('攻击掷骰 → 冰晶')).length, 1)
+  const rxIdx = lines.indexOf('夜银河使用了黑夜魔影。')
+  const dazeIdx = lines.findIndex((l) => l.includes('弗雷姆 恍惚'))
+  const flameHpIdx = lines.findIndex((l) => l.includes('弗雷姆 HP'))
+  assert.ok(rxIdx > 0 && rxIdx < dazeIdx && dazeIdx < flameHpIdx)
+})
+
+test('attackCritThreshold / critThresholdDelta: 多来源暴击阈值偏移可叠加', () => {
+  const caster = makeTestCreature('A', '战士', '玩家')
+  const enemy = makeTestCreature('B', '木桩', '敌方')
+  caster.battleLv = () => 50
+
+  const weaponPassive: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.weapon-crit',
+    name: '武器锐锋',
+    params: [],
+    vars: [],
+    target: { mode: 'self' },
+    handlers: [{ on: 'onBeforeAttack', code: 'attackCritThreshold(-1)' }]
+  }
+  const classPassive: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.class-crit',
+    name: '冠军暴击',
+    params: [],
+    vars: [],
+    target: { mode: 'self' },
+    handlers: [{ on: 'onBeforeAttack', code: 'attackCritThreshold(-1)' }]
+  }
+  const strike: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.crit-strike',
+    name: '劈砍',
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    handlers: [
+      {
+        on: 'cast',
+        code: [
+          'const r17 = damage(targets[0], 50, { natural: 17 })',
+          'const r18 = damage(targets[0], 50, { natural: 18 })',
+          'log("r17=" + r17.crit + " r18=" + r18.crit)'
+        ].join('\n')
+      }
+    ]
+  }
+  assert.equal(attachProgramToCreature(weaponPassive, caster).ok, true)
+  assert.equal(attachProgramToCreature(classPassive, caster).ok, true)
+
+  const res1 = runProgram({
+    program: strike,
+    world: { creatures: [caster, enemy], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'A',
+    targetCodes: ['B'],
+    params: {},
+    moveName: '劈砍',
+    powerIdx: 0,
+    moveKey: 'A::劈砍',
+    seed: 1,
+    mapControl: false
+  })
+  assert.equal(res1.ok, true, res1.error)
+  assert.deepEqual(res1.logs, ['r17=false r18=true'])
+
+  // 再验证 nextAttackMod 的 critThresholdDelta 叠加（两个 -1 → 18 暴击，且消耗后恢复 20）
+  const caster2 = makeTestCreature('C', '游侠', '玩家')
+  const enemy2 = makeTestCreature('D', '靶子', '敌方')
+  caster2.battleLv = () => 50
+  const buffAndStrike: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.crit-queue',
+    name: '队列暴击',
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    handlers: [
+      {
+        on: 'cast',
+        code: [
+          'nextAttackMod(caster, { critThresholdDelta: -1, uses: 1 })',
+          'nextAttackMod(caster, { critThresholdDelta: -1, uses: 1 })',
+          'const a = damage(targets[0], 50, { natural: 18 })',
+          'const b = damage(targets[0], 50, { natural: 18 })',
+          'log("a=" + a.crit + " b=" + b.crit)'
+        ].join('\n')
+      }
+    ]
+  }
+  const res2 = runProgram({
+    program: buffAndStrike,
+    world: { creatures: [caster2, enemy2], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'C',
+    targetCodes: ['D'],
+    params: {},
+    moveName: '队列暴击',
+    powerIdx: 0,
+    moveKey: 'C::队列暴击',
+    seed: 1,
+    mapControl: false
+  })
+  assert.equal(res2.ok, true, res2.error)
+  assert.deepEqual(res2.logs, ['a=true b=false'])
+
+  // 绝对值 critThreshold 与相对偏移 critThresholdDelta 混用：先取最小基础阈值 19，再叠加 -1 → 18
+  const caster3 = makeTestCreature('E', '圣武士', '玩家')
+  const enemy3 = makeTestCreature('F', '木偶', '敌方')
+  caster3.battleLv = () => 50
+  assert.equal(attachProgramToCreature(weaponPassive, caster3).ok, true)
+  const mixedStrike: MoveProgram = {
+    schema: IR_SCHEMA,
+    id: 'test.crit-mixed',
+    name: '混合暴击',
+    params: [],
+    vars: [],
+    target: { mode: 'manual' },
+    handlers: [
+      {
+        on: 'cast',
+        code: [
+          'nextAttackMod(caster, { critThreshold: 19, uses: 2 })',
+          'const m17 = damage(targets[0], 50, { natural: 17 })',
+          'const m18 = damage(targets[0], 50, { natural: 18 })',
+          'log("m17=" + m17.crit + " m18=" + m18.crit)'
+        ].join('\n')
+      }
+    ]
+  }
+  const res3 = runProgram({
+    program: mixedStrike,
+    world: { creatures: [caster3, enemy3], battleVars: {}, moveVars: {}, tokens: [], env: new EnvMemory() },
+    casterCode: 'E',
+    targetCodes: ['F'],
+    params: {},
+    moveName: '混合暴击',
+    powerIdx: 0,
+    moveKey: 'E::混合暴击',
+    seed: 1,
+    mapControl: false
+  })
+  assert.equal(res3.ok, true, res3.error)
+  assert.deepEqual(res3.logs, ['m17=false m18=true'])
 })

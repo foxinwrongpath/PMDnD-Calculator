@@ -15,11 +15,11 @@ export interface SharedFnDef extends CustomFn {
   description?: string
 }
 
-function genId(): string {
-  return `fn.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 7)}`
+export function genAutomationId(prefix: string): string {
+  return `${prefix}.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 7)}`
 }
 
-function deepClone<T>(v: T): T {
+export function deepCloneJson<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T
 }
 
@@ -75,7 +75,7 @@ function sanitize(raw: unknown): SharedFnDef | null {
   if (!raw || typeof raw != 'object' || Array.isArray(raw)) return null
   const r = raw as Record<string, unknown>
   const fn: SharedFnDef = {
-    id: typeof r.id == 'string' && r.id ? r.id : genId(),
+    id: typeof r.id == 'string' && r.id ? r.id : genAutomationId('fn'),
     name: typeof r.name == 'string' ? r.name : '',
     params: Array.isArray(r.params) ? r.params.map((x) => String(x)) : [],
     code: typeof r.code == 'string' ? r.code : '',
@@ -105,18 +105,20 @@ function loadFromStorage(): SharedFnDef[] {
 
 export const sharedFunctions = ref<SharedFnDef[]>(loadFromStorage())
 
-function persist(): void {
+// shortcut: localStorage 容量约 5–10 MB，若共享函数库规模超出则迁移到 IndexedDB / 文件存储
+function persist(): boolean {
   try {
-    if (typeof localStorage == 'undefined') return
+    if (typeof localStorage == 'undefined') return true
     localStorage.setItem(STORAGE_KEY, JSON.stringify(sharedFunctions.value))
+    return true
   } catch {
-    // 存储不可用时仅保留内存态
+    return false
   }
 }
 
 export function makeBlankSharedFunction(name = '新共享函数'): SharedFnDef {
   return {
-    id: genId(),
+    id: genAutomationId('fn'),
     name,
     params: ['target'],
     code: 'return target.hp / Math.max(1, target.maxHp)',
@@ -127,8 +129,8 @@ export function makeBlankSharedFunction(name = '新共享函数'): SharedFnDef {
 export function saveSharedFunction(
   input: SharedFnDef
 ): { ok: boolean; fn?: SharedFnDef; errors: string[] } {
-  const fn = deepClone(input)
-  if (!fn.id) fn.id = genId()
+  const fn = deepCloneJson(input)
+  if (!fn.id) fn.id = genAutomationId('fn')
   fn.params = Array.isArray(fn.params) ? fn.params.map((x) => x.trim()).filter(Boolean) : []
   const errors = validateSharedFunction(fn)
   if (errors.length > 0) return { ok: false, errors }
@@ -138,11 +140,15 @@ export function saveSharedFunction(
     return { ok: false, errors: [`已存在同名共享函数「${fn.name}」`] }
   }
 
+  const prev = [...sharedFunctions.value]
   const idx = sharedFunctions.value.findIndex((x) => x.id == fn.id)
   if (idx >= 0) sharedFunctions.value.splice(idx, 1, fn)
   else sharedFunctions.value.unshift(fn)
-  persist()
-  return { ok: true, fn: deepClone(fn), errors: [] }
+  if (!persist()) {
+    sharedFunctions.value = prev
+    return { ok: false, errors: ['本地存储空间已满，共享函数未能保存'] }
+  }
+  return { ok: true, fn: deepCloneJson(fn), errors: [] }
 }
 
 /** 从招式内的自定义函数存入全局库（按名称覆盖更新，不存在则新增） */
@@ -152,7 +158,7 @@ export function upsertSharedFromCustomFn(
 ): { ok: boolean; fn?: SharedFnDef; updated: boolean; errors: string[] } {
   const existing = sharedFunctions.value.find((x) => x.name == fn.name)
   const target: SharedFnDef = {
-    id: existing?.id ?? genId(),
+    id: existing?.id ?? genAutomationId('fn'),
     name: fn.name,
     params: [...(fn.params ?? [])],
     code: fn.code,

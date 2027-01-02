@@ -82,6 +82,8 @@ export interface ReactionContext {
   ignoreDis?: boolean
   /** onBeforeAttack / onAttacked 阶段追加的伤害修正 x（attackModifier） */
   attackModifier?: number
+  /** onBeforeAttack / onAttacked 阶段追加的暴击阈值偏移（attackCritThreshold，负=更容易暴击） */
+  attackCritThresholdDelta?: number
   /** 本次攻击标签（如 ["普通攻击", "近战", "武器"]） */
   attackTags?: string[]
   /** onAttackRolled 阶段只读掷骰结果（D16） */

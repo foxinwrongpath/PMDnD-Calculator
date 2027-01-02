@@ -56,6 +56,7 @@ export function kernelDamage(
   const linked = Boolean(rawOpts.linked)
   // D25: 消费跨招式「下一次攻击」修正队列
   let opts: DamageOptions = { ...rawOpts }
+  let critThresholdDelta = 0
   if (!linked && caster.nextAttackMods && caster.nextAttackMods.length > 0) {
     const remaining: NonNullable<Creature['nextAttackMods']> = []
     for (const m of caster.nextAttackMods) {
@@ -70,6 +71,7 @@ export function kernelDamage(
       if (m.critThreshold !== undefined) {
         opts.critThreshold = Math.min(opts.critThreshold ?? 20, m.critThreshold)
       }
+      if (m.critThresholdDelta) critThresholdDelta += m.critThresholdDelta
       if (m.critRollBonus) opts.critRollBonus = (opts.critRollBonus ?? 0) + m.critRollBonus
       if (m.noFumble) opts.noFumble = true
       if (m.ignoreMissPenalty) opts.ignoreMissPenalty = true
@@ -170,6 +172,12 @@ export function kernelDamage(
     if (atkCtx.attackModifier !== undefined && isFinite(Number(atkCtx.attackModifier))) {
       reactionModifier += Number(atkCtx.attackModifier)
     }
+    if (
+      atkCtx.attackCritThresholdDelta !== undefined &&
+      isFinite(Number(atkCtx.attackCritThresholdDelta))
+    ) {
+      critThresholdDelta += Number(atkCtx.attackCritThresholdDelta)
+    }
   }
 
   // ── 反应：即将被攻击（掷骰前，可取消 / 改威力 / 转移目标 / 设 HP 下限 / 本次攻击劣势）──
@@ -228,6 +236,9 @@ export function kernelDamage(
     if (ctx.ignoreDis) reactionIgnoreDis = true
     if (ctx.attackModifier !== undefined && isFinite(Number(ctx.attackModifier))) {
       reactionModifier += Number(ctx.attackModifier)
+    }
+    if (ctx.attackCritThresholdDelta !== undefined && isFinite(Number(ctx.attackCritThresholdDelta))) {
+      critThresholdDelta += Number(ctx.attackCritThresholdDelta)
     }
   }
 
@@ -339,10 +350,11 @@ export function kernelDamage(
     a = caster.accuracy() - victim.evasion()
     if (opts.ignoreMissPenalty) a = Math.max(0, a)
     d = modValue + statusAdv
-    const ctLimit =
+    const baseCt =
       opts.critThreshold !== undefined
         ? Math.max(1, Math.min(20, Math.round(Number(opts.critThreshold) || 20)))
         : 20
+    const ctLimit = Math.max(1, Math.min(20, Math.round(baseCt + critThresholdDelta)))
     crit = opts.canCrit !== false && (natural >= ctLimit || Boolean(victim.grandStatus().autoCrit))
     fumble = opts.noFumble ? false : natural <= 1
     const critRollBonus =

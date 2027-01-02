@@ -8,6 +8,7 @@ import { CATALOG_PROGRAMS } from './catalog/commonMoves'
 import { validateProgram } from './validate'
 import { registerProgramStatuses } from './customStatus'
 import { resolveMaxCharge } from './kernel/stats'
+import { deepCloneJson as deepClone, genAutomationId } from './functionLibrary'
 import { migrateProgram } from './migrate'
 import { IR_SCHEMA, type MoveMeta, type MoveProgram } from './ir'
 import { Move, MovePower, damageTypeList } from '../model/DataType'
@@ -16,11 +17,7 @@ import type { Creature } from '../model/Creature'
 const STORAGE_KEY = 'pmdnd.auto.moveLibrary.v1'
 
 function genId(): string {
-  return `user.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 7)}`
-}
-
-function deepClone<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T
+  return genAutomationId('user')
 }
 
 function sanitize(raw: unknown): MoveProgram | null {
@@ -62,12 +59,14 @@ export const userPrograms = ref<MoveProgram[]>(loadFromStorage())
 // 启动时把用户招式包里的自定义状态注册进状态目录
 for (const p of userPrograms.value) registerProgramStatuses(p)
 
-function persist(): void {
+// shortcut: localStorage 容量约 5–10 MB，大型官方招式包超限时需迁移到 IndexedDB / Electron 文件存储
+function persist(): boolean {
   try {
-    if (typeof localStorage == 'undefined') return
+    if (typeof localStorage == 'undefined') return true
     localStorage.setItem(STORAGE_KEY, JSON.stringify(userPrograms.value))
+    return true
   } catch {
-    // 存储不可用（隐私模式/配额）时仅保留内存态
+    return false
   }
 }
 
@@ -207,10 +206,14 @@ export function saveProgram(program: MoveProgram): { ok: boolean; error?: string
     return { ok: false, error: errors[0] ?? '招式程序无效' }
   }
   registerProgramStatuses(clean)
+  const prev = [...userPrograms.value]
   const idx = userPrograms.value.findIndex((p) => p.id == clean.id)
   if (idx >= 0) userPrograms.value.splice(idx, 1, clean)
   else userPrograms.value.push(clean)
-  persist()
+  if (!persist()) {
+    userPrograms.value = prev
+    return { ok: false, error: '本地存储空间已满，招式未能保存（请删除部分招式后重试）' }
+  }
   return { ok: true, program: clean }
 }
 
@@ -344,6 +347,7 @@ export function importMovePackJson(
   }
 
   const overwrite = options.overwrite !== false
+  const prev = [...userPrograms.value]
   let added = 0
   let updated = 0
   let skipped = 0
@@ -382,7 +386,16 @@ export function importMovePackJson(
     changed = true
   }
 
-  if (changed) persist()
+  if (changed && !persist()) {
+    userPrograms.value = prev
+    return {
+      ...empty,
+      packName,
+      packVersion,
+      failed,
+      error: `招式包「${packName}」写入本地存储失败（localStorage 容量可能已满），未保存任何改动`
+    }
+  }
   return {
     ok: added + updated + skipped > 0,
     error:
@@ -503,7 +516,7 @@ export function attachProgramToCreature(
   const clean = sanitize(program)
   if (!clean) return { ok: false, message: '招式程序无效，无法挂载' }
   registerProgramStatuses(clean)
-  const embedded = deepClone(clean)
+  const embedded = markRaw(deepClone(clean))
   const meta = clean.meta ?? {}
   const existing = creature.getMove(clean.name)
   if (existing) {

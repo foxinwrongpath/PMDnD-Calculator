@@ -1456,50 +1456,47 @@ function lifeStealMessage(damage: number): string {
   return `\n${attacker.name()}吸取了 ${healing} HP（HP ${showHP(hp)} -> ${showHP(nextHP)}）。`
 }
 
+function buildSupportMessage(opts: {
+  memory: BattleMemory
+  bonus: number
+  amount: number
+  isShield: boolean
+  includeCastAlways: boolean
+}): string {
+  const defender = battleMemory.value.defender
+  if (!defender || (opts.includeCastAlways && battleMemory.value.attacker == null)) return ''
+  const df = defender.name()
+  const hp = [defender.currentHP, defender.tempHP]
+  const name = battleMemory.value.attacker?.name() ?? df
+  const hist = diceHistoryLines(opts.memory, name, opts.memory.spellName, opts.bonus)
+  const prefix =
+    battleMemory.value.attacker != null
+      ? castMessage(opts.memory.spellName, opts.memory.costPP) + '\n'
+      : ''
+  const delta: number[] = opts.isShield ? [0, opts.amount] : [opts.amount, 0]
+  const nextHP = showHP(handleHP(hp, defender.maxHP(), delta, 1, opts.isShield && opts.memory.stackShield))
+  const actionText = opts.isShield ? `获得了 ${opts.amount} 护盾` : `回复了 ${opts.amount} HP`
+  return prefix + hist + '\n' + `${df}${actionText}（HP ${showHP(hp)} -> ${nextHP}）。`
+}
+
 export function healMessage(): string {
-  if (battleMemory.value.attacker != null && battleMemory.value.defender != null) {
-    const df = battleMemory.value.defender.name()
-    const heal = healCalc()
-    const hp = [battleMemory.value.defender.currentHP, battleMemory.value.defender.tempHP]
-    const bonus = healDiceroll() - battleMemoryHeal.value.diceroll
-    const hist = diceHistoryLines(
-      battleMemoryHeal.value,
-      battleMemory.value.attacker.name(),
-      battleMemoryHeal.value.spellName,
-      bonus
-    )
-    return (
-      castMessage(battleMemoryHeal.value.spellName, battleMemoryHeal.value.costPP) +
-      '\n' +
-      hist +
-      '\n' +
-      `${df}回复了 ${heal} HP（HP ${showHP(hp)} -> ${showHP(handleHP(hp, battleMemory.value.defender.maxHP(), [heal, 0]))}）。`
-    )
-  }
-  return ''
+  return buildSupportMessage({
+    memory: battleMemoryHeal.value,
+    bonus: healDiceroll() - battleMemoryHeal.value.diceroll,
+    amount: healCalc(),
+    isShield: false,
+    includeCastAlways: true
+  })
 }
 
 export function healShieldMessage(): string {
-  if (battleMemory.value.attacker != null && battleMemory.value.defender != null) {
-    const df = battleMemory.value.defender.name()
-    const heal = healShieldCalc()
-    const hp = [battleMemory.value.defender.currentHP, battleMemory.value.defender.tempHP]
-    const bonus = healDiceroll() - battleMemoryHeal.value.diceroll
-    const hist = diceHistoryLines(
-      battleMemoryHeal.value,
-      battleMemory.value.attacker.name(),
-      battleMemoryHeal.value.spellName,
-      bonus
-    )
-    return (
-      castMessage(battleMemoryHeal.value.spellName, battleMemoryHeal.value.costPP) +
-      '\n' +
-      hist +
-      '\n' +
-      `${df}获得了 ${heal} 护盾（HP ${showHP(hp)} -> ${showHP(handleHP(hp, battleMemory.value.defender.maxHP(), [0, heal], 1, battleMemoryHeal.value.stackShield))}）。`
-    )
-  }
-  return ''
+  return buildSupportMessage({
+    memory: battleMemoryHeal.value,
+    bonus: healDiceroll() - battleMemoryHeal.value.diceroll,
+    amount: healShieldCalc(),
+    isShield: true,
+    includeCastAlways: true
+  })
 }
 
 export function statusMessage(): string {
@@ -1531,88 +1528,62 @@ export function statusMessage(): string {
 }
 
 export function healStatusMessage(): string {
-  if (battleMemory.value.defender != null) {
-    const df = battleMemory.value.defender.name()
-    const heal = statusCalc(true)
-    const hp = [battleMemory.value.defender.currentHP, battleMemory.value.defender.tempHP]
-    const name = battleMemory.value.attacker?.name() ?? df
-    const bonus = statusDiceroll() - battleMemoryStatus.value.diceroll
-    const hist = diceHistoryLines(
-      battleMemoryStatus.value,
-      name,
-      battleMemoryStatus.value.spellName,
-      bonus
-    )
-    return (
-      (battleMemory.value.attacker != null
-        ? castMessage(battleMemoryStatus.value.spellName, battleMemoryStatus.value.costPP) + '\n'
-        : '') +
-      hist +
-      '\n' +
-      `${df}回复了 ${heal} HP（HP ${showHP(hp)} -> ${showHP(handleHP(hp, battleMemory.value.defender.maxHP(), [heal, 0]))}）。`
-    )
-  }
-  return ''
+  return buildSupportMessage({
+    memory: battleMemoryStatus.value,
+    bonus: statusDiceroll() - battleMemoryStatus.value.diceroll,
+    amount: statusCalc(true),
+    isShield: false,
+    includeCastAlways: false
+  })
 }
 
 export function healShieldStatusMessage(): string {
-  if (battleMemory.value.defender != null) {
-    const df = battleMemory.value.defender.name()
-    const heal = statusCalc(true)
-    const hp = [battleMemory.value.defender.currentHP, battleMemory.value.defender.tempHP]
-    const name = battleMemory.value.attacker?.name() ?? df
-    const bonus = statusDiceroll() - battleMemoryStatus.value.diceroll
-    const hist = diceHistoryLines(
-      battleMemoryStatus.value,
-      name,
-      battleMemoryStatus.value.spellName,
-      bonus
-    )
-    return (
-      (battleMemory.value.attacker != null
-        ? castMessage(battleMemoryStatus.value.spellName, battleMemoryStatus.value.costPP) + '\n'
-        : '') +
-      hist +
-      '\n' +
-      `${df}获得了 ${heal} 护盾（HP ${showHP(hp)} -> ${showHP(handleHP(hp, battleMemory.value.defender.maxHP(), [0, heal], 1, battleMemoryStatus.value.stackShield))}）。`
-    )
-  }
-  return ''
+  return buildSupportMessage({
+    memory: battleMemoryStatus.value,
+    bonus: statusDiceroll() - battleMemoryStatus.value.diceroll,
+    amount: statusCalc(true),
+    isShield: true,
+    includeCastAlways: false
+  })
+}
+
+function copyText(text: string): void {
+  navigator.clipboard?.writeText(text).catch(() => {})
 }
 
 export function copyNullMessageToClipboard(): void {
-  navigator.clipboard.writeText(nullMessage())
+  copyText(nullMessage())
 }
 
 export function copyAttackMessageToClipboard(): void {
-  navigator.clipboard.writeText(attackMessage())
+  copyText(attackMessage())
 }
 
 export function copyHealMessageToClipboard(): void {
-  navigator.clipboard.writeText(healMessage())
+  copyText(healMessage())
 }
 
 export function copyHealShieldMessageToClipboard(): void {
-  navigator.clipboard.writeText(healShieldMessage())
+  copyText(healShieldMessage())
 }
 
 export function copyStatusMessageToClipboard(): void {
-  navigator.clipboard.writeText(statusMessage())
+  copyText(statusMessage())
 }
 
 export function copyHealStatusMessageToClipboard(): void {
-  navigator.clipboard.writeText(healStatusMessage())
+  copyText(healStatusMessage())
 }
 
 export function copyHealShieldStatusMessageToClipboard(): void {
-  navigator.clipboard.writeText(healShieldStatusMessage())
+  copyText(healShieldStatusMessage())
 }
 
 export function applyNullResult(): void {
   if (battleMemory.value.attacker == null) {
     return
   }
-  navigator.clipboard.writeText(nullMessage())
+  copyText(nullMessage())
   battleMemory.value.attacker.takePP(-moveMemory.value.nullCostPP)
   moveMemory.value.nullCostPP = 0
   moveUseCharge()
@@ -1622,7 +1593,7 @@ export function applyAttackResult(): void {
   if (battleMemory.value.attacker == null || battleMemory.value.defender == null) {
     return
   }
-  navigator.clipboard.writeText(attackMessage())
+  copyText(attackMessage())
   const damage = damageCalc()
   const lifeSteal = lifeStealCalc(damage)
   battleMemory.value.attacker.takePP(-battleMemory.value.costPP)
@@ -1639,7 +1610,7 @@ export function applyHealResult(skipCharge = false): void {
   if (battleMemory.value.attacker == null || battleMemory.value.defender == null) {
     return
   }
-  navigator.clipboard.writeText(healMessage())
+  copyText(healMessage())
   battleMemory.value.attacker.takePP(-battleMemoryHeal.value.costPP)
   battleMemory.value.defender.takeHP([healCalc(), 0])
   battleMemoryHeal.value.costPP = 0
@@ -1650,7 +1621,7 @@ export function applyHealShieldResult(skipCharge = false): void {
   if (battleMemory.value.attacker == null || battleMemory.value.defender == null) {
     return
   }
-  navigator.clipboard.writeText(healShieldMessage())
+  copyText(healShieldMessage())
   battleMemory.value.attacker.takePP(-battleMemoryHeal.value.costPP)
   battleMemory.value.defender.takeHP([0, healShieldCalc()], 1, battleMemoryHeal.value.stackShield)
   battleMemoryHeal.value.costPP = 0
@@ -1661,7 +1632,7 @@ export function applyStatusResult(skipCharge = false): void {
   if (battleMemory.value.defender == null) {
     return
   }
-  navigator.clipboard.writeText(statusMessage())
+  copyText(statusMessage())
   if (battleMemory.value.attacker != null) {
     battleMemory.value.attacker.takePP(-battleMemoryStatus.value.costPP)
   }
@@ -1677,7 +1648,7 @@ export function applyHealStatusResult(skipCharge = false): void {
   if (battleMemory.value.defender == null) {
     return
   }
-  navigator.clipboard.writeText(healStatusMessage())
+  copyText(healStatusMessage())
   if (battleMemory.value.attacker != null) {
     battleMemory.value.attacker.takePP(-battleMemoryStatus.value.costPP)
   }
@@ -1690,7 +1661,7 @@ export function applyHealShieldStatusResult(skipCharge = false): void {
   if (battleMemory.value.defender == null) {
     return
   }
-  navigator.clipboard.writeText(healShieldStatusMessage())
+  copyText(healShieldStatusMessage())
   if (battleMemory.value.attacker != null) {
     battleMemory.value.attacker.takePP(-battleMemoryStatus.value.costPP)
   }
