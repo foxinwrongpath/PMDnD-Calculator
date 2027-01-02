@@ -147,6 +147,21 @@ function openPendingPanel(): void {
 // ── 结算防重复：本次结算输入签名 + 本次施法消耗是否已结算 ──
 const costSettled = ref(false)
 const manualActionCostMode = ref<ActionCostMode>('auto')
+const expandedTuneCodes = ref<Record<string, boolean>>({})
+
+function toggleTargetTune(code: string): void {
+  expandedTuneCodes.value[code] = !expandedTuneCodes.value[code]
+}
+
+function hasCustomTune(entry: TargetEntry): boolean {
+  return (
+    entry.damageMdfD !== batchDamageMdfD.value ||
+    entry.advantageDelta !== batchAdvantage.value ||
+    entry.dicerollD !== batchDicerollD.value ||
+    entry.ctLimit !== memory.value.ctLimit ||
+    Boolean(entry.enableAccuracyAdvance) !== Boolean(memory.value.enableAccuracyAdvance)
+  )
+}
 const manualActionCostOptions = computed(() => {
   const mv = currentMove()
   if (!mv) return []
@@ -1895,8 +1910,11 @@ onUpdated(() => {
             <span>施法成分</span>
             <strong>{{ currentMove().components() }}</strong>
           </div>
-          <label class="spell-meta-item spell-cost-item">
-            <span>本次消耗</span>
+        </div>
+
+        <div class="spell-cast-controls">
+          <label class="spell-control-item">
+            <span class="spell-control-label">本次消耗</span>
             <span class="spell-cost-control">
                 <vue-number-input
                   v-if="atkType == 0"
@@ -1941,20 +1959,20 @@ onUpdated(() => {
                 <strong>PP</strong>
               </span>
             </label>
-          <div v-if="manualActionCostOptions.length > 0" class="spell-meta-item" title="选择本次施放要消耗的动作资源">
-            <span>动作消耗</span>
-            <span style="display: inline-flex; gap: 4px">
+          <div v-if="manualActionCostOptions.length > 0" class="spell-control-item" title="选择本次施放要消耗的动作资源">
+            <span class="spell-control-label">动作消耗</span>
+            <div class="spell-seg-group">
               <button
                 v-for="opt in manualActionCostOptions"
                 :key="opt.mode"
                 type="button"
-                class="w3-button w3-tiny"
-                :class="manualActionCostMode === opt.mode || (manualActionCostMode === 'auto' && opt.mode === manualActionCostOptions[0].mode) ? 'w3-blue' : 'w3-light-gray'"
+                class="spell-seg-btn"
+                :class="{ active: manualActionCostMode === opt.mode || (manualActionCostMode === 'auto' && opt.mode === manualActionCostOptions[0].mode) }"
                 @click="manualActionCostMode = opt.mode"
               >
                 {{ opt.label }}
               </button>
-            </span>
+            </div>
           </div>
         </div>
 
@@ -2270,9 +2288,9 @@ onUpdated(() => {
         </div>
       </div>
 
-      <!-- 批量操作 -->
+      <!-- 全局修正 / 批量操作 -->
       <div v-if="targets.length > 0" class="batch-panel">
-        <span class="batch-title">批量操作</span>
+        <span class="batch-title">全局修正 / 批量操作</span>
         <div class="batch-header-actions">
           <button
             class="w3-button spell-toggle"
@@ -2463,35 +2481,119 @@ onUpdated(() => {
 
       <!-- ── 模式 1：攻击 ── -->
       <div v-if="atkType == 1 && targets.length > 0">
-        <div class="resolution-table-scroll">
-        <table class="w3-table w3-bordered attack-resolution-table">
-          <thead>
-            <tr class="w3-light-gray">
-              <th>防御方</th>
-              <th>防御</th>
-              <th>伤害修正</th>
-              <th>优劣势</th>
-              <th>攻击掷骰</th>
-              <th>其他调整值</th>
-              <th>暴击阈值</th>
-              <th>命中减值</th>
-              <th>最终掷骰</th>
-              <th style="font-weight: bold">伤害</th>
-              <th>专注豁免</th>
-              <th>伤害详细</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(entry, idx) in targets" :key="entry.code">
-              <td>
-                {{ results[idx]?.name }}
-                <span style="font-size: small; color: gray">{{ entry.code }}</span>
+        <div class="atk-card-list">
+          <div
+            v-for="(entry, idx) in targets"
+            :key="entry.code"
+            class="atk-card"
+            :class="{ 'atk-card--tuned': hasCustomTune(entry) }"
+          >
+            <div class="atk-card-main">
+              <div class="atk-card-target">
+                <div class="atk-card-name-row">
+                  <strong class="atk-card-name">{{ results[idx]?.name }}</strong>
+                  <span class="atk-card-code">{{ entry.code }}</span>
+                  <span class="atk-card-def" title="目标防御值">防 {{ results[idx]?.defValue }}</span>
+                </div>
                 <div v-if="targetFieldEffectHint(entry)" class="target-field-effect-hint">
                   {{ targetFieldEffectHint(entry) }}
                 </div>
-              </td>
-              <td>{{ results[idx]?.defValue }}</td>
-              <td>
+                <div v-if="targetDamageEnvHint(entry)" class="target-env-damage-hint">
+                  {{ targetDamageEnvHint(entry) }}
+                </div>
+              </div>
+
+              <div class="atk-card-roll">
+                <vue-number-input
+                  :model-value="entry.diceroll"
+                  size="small"
+                  inline
+                  center
+                  :min="1"
+                  :max="20"
+                  :step="1"
+                  @update:model-value="(v: number) => setEntryDiceroll(entry, v)"
+                />
+                <button
+                  v-if="!movem.dmControlRoll && getCreature(entry.code)?.grandStatus().autoCrit"
+                  class="w3-button w3-tiny w3-red atk-mini-btn"
+                  style="color: white"
+                  title="该目标处于自动暴击状态：点击把攻击掷骰直接设为 20（自然 20，触发暴击）"
+                  @click="setAutoCrit(entry)"
+                >
+                  暴击20
+                </button>
+                <button
+                  v-else-if="!movem.dmControlRoll"
+                  class="w3-button w3-tiny w3-border atk-mini-btn"
+                  title="重掷该目标的攻击掷骰（d20）"
+                  aria-label="重掷该目标的攻击掷骰"
+                  @click="rollSingle(entry)"
+                >
+                  🎲
+                </button>
+              </div>
+
+              <div class="atk-card-result">
+                <span
+                  class="atk-card-final-roll"
+                  :style="{ color: valueToColor(-results[idx]?.roll) }"
+                  title="最终掷骰（倍率）"
+                >
+                  {{ results[idx]?.roll }} <small>({{ results[idx]?.rollPct }}%)</small>
+                </span>
+                <span
+                  class="atk-card-damage"
+                  :style="{ color: results[idx]?.damage > 0 ? '#e53935' : '#8c959f' }"
+                  title="预计伤害"
+                >
+                  {{ results[idx]?.damage }}
+                </span>
+              </div>
+
+              <div class="atk-card-actions">
+                <button
+                  v-if="getCreature(entry.code)?.concentrating && (results[idx]?.damage ?? 0) > 0"
+                  class="w3-button w3-tiny w3-amber result-action-button atk-mini-btn"
+                  :title="`设置 DC ${getCreature(entry.code)?.concentrationSaveFromDamage(results[idx]?.damage ?? 0, currentDC())} 的专注豁免`"
+                  @click="openConcentrationSave(entry, results[idx]?.damage ?? 0)"
+                >
+                  专注 DC{{
+                    getCreature(entry.code)?.concentrationSaveFromDamage(
+                      results[idx]?.damage ?? 0,
+                      currentDC()
+                    )
+                  }}
+                </button>
+                <button
+                  type="button"
+                  class="atk-tune-btn"
+                  :class="{
+                    active: expandedTuneCodes[entry.code],
+                    tuned: hasCustomTune(entry)
+                  }"
+                  :title="
+                    hasCustomTune(entry)
+                      ? '该目标存在与全局不同的单独微调项，点击展开/收起'
+                      : '展开/收起该目标的单独微调项（伤害修正、优劣势、调整值、暴击阈值、命中减值）'
+                  "
+                  @click="toggleTargetTune(entry.code)"
+                >
+                  微调 {{ expandedTuneCodes[entry.code] ? '▴' : '▾' }}
+                </button>
+                <button
+                  class="w3-button w3-tiny w3-border result-action-button atk-mini-btn"
+                  title="打开该目标的伤害详细编辑面板"
+                  @click="openDamageDetails(entry)"
+                >
+                  详情
+                </button>
+              </div>
+            </div>
+
+            <div v-if="expandedTuneCodes[entry.code]" class="atk-card-tune">
+              <label class="atk-tune-field">
+                <span>伤害修正</span>
                 <vue-number-input
                   v-model="entry.damageMdfD"
                   size="small"
@@ -2499,11 +2601,9 @@ onUpdated(() => {
                   center
                   :step="0.1"
                 />
-                <div v-if="targetDamageEnvHint(entry)" class="target-env-damage-hint">
-                  {{ targetDamageEnvHint(entry) }}
-                </div>
-              </td>
-              <td>
+              </label>
+              <label class="atk-tune-field">
+                <span>优劣势</span>
                 <vue-number-input
                   v-model="entry.advantageDelta"
                   size="small"
@@ -2511,43 +2611,13 @@ onUpdated(() => {
                   center
                   :step="1"
                 />
-              </td>
-              <td>
-                <div style="display: flex; align-items: center; gap: 0.2em">
-                  <vue-number-input
-                    :model-value="entry.diceroll"
-                    size="small"
-                    inline
-                    center
-                    :min="1"
-                    :max="20"
-                    :step="1"
-                    @update:model-value="(v: number) => setEntryDiceroll(entry, v)"
-                  />
-                  <button
-                    v-if="!movem.dmControlRoll && getCreature(entry.code)?.grandStatus().autoCrit"
-                    class="w3-button w3-tiny w3-red"
-                    style="color: white"
-                    title="该目标处于自动暴击状态：点击把攻击掷骰直接设为 20（自然 20，触发暴击）"
-                    @click="setAutoCrit(entry)"
-                  >
-                    设为暴击(20)
-                  </button>
-                  <button
-                    v-else-if="!movem.dmControlRoll"
-                    class="w3-button w3-tiny w3-border"
-                    title="重掷该目标的攻击掷骰（d20）"
-                    aria-label="重掷该目标的攻击掷骰"
-                    @click="rollSingle(entry)"
-                  >
-                    🎲
-                  </button>
-                </div>
-              </td>
-              <td>
+              </label>
+              <label class="atk-tune-field">
+                <span>其他调整</span>
                 <vue-number-input v-model="entry.dicerollD" size="small" inline center :step="1" />
-              </td>
-              <td>
+              </label>
+              <label class="atk-tune-field">
+                <span>暴击阈值</span>
                 <vue-number-input
                   v-model="entry.ctLimit"
                   size="small"
@@ -2557,75 +2627,25 @@ onUpdated(() => {
                   :min="1"
                   :max="20"
                 />
-              </td>
-              <td>
-                <label
-                  class="spell-check-toggle"
-                  :title="
-                    entry.enableAccuracyAdvance
-                      ? '该目标命中减值有效（点击取消）'
-                      : '该目标命中减值无效（点击启用）'
-                  "
-                >
-                  <input
-                    type="checkbox"
-                    :checked="Boolean(entry.enableAccuracyAdvance)"
-                    :aria-label="`${entry.code} 命中减值有效`"
-                    @change="toggleTargetAccuracyAdvance(entry)"
-                  />
-                </label>
-              </td>
-              <td>
-                <span :style="{ color: valueToColor(-results[idx]?.roll), fontWeight: 'bold' }">
-                  {{ results[idx]?.roll }} ({{ results[idx]?.rollPct }}%)
-                </span>
-              </td>
-              <td>
-                <span
-                  style="font-weight: bold; font-size: larger"
-                  :style="{ color: results[idx]?.damage > 0 ? '#e53935' : 'gray' }"
-                >
-                  {{ results[idx]?.damage }}
-                </span>
-              </td>
-              <td>
-                <button
-                  class="w3-button w3-tiny result-action-button"
-                  :class="{
-                    'w3-amber': getCreature(entry.code)?.concentrating,
-                    'w3-light-gray': !getCreature(entry.code)?.concentrating
-                  }"
-                  :disabled="
-                    !getCreature(entry.code)?.concentrating || (results[idx]?.damage ?? 0) <= 0
-                  "
-                  :title="
-                    getCreature(entry.code)?.concentrating
-                      ? `设置 DC ${getCreature(entry.code)?.concentrationSaveFromDamage(results[idx]?.damage ?? 0, currentDC())} 的专注豁免`
-                      : '该目标未标记为专注状态'
-                  "
-                  @click="openConcentrationSave(entry, results[idx]?.damage ?? 0)"
-                >
-                  专注豁免 DC
-                  {{
-                    getCreature(entry.code)?.concentrationSaveFromDamage(
-                      results[idx]?.damage ?? 0,
-                      currentDC()
-                    )
-                  }}
-                </button>
-              </td>
-              <td>
-                <button
-                  class="w3-button w3-tiny w3-border result-action-button"
-                  title="打开该目标的伤害详细编辑面板"
-                  @click="openDamageDetails(entry)"
-                >
-                  伤害详情
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+              </label>
+              <label
+                class="atk-tune-field atk-tune-check"
+                :title="
+                  entry.enableAccuracyAdvance
+                    ? '该目标命中减值有效（点击取消）'
+                    : '该目标命中减值无效（点击启用）'
+                "
+              >
+                <input
+                  type="checkbox"
+                  :checked="Boolean(entry.enableAccuracyAdvance)"
+                  :aria-label="`${entry.code} 命中减值有效`"
+                  @change="toggleTargetAccuracyAdvance(entry)"
+                />
+                <span>命中减值有效</span>
+              </label>
+            </div>
+          </div>
         </div>
         <div class="sticky-action-bar">
           <button
@@ -3423,15 +3443,240 @@ onUpdated(() => {
   font-weight: 700;
 }
 
+.atk-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.atk-card {
+  border: 1px solid var(--theme-border, #d9dde5);
+  border-radius: 8px;
+  background: var(--theme-surface, #ffffff);
+  overflow: hidden;
+}
+
+.atk-card--tuned {
+  border-color: #f59e0b;
+}
+
+.atk-card-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 7px 10px;
+}
+
+.atk-card-target {
+  flex: 1 1 150px;
+  min-width: 120px;
+}
+
+.atk-card-name-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.atk-card-name {
+  font-size: 13.5px;
+  color: var(--theme-text, #242936);
+}
+
+.atk-card-code {
+  font-size: 11px;
+  color: var(--theme-text-muted, #687184);
+}
+
+.atk-card-def {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--theme-bg-soft, #f5f6f8);
+  color: var(--theme-text-muted, #687184);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.atk-card-roll {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.atk-card-result {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 120px;
+}
+
+.atk-card-final-roll {
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.atk-card-final-roll small {
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.atk-card-damage {
+  font-size: 16px;
+  font-weight: 700;
+  min-width: 2.2em;
+  text-align: right;
+}
+
+.atk-card-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.atk-mini-btn {
+  border-radius: 6px !important;
+  padding: 3px 8px !important;
+  line-height: 1.3;
+}
+
+.atk-tune-btn {
+  position: relative;
+  padding: 3px 8px;
+  border: 1px solid var(--theme-border, #d9dde5);
+  border-radius: 6px;
+  background: var(--theme-bg-soft, #f5f6f8);
+  color: var(--theme-text, #242936);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.atk-tune-btn:hover {
+  background: #eceef2;
+}
+
+.atk-tune-btn.active {
+  border-color: var(--theme-accent, #6652be);
+  background: var(--theme-accent-soft, #e8e5f6);
+  color: var(--theme-accent, #6652be);
+}
+
+.atk-tune-btn.tuned::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: #f59e0b;
+  vertical-align: middle;
+}
+
+.atk-card-tune {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 8px 10px;
+  border-top: 1px solid #eef0f5;
+  background: var(--theme-bg-soft, #f5f6f8);
+}
+
+.atk-tune-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--theme-text-muted, #687184);
+  margin: 0;
+}
+
+.atk-tune-check {
+  color: var(--theme-text, #242936);
+  cursor: pointer;
+}
+
+.atk-tune-check input[type='checkbox'] {
+  accent-color: var(--theme-accent, #6652be);
+  cursor: pointer;
+}
+
+.atk-card-list :deep(.vue-number-input) {
+  width: 68px;
+}
+
 .spell-meta-strip {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 0;
-  padding: 4px 8px;
-  border: 1px solid #e3e6ea;
-  border-radius: 4px;
-  background: #fff;
+  padding: 5px 10px;
+  border: 1px solid #d9dde5;
+  border-radius: 8px;
+  background: #f8f9fc;
+}
+
+.spell-cast-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 6px 10px;
+  border: 1px solid #d9dde5;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.spell-control-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.spell-control-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: #57606a;
+}
+
+.spell-seg-group {
+  display: inline-flex;
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid #d9dde5;
+  border-radius: 6px;
+  background: #f8f9fc;
+}
+
+.spell-seg-btn {
+  padding: 4px 10px;
+  border: 0;
+  border-right: 1px solid #d9dde5;
+  background: transparent;
+  color: #3a4252;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.spell-seg-btn:last-child {
+  border-right: 0;
+}
+
+.spell-seg-btn:hover:not(.active) {
+  background: #eef1f6;
+}
+
+.spell-seg-btn.active {
+  background: var(--theme-accent, #6652be);
+  color: #ffffff;
 }
 
 .spell-meta-item {
@@ -3522,18 +3767,20 @@ onUpdated(() => {
   flex: 0 0 auto;
   align-items: stretch;
   overflow: hidden;
-  border: 1px solid #d0d7de;
-  background: #f6f8fa;
+  border: 1px solid #d9dde5;
+  border-radius: 6px;
+  background: #f8f9fc;
 }
 
 .power-mode-button {
   min-width: 5.4em;
-  padding: 5px 8px;
+  padding: 5px 10px;
   border: 0;
-  border-right: 1px solid #d0d7de;
+  border-right: 1px solid #d9dde5;
   background: transparent;
-  color: #57606a;
+  color: #3a4252;
   font-size: 12px;
+  font-weight: 500;
   line-height: 1.35;
 }
 
@@ -3542,7 +3789,7 @@ onUpdated(() => {
 }
 
 .power-mode-button.active {
-  background: #24292f;
+  background: var(--theme-accent, #6652be);
   color: #fff;
 }
 

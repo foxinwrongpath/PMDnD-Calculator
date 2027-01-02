@@ -214,7 +214,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
 
 .confirm-option input[type='checkbox'] {
   margin-top: 2px;
-  accent-color: #2563eb;
+  accent-color: var(--theme-accent, #6652be);
   cursor: pointer;
 }
 
@@ -265,12 +265,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
 }
 
 .confirm-btn--primary {
-  background: #2563eb;
+  background: var(--theme-accent, #6652be);
   color: #ffffff;
 }
 
 .confirm-btn--primary:hover {
-  background: #1d4ed8;
+  background: var(--theme-accent, #6652be);
+  filter: brightness(1.08);
 }
 
 .confirm-btn--danger {

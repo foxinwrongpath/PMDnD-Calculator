@@ -47,6 +47,7 @@ const EMBEDDED_ID = '__embedded__'
 /** 按角色+招式+程序记忆上次填写的参数值（避免切换目标/招式后反复重填） */
 const lastParamsMemory = new Map<string, Record<string, number | boolean | string>>()
 const hideDeadTargets = ref(true)
+const manageMenuOpen = ref(false)
 const manualDice = ref(false)
 const actionCostMode = ref<ActionCostMode>('auto')
 const actionCostOptions = computed(() =>
@@ -587,14 +588,15 @@ watch(actionCostMode, () => {
       </label>
       <label
         class="auto-map-toggle"
-        title="开启后招式程序可读取距离/范围并执行击退、拉近、冲刺、传送与高度层修改；关闭时位移操作会被跳过并提示"
+        :title="
+          mapControl
+            ? '开启：允许招式程序读写距离/范围并执行击退、拉近、冲刺、传送与高度层修改'
+            : '关闭：跳过位移，仅做只读查询'
+        "
       >
         <input v-model="mapControl" type="checkbox" />
         <span>控制地图</span>
       </label>
-      <span class="auto-map-hint">
-        {{ mapControl ? '开：允许读写距离与位移/高度' : '关：跳过位移，仅做只读查询' }}
-      </span>
       <span class="auto-head-actions">
         <button
           v-if="startMapCast"
@@ -606,60 +608,76 @@ watch(actionCostMode, () => {
         >
           地图瞄准
         </button>
-        <button
-          type="button"
-          class="auto-btn auto-btn-ghost"
-          title="在招式编辑器中打开当前程序"
-          @click="editProgram"
-        >
-          编辑程序
-        </button>
-        <button
-          type="button"
-          class="auto-btn auto-btn-ghost"
-          :disabled="!canRun || isEmbedded"
-          :title="
-            isEmbedded
-              ? '当前招式已绑定此程序'
-              : '把当前程序写入该招式（内嵌保存）；若招式已有不同程序会先确认覆盖'
-          "
-          @click="bindToMove"
-        >
-          绑定到招式
-        </button>
-        <button
-          type="button"
-          class="auto-btn auto-btn-ghost"
-          title="打开招式库管理自定义招式程序"
-          @click="openLibrary"
-        >
-          招式库
-        </button>
+        <div class="auto-menu-wrap">
+          <button
+            type="button"
+            class="auto-btn auto-btn-ghost"
+            :class="{ 'auto-btn-warn-dot': canRun && !isEmbedded }"
+            title="管理招式程序（编辑、绑定、招式库）"
+            @click="manageMenuOpen = !manageMenuOpen"
+          >
+            管理 ▾
+          </button>
+          <div v-if="manageMenuOpen" class="auto-menu-backdrop" @click="manageMenuOpen = false" />
+          <div v-if="manageMenuOpen" class="auto-menu-popover">
+            <button
+              type="button"
+              class="auto-menu-item"
+              title="在招式编辑器中打开当前程序"
+              @click="manageMenuOpen = false; editProgram()"
+            >
+              编辑程序
+            </button>
+            <button
+              type="button"
+              class="auto-menu-item"
+              :disabled="!canRun || isEmbedded"
+              :title="
+                isEmbedded
+                  ? '当前招式已绑定此程序'
+                  : '把当前程序写入该招式（内嵌保存）；若招式已有不同程序会先确认覆盖'
+              "
+              @click="manageMenuOpen = false; bindToMove()"
+            >
+              {{ isEmbedded ? '已绑定到招式' : '绑定到招式' }}
+            </button>
+            <button
+              type="button"
+              class="auto-menu-item"
+              title="打开招式库管理自定义招式程序"
+              @click="manageMenuOpen = false; openLibrary()"
+            >
+              招式库
+            </button>
+          </div>
+        </div>
       </span>
     </div>
 
     <div v-if="move" class="auto-status-strip">
-      <span class="auto-pill" :class="{ 'auto-pill--warn': ppInsufficient }">
-        预计消耗 {{ estimatedCostPP }} PP<template v-if="ppInsufficient">（余额不足）</template>
-      </span>
-      <span
-        v-if="move.cooldownTurns > 0 || move.cooldownLeft > 0"
-        class="auto-pill"
-        :class="{ 'auto-pill--warn': move.cooldownLeft > 0 }"
-      >
-        冷却 {{ move.cooldownLeft }}/{{ move.cooldownTurns }}
-      </span>
-      <span
-        v-if="move.maxCharge > 0"
-        class="auto-pill"
-        :class="{ 'auto-pill--warn': move.charge <= 0 }"
-      >
-        次数 {{ move.charge }}/{{ move.maxCharge }}<template v-if="move.chargeAt"> · {{ move.chargeAt }}</template><template v-if="chargeGroupLabel"> · 池:{{ chargeGroupLabel }}</template>
-      </span>
-      <span v-if="restrictionInfo" class="auto-pill auto-pill--warn">
-        受限：{{ restrictionInfo }}
-      </span>
-      <template v-if="caster">
+      <div class="auto-status-info">
+        <span class="auto-pill" :class="{ 'auto-pill--warn': ppInsufficient }">
+          预计 {{ estimatedCostPP }} PP<template v-if="ppInsufficient">（不足）</template>
+        </span>
+        <span
+          v-if="move.cooldownTurns > 0 || move.cooldownLeft > 0"
+          class="auto-pill"
+          :class="{ 'auto-pill--warn': move.cooldownLeft > 0 }"
+        >
+          冷却 {{ move.cooldownLeft }}/{{ move.cooldownTurns }}
+        </span>
+        <span
+          v-if="move.maxCharge > 0"
+          class="auto-pill"
+          :class="{ 'auto-pill--warn': move.charge <= 0 }"
+        >
+          次数 {{ move.charge }}/{{ move.maxCharge }}<template v-if="move.chargeAt"> · {{ move.chargeAt }}</template><template v-if="chargeGroupLabel"> · 池:{{ chargeGroupLabel }}</template>
+        </span>
+        <span v-if="restrictionInfo" class="auto-pill auto-pill--warn">
+          受限：{{ restrictionInfo }}
+        </span>
+      </div>
+      <div v-if="caster" class="auto-res-group" title="动作资源微调（左键 -1，右键 +1）">
         <button
           type="button"
           class="auto-pill auto-pill--btn"
@@ -709,7 +727,7 @@ watch(actionCostMode, () => {
         >
           拆攻
         </button>
-      </template>
+      </div>
     </div>
 
     <p v-if="program.description" class="auto-desc">{{ program.description }}</p>
@@ -744,27 +762,44 @@ watch(actionCostMode, () => {
       <div class="auto-targets-head">
         <span class="auto-section-title">目标</span>
         <span class="auto-target-note">{{ targetNote || '请选择目标' }}</span>
-        <button type="button" class="auto-btn auto-btn-ghost" @click="selectTargetsBySide('enemy')">
-          全选敌方
-        </button>
-        <button type="button" class="auto-btn auto-btn-ghost" @click="selectTargetsBySide('ally')">
-          全选友方
-        </button>
-        <button type="button" class="auto-btn auto-btn-ghost" @click="selectTargetsBySide('clear')">
-          清空
-        </button>
-        <label class="auto-map-toggle" title="隐藏 HP ≤ 0 的角色（已选中的目标仍会保留显示）">
+        <div class="auto-segmented-group">
+          <button
+            type="button"
+            class="auto-btn auto-btn-ghost auto-btn-seg"
+            title="全选敌方"
+            @click="selectTargetsBySide('enemy')"
+          >
+            敌
+          </button>
+          <button
+            type="button"
+            class="auto-btn auto-btn-ghost auto-btn-seg"
+            title="全选友方"
+            @click="selectTargetsBySide('ally')"
+          >
+            友
+          </button>
+          <button
+            type="button"
+            class="auto-btn auto-btn-ghost auto-btn-seg"
+            title="清空目标"
+            @click="selectTargetsBySide('clear')"
+          >
+            清
+          </button>
+          <button
+            type="button"
+            class="auto-btn auto-btn-ghost auto-btn-seg"
+            title="按招式程序的目标规则重新选择目标（会覆盖当前手动选择）"
+            @click="applyAutoTargets"
+          >
+            自动
+          </button>
+        </div>
+        <label class="auto-map-toggle auto-map-toggle--compact" title="隐藏 HP ≤ 0 的角色（已选中的目标仍会保留显示）">
           <input v-model="hideDeadTargets" type="checkbox" />
-          <span>隐藏已倒下</span>
+          <span>隐藏倒下</span>
         </label>
-        <button
-          type="button"
-          class="auto-btn auto-btn-ghost"
-          title="按招式程序的目标规则重新选择目标，会覆盖当前手动选择"
-          @click="applyAutoTargets"
-        >
-          自动选目标（覆盖当前选择）
-        </button>
       </div>
       <div class="auto-target-list">
         <button
@@ -787,45 +822,49 @@ watch(actionCostMode, () => {
     </div>
 
     <div class="auto-actions">
-      <button
-        type="button"
-        class="auto-btn"
-        :disabled="!canRun"
-        :title="manualDice ? '从头开始逐步手动投骰推演' : '在克隆世界上预览结果，不改变真实状态'"
-        @click="runPreview(false)"
-      >
-        {{ manualDice ? '开始逐步投骰' : '推演' }}
-      </button>
-      <label
-        class="auto-map-toggle"
-        title="开启后，每次需要掷骰时会暂停并给出菠萝骰娘公式（如 {1d20} / {2d20kh1}），由 DM 填回自然骰值后继续"
-      >
-        <input v-model="manualDice" type="checkbox" />
-        <span>手动投骰</span>
-      </label>
-      <span v-if="actionCostOptions.length > 0" class="auto-action-mode" title="选择本招式要消耗的动作资源">
-        <button
-          v-for="opt in actionCostOptions"
-          :key="opt.mode"
-          type="button"
-          class="auto-btn auto-btn-xs"
-          :class="{ 'auto-btn-primary': actionCostMode === opt.mode || (actionCostMode === 'auto' && opt.mode === actionCostOptions[0].mode) }"
-          @click="actionCostMode = opt.mode"
+      <div class="auto-actions-left">
+        <span v-if="actionCostOptions.length > 0" class="auto-action-mode" title="选择本招式要消耗的动作资源">
+          <button
+            v-for="opt in actionCostOptions"
+            :key="opt.mode"
+            type="button"
+            class="auto-btn auto-btn-xs"
+            :class="{ 'auto-btn-primary': actionCostMode === opt.mode || (actionCostMode === 'auto' && opt.mode === actionCostOptions[0].mode) }"
+            @click="actionCostMode = opt.mode"
+          >
+            {{ opt.label }}
+          </button>
+        </span>
+        <label
+          class="auto-map-toggle auto-map-toggle--compact"
+          title="开启后，每次需要掷骰时会暂停并给出菠萝骰娘公式（如 {1d20} / {2d20kh1}），由 DM 填回自然骰值后继续"
         >
-          {{ opt.label }}
+          <input v-model="manualDice" type="checkbox" />
+          <span>手动投骰</span>
+        </label>
+        <span v-if="notice" class="auto-notice">{{ notice }}</span>
+        <span v-else-if="planStale && plan" class="auto-stale">配置已变，请重推</span>
+      </div>
+      <div class="auto-actions-right">
+        <button
+          type="button"
+          class="auto-btn"
+          :disabled="!canRun"
+          :title="manualDice ? '从头开始逐步手动投骰推演' : '在克隆世界上预览结果，不改变真实状态'"
+          @click="runPreview(false)"
+        >
+          {{ manualDice ? '逐步投骰' : '推演' }}
         </button>
-      </span>
-      <button
-        type="button"
-        class="auto-btn auto-btn-primary"
-        :disabled="!canRun || Boolean(plan?.pendingRoll)"
-        title="按当前程序在真实世界执行并结算消耗，写入历史（可用撤销回退）"
-        @click="execute"
-      >
-        执行（可撤销）
-      </button>
-      <span v-if="notice" class="auto-notice">{{ notice }}</span>
-      <span v-else-if="planStale && plan" class="auto-stale">配置已变更，请重新推演</span>
+        <button
+          type="button"
+          class="auto-btn auto-btn-primary"
+          :disabled="!canRun || Boolean(plan?.pendingRoll)"
+          title="按当前程序在真实世界执行并结算消耗，写入历史（可用 Ctrl/⌘+Z 撤销）"
+          @click="execute"
+        >
+          执行
+        </button>
+      </div>
     </div>
 
     <div v-if="manualDice && (plan?.pendingRoll || manualRollHistory.length > 0)" class="auto-manual-roll-card">
@@ -1039,9 +1078,109 @@ watch(actionCostMode, () => {
 .auto-head-actions {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
+  flex-wrap: nowrap;
+  gap: 6px;
   margin-left: auto;
+}
+
+.auto-menu-wrap {
+  position: relative;
+}
+
+.auto-btn-warn-dot::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: #f59e0b;
+  vertical-align: middle;
+}
+
+.auto-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+}
+
+.auto-menu-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 41;
+  min-width: 132px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid var(--theme-border);
+  border-radius: 8px;
+  background: var(--theme-surface);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+}
+
+.auto-menu-item {
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--theme-text);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.auto-menu-item:hover:not(:disabled) {
+  background: var(--theme-hover);
+}
+
+.auto-menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.auto-status-info {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.auto-res-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+  padding-left: 8px;
+  border-left: 1px solid var(--theme-border);
+}
+
+.auto-segmented-group {
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  border: 1px solid var(--theme-border);
+  border-radius: 6px;
+  background: var(--theme-surface);
+}
+
+.auto-btn-seg {
+  border: 0 !important;
+  border-right: 1px solid var(--theme-border) !important;
+  border-radius: 0 !important;
+  padding: 2px 8px !important;
+  font-size: 12px !important;
+}
+
+.auto-btn-seg:last-child {
+  border-right: 0 !important;
+}
+
+.auto-map-toggle--compact {
+  padding: 2px 7px;
+  font-size: 12px;
 }
 
 .auto-desc {
@@ -1140,10 +1279,28 @@ watch(actionCostMode, () => {
 }
 
 .auto-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: 0.5em;
+  padding: 8px 10px;
+  margin: 0 -2px;
+  border: 1px solid var(--theme-border);
+  border-radius: 8px;
+  background: var(--theme-surface);
+  box-shadow: 0 -4px 12px rgba(15, 23, 42, 0.05);
+}
+
+.auto-actions-left,
+.auto-actions-right {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .auto-btn {
