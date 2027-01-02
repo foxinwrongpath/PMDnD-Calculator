@@ -198,23 +198,15 @@ const ctxMenuActions = computed<ContextMenuAction[]>(() => {
     { label: `PP: ${c ? c.currentPP : '?'} / ${c ? c.maxPP() : '?'}`, action: '', disabled: true },
     {
       label: c
-        ? `${c.currentAction}/${c.currentBonusAction}/${c.currentReaction}/${c.currentMov.toFixed(2)}m`
+        ? `动${c.currentAction} · 附${c.currentBonusAction} · 反${c.currentReaction} · ${c.currentMov.toFixed(1)}m`
         : '?',
       action: '',
       disabled: true
     },
-    { label: '详细信息', action: 'open-sheet' },
     { label: '', action: '', separator: true },
-    { label: '攻击/施法', action: 'battle' },
     {
       label: '施放招式',
       action: '',
-      disabled:
-        !c ||
-        !c.moves.some((m) => {
-          const n = (m.name ?? '').trim()
-          return Boolean(n) && !n.includes('空招式') && !['空', '无', '-', '—', '–', '/'].includes(n)
-        }),
       badge: c
         ? String(
             c.moves.filter((m) => {
@@ -224,12 +216,18 @@ const ctxMenuActions = computed<ContextMenuAction[]>(() => {
           )
         : undefined,
       children: (() => {
-        if (!c) return []
+        const items: ContextMenuAction[] = [
+          { label: '打开施法面板…', action: 'battle' }
+        ]
+        if (!c) return items
         const isValidMove = (m: (typeof c.moves)[number]): boolean => {
           const n = (m.name ?? '').trim()
           return Boolean(n) && !n.includes('空招式') && !['空', '无', '-', '—', '–', '/'].includes(n)
         }
         const valid = c.moves.filter(isValidMove)
+        if (valid.length > 0) {
+          items.push({ label: '', action: '', separator: true })
+        }
         const toItem = (m: (typeof valid)[number], mode: 'prepared' | 'innate' | 'other'): ContextMenuAction => {
           const cd = Math.max(0, Math.floor(Number(m.cooldownLeft) || 0))
           const outOfCharge = m.maxCharge > 0 && m.charge <= 0
@@ -252,8 +250,8 @@ const ctxMenuActions = computed<ContextMenuAction[]>(() => {
           (m.inMemory ?? '').trim() == '是'
         const prepared = valid.filter((m) => isPrepared(m) || isInnate(m))
         const others = valid.filter((m) => !isPrepared(m) && !isInnate(m))
-        const items: ContextMenuAction[] = prepared.map((m) =>
-          toItem(m, isInnate(m) ? 'innate' : 'prepared')
+        items.push(
+          ...prepared.map((m) => toItem(m, isInnate(m) ? 'innate' : 'prepared'))
         )
         if (prepared.length > 0 && others.length > 0) {
           items.push({ label: '', action: '', separator: true })
@@ -263,24 +261,31 @@ const ctxMenuActions = computed<ContextMenuAction[]>(() => {
       })()
     },
     { label: '状态管理', action: 'status' },
+    { label: '详细信息', action: 'open-sheet' },
     { label: '', action: '', separator: true },
-    { label: `立绘大小：${Math.round(imageScale * 100)}%`, action: '', disabled: true },
     {
-      label: '缩小立绘',
-      action: 'shrink-token-image',
-      disabled: imageScale <= minTokenImageScale
+      label: '立绘大小',
+      action: '',
+      badge: `${Math.round(imageScale * 100)}%`,
+      children: [
+        {
+          label: '放大立绘',
+          action: 'enlarge-token-image',
+          disabled: imageScale >= maxTokenImageScale
+        },
+        {
+          label: '缩小立绘',
+          action: 'shrink-token-image',
+          disabled: imageScale <= minTokenImageScale
+        },
+        { label: '', action: '', separator: true },
+        {
+          label: '重置为 100%',
+          action: 'reset-token-image',
+          disabled: imageScale == 1
+        }
+      ]
     },
-    {
-      label: '放大立绘',
-      action: 'enlarge-token-image',
-      disabled: imageScale >= maxTokenImageScale
-    },
-    {
-      label: '重置立绘大小',
-      action: 'reset-token-image',
-      disabled: imageScale == 1
-    },
-    { label: '', action: '', separator: true },
     { label: '刷新移动力', action: 'refresh-mov' }
   ]
 })
