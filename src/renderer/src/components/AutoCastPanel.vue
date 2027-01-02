@@ -13,6 +13,8 @@ import {
 } from '@renderer/automation/library'
 import { resolveAutoTargets } from '@renderer/automation/runtime'
 import { isAllyOf, isEnemyOf } from '@renderer/automation/targeting'
+import { getMoveActionCostOptions } from '@renderer/automation/kernel/stats'
+import type { ActionCostMode } from '@renderer/automation/kernel/types'
 import {
   commitPlan,
   executeReactionOffer,
@@ -46,11 +48,8 @@ const EMBEDDED_ID = '__embedded__'
 const lastParamsMemory = new Map<string, Record<string, number | boolean | string>>()
 const hideDeadTargets = ref(true)
 const manualDice = ref(false)
-const actionCostMode = ref<'action' | 'attackAction'>('attackAction')
-const canChooseAttackAction = computed(() => {
-  const raw = String(move.value?.costAction ?? '')
-  return raw.includes('*') || raw.includes('＊')
-})
+const actionCostMode = ref<ActionCostMode>('auto')
+const actionCostOptions = computed(() => getMoveActionCostOptions(move.value))
 const manualRolls = ref<number[]>([])
 const manualRollInput = ref<string | number>('')
 const hasManualRollInput = computed(() => String(manualRollInput.value ?? '').trim() !== '')
@@ -342,7 +341,7 @@ function buildRequest(): PlanRequest | null {
     ring: castRing.value,
     manualDice: manualDice.value,
     manualRolls: manualDice.value ? [...manualRolls.value] : undefined,
-    actionCostMode: canChooseAttackAction.value ? actionCostMode.value : undefined
+    actionCostMode: actionCostOptions.value.length > 0 ? actionCostMode.value : undefined
   }
 }
 
@@ -802,22 +801,16 @@ watch(actionCostMode, () => {
         <input v-model="manualDice" type="checkbox" />
         <span>手动投骰</span>
       </label>
-      <span v-if="canChooseAttackAction" class="auto-action-mode" title="选择本招式消耗普通动作还是攻击动作（攻击动作不足时自动将 1 个动作拆分为多打攻击动作）">
+      <span v-if="actionCostOptions.length > 0" class="auto-action-mode" title="选择本招式要消耗的动作资源">
         <button
+          v-for="opt in actionCostOptions"
+          :key="opt.mode"
           type="button"
           class="auto-btn auto-btn-xs"
-          :class="{ 'auto-btn-primary': actionCostMode === 'action' }"
-          @click="actionCostMode = 'action'"
+          :class="{ 'auto-btn-primary': actionCostMode === opt.mode || (actionCostMode === 'auto' && opt.mode === actionCostOptions[0].mode) }"
+          @click="actionCostMode = opt.mode"
         >
-          动作
-        </button>
-        <button
-          type="button"
-          class="auto-btn auto-btn-xs"
-          :class="{ 'auto-btn-primary': actionCostMode !== 'action' }"
-          @click="actionCostMode = 'attackAction'"
-        >
-          攻击动作
+          {{ opt.label }}
         </button>
       </span>
       <button

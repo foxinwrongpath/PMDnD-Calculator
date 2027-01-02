@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import type { MapMemory } from '../model/GlobalMemory'
+import { autoMemory, type MapMemory } from '../model/GlobalMemory'
 import {
   drawModeLabels,
   drawModes,
@@ -213,6 +213,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onDocKeydown))
           @click="emit('move-cost-mode-change', !moveCostMode)"
         >
           耗移{{ moveCostMode ? '：开' : '：关' }}
+        </button>
+        <button
+          type="button"
+          :class="{ active: autoMemory.mapControl }"
+          :aria-pressed="autoMemory.mapControl"
+          title="开启后允许自动招式执行击退/拉近/冲刺/传送/高度/范围模板等地图操作"
+          @click="autoMemory.mapControl = !autoMemory.mapControl"
+        >
+          控图{{ autoMemory.mapControl ? '：开' : '：关' }}
         </button>
         <button
           type="button"

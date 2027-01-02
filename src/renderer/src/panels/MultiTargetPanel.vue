@@ -60,7 +60,8 @@ import {
   notifyHpLifecycle,
   settleCreatureNewRound
 } from '@renderer/automation/triggers'
-import { applyMoveActionCostsForMove } from '@renderer/automation/kernel/stats'
+import { applyMoveActionCostsForMove, getMoveActionCostOptions } from '@renderer/automation/kernel/stats'
+import type { ActionCostMode } from '@renderer/automation/kernel/types'
 import { showToast } from '@renderer/toast'
 
 const castMode = ref<'manual' | 'auto'>('manual')
@@ -144,11 +145,8 @@ function openPendingPanel(): void {
 
 // ── 结算防重复：本次结算输入签名 + 本次施法消耗是否已结算 ──
 const costSettled = ref(false)
-const manualActionCostMode = ref<'action' | 'attackAction'>('attackAction')
-const canChooseManualAttackAction = computed(() => {
-  const raw = String(currentMove()?.costAction ?? '')
-  return raw.includes('*') || raw.includes('＊')
-})
+const manualActionCostMode = ref<ActionCostMode>('auto')
+const manualActionCostOptions = computed(() => getMoveActionCostOptions(currentMove()))
 const appliedSettlementKey = ref('')
 
 function currentCostPP(): number {
@@ -1527,7 +1525,7 @@ function applyCasterCost(): void {
   const mv = currentMove()
   if (mv) {
     applyMoveActionCostsForMove(atk, mv, {
-      actionCostMode: canChooseManualAttackAction.value ? manualActionCostMode.value : 'auto'
+      actionCostMode: manualActionCostOptions.value.length > 0 ? manualActionCostMode.value : 'auto'
     })
   }
   moveUseCharge()
@@ -1938,24 +1936,18 @@ onUpdated(() => {
                 <strong>PP</strong>
               </span>
             </label>
-          <div v-if="canChooseManualAttackAction" class="spell-meta-item" title="选择本次施放消耗普通动作还是攻击动作（攻击动作不足时自动将 1 个动作拆分为多打攻击动作）">
+          <div v-if="manualActionCostOptions.length > 0" class="spell-meta-item" title="选择本次施放要消耗的动作资源">
             <span>动作消耗</span>
             <span style="display: inline-flex; gap: 4px">
               <button
+                v-for="opt in manualActionCostOptions"
+                :key="opt.mode"
                 type="button"
                 class="w3-button w3-tiny"
-                :class="manualActionCostMode === 'action' ? 'w3-blue' : 'w3-light-gray'"
-                @click="manualActionCostMode = 'action'"
+                :class="manualActionCostMode === opt.mode || (manualActionCostMode === 'auto' && opt.mode === manualActionCostOptions[0].mode) ? 'w3-blue' : 'w3-light-gray'"
+                @click="manualActionCostMode = opt.mode"
               >
-                动作
-              </button>
-              <button
-                type="button"
-                class="w3-button w3-tiny"
-                :class="manualActionCostMode !== 'action' ? 'w3-blue' : 'w3-light-gray'"
-                @click="manualActionCostMode = 'attackAction'"
-              >
-                攻击动作
+                {{ opt.label }}
               </button>
             </span>
           </div>

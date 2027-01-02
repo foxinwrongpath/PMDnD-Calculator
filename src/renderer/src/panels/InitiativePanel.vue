@@ -1,3 +1,10 @@
+<script lang="ts">
+import { createTurnLedger } from '@renderer/automation/turnLedger'
+
+/** 模块级单例：避免切换布局预设或重开先攻面板时丢失本轮回合去重记录 */
+const sharedTurnLedger = createTurnLedger()
+</script>
+
 <script setup lang="ts">
 import { ref, computed, inject, onBeforeUnmount, onMounted, watch } from 'vue'
 import ContextMenu, { type ContextMenuAction } from '@renderer/components/ContextMenu.vue'
@@ -16,7 +23,6 @@ import {
 import {
   claimTurnEnd,
   claimTurnStart,
-  createTurnLedger,
   nextAliveGroupIndex,
   resetTurnLedger,
   turnGroupKey
@@ -34,7 +40,7 @@ const thisCreatures = computed<Creature[]>(() => Creatures.value)
 const memory = ref<StatusMemory>(statusMemory.value)
 const mm = mapMemory.value
 /** 本轮回合事件去重记录（行动组开始/结束是否已触发） */
-const turnLedger = createTurnLedger()
+const turnLedger = sharedTurnLedger
 const requestSceneDraw = inject<() => void>('requestSceneDraw', () => {})
 const requestHistoryUndo = inject<() => void>('historyUndo', () => {})
 const openPanel = inject<
@@ -381,6 +387,8 @@ function enterGroupTurn(leader: Creature): void {
   }
   if (parts.length > 0) {
     showToast(`回合开始结算：${parts.join('；')}`, hasError ? 'error' : 'info', 4000)
+  } else if (alive.length > 0) {
+    showToast(`已刷新 ${alive.map((m) => m.name()).join('、')} 的本回合资源`, 'info', 2000)
   }
   for (const m of alive) {
     runTurnTrigger('onTurnStart', m.code())

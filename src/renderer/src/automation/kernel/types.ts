@@ -175,7 +175,7 @@ export interface ManualRollRequest {
   bonus?: number
 }
 
-export type ActionCostMode = 'auto' | 'action' | 'attackAction'
+export type ActionCostMode = 'auto' | 'action' | 'attackAction' | 'bonusAction' | 'reaction'
 
 export interface KernelEnv {
   world: RuntimeWorld

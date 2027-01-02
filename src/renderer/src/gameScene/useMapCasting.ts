@@ -7,6 +7,8 @@ import Creatures from '../model/Creature'
 import { autoMemory, mapMemory } from '../model/GlobalMemory'
 import { creatureInDrawing } from '../automation/geometry'
 import type { MoveProgram } from '../automation/ir'
+import { getMoveActionCostOptions, type MoveActionCostOption } from '../automation/kernel/stats'
+import type { ActionCostMode } from '../automation/kernel/types'
 import { commitPlan, formatPlanReport, newSeed, previewPlan, type Plan, type PlanRequest } from '../automation/plan'
 import { defaultParams, resolveAutoTargets } from '../automation/runtime'
 import { isAllyOf, isEnemyOf } from '../automation/targeting'
@@ -39,9 +41,15 @@ export function useMapCasting(opts: MapCastOptions = {}) {
   const manualDice = ref(false)
   const manualRolls = ref<number[]>([])
   const manualRollHistory = ref<{ label: string; formula: string; value: number }[]>([])
-  const actionCostMode = ref<'action' | 'attackAction'>('attackAction')
+  const mapControl = computed(() => autoMemory.value.mapControl)
 
-  function setActionCostMode(mode: 'action' | 'attackAction'): void {
+  function setMapControl(enabled: boolean): void {
+    autoMemory.value.mapControl = enabled
+    if (state.value == 'preview') runPreview()
+  }
+  const actionCostMode = ref<ActionCostMode>('auto')
+
+  function setActionCostMode(mode: ActionCostMode): void {
     actionCostMode.value = mode
     if (state.value == 'preview') runPreview()
   }
@@ -104,11 +112,10 @@ export function useMapCasting(opts: MapCastOptions = {}) {
   const caster = computed(() =>
     casterCode.value ? Creatures.value.find((c) => c.code() == casterCode.value) ?? null : null
   )
-  const canChooseAttackAction = computed(() => {
-    const mv = caster.value?.getMove(moveName.value)
-    const raw = String(mv?.costAction ?? '')
-    return raw.includes('*') || raw.includes('＊')
-  })
+  const actionCostOptions = computed<MoveActionCostOption[]>(() =>
+    getMoveActionCostOptions(caster.value?.getMove(moveName.value))
+  )
+  const canChooseAttackAction = computed(() => actionCostOptions.value.length > 0)
   const actionCostNote = computed(() => {
     const mv = caster.value?.getMove(moveName.value)
     if (!mv) return ''
@@ -144,7 +151,7 @@ export function useMapCasting(opts: MapCastOptions = {}) {
       aimLength: aimLength.value ?? undefined,
       manualDice: manualDice.value,
       manualRolls: manualDice.value ? [...manualRolls.value] : undefined,
-      actionCostMode: canChooseAttackAction.value ? actionCostMode.value : undefined
+      actionCostMode: actionCostOptions.value.length > 0 ? actionCostMode.value : undefined
     }
   }
 
@@ -421,7 +428,10 @@ export function useMapCasting(opts: MapCastOptions = {}) {
     rangeNote,
     manualDice,
     manualRollHistory,
+    mapControl,
+    setMapControl,
     actionCostMode,
+    actionCostOptions,
     canChooseAttackAction,
     actionCostNote,
     setActionCostMode,

@@ -75,8 +75,8 @@ export interface ExecInput {
   manualDice?: boolean
   /** 按序记录的手动投骰自然值（或普通骰结果） */
   manualRolls?: number[]
-  /** 攻击动作招式的资源消耗方式：action = 普通动作，attackAction/auto = 攻击动作（不足时自动拆分） */
-  actionCostMode?: 'auto' | 'action' | 'attackAction'
+  /** 动作资源消耗方式：auto / action / attackAction / bonusAction / reaction */
+  actionCostMode?: 'auto' | 'action' | 'attackAction' | 'bonusAction' | 'reaction'
 }
 
 export interface ReactionOffer {

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { MoveProgram } from '@renderer/automation/ir'
+import type { MoveActionCostOption } from '@renderer/automation/kernel/stats'
+import type { ActionCostMode } from '@renderer/automation/kernel/types'
 import { formatPlanReport, type Plan, type ReactionOffer } from '@renderer/automation/plan'
 import PlanView from '@renderer/components/automation/PlanView.vue'
 import { showToast } from '@renderer/toast'
@@ -14,10 +16,12 @@ const props = defineProps<{
   paramValues: Record<string, number | boolean | string>
   rangeNote?: string
   manualDice?: boolean
+  mapControl?: boolean
   manualRollHistory?: { label: string; formula: string; value: number }[]
   canChooseAttackAction?: boolean
+  actionCostOptions?: MoveActionCostOption[]
   actionCostNote?: string
-  actionCostMode?: 'action' | 'attackAction'
+  actionCostMode?: ActionCostMode
 }>()
 
 const manualRollInput = ref<string | number>('')
@@ -91,7 +95,8 @@ const emit = defineEmits<{
   cancel: []
   updateParam: [key: string, value: number | boolean | string]
   updateManualDice: [enabled: boolean]
-  updateActionCostMode: [mode: 'action' | 'attackAction']
+  updateMapControl: [enabled: boolean]
+  updateActionCostMode: [mode: ActionCostMode]
   submitManualRoll: [value: string]
   autoRollStep: []
   rewindManualRoll: [toIndex?: number]
@@ -109,6 +114,17 @@ const emit = defineEmits<{
       <div class="mcp-head-right">
         <label
           class="mcp-manual-toggle"
+          title="开启后允许自动招式读写距离并执行击退/拉近/冲刺/传送/高度/范围模板等地图操作"
+        >
+          <input
+            type="checkbox"
+            :checked="Boolean(mapControl)"
+            @change="emit('updateMapControl', ($event.target as HTMLInputElement).checked)"
+          />
+          <span>控制地图</span>
+        </label>
+        <label
+          class="mcp-manual-toggle"
           title="开启后，每次需要掷骰时会暂停并给出菠萝骰娘公式（如 {1d20} / {2d20kh1}），由 DM 填回自然骰值后继续"
         >
           <input
@@ -122,24 +138,18 @@ const emit = defineEmits<{
       </div>
     </header>
 
-    <div v-if="canChooseAttackAction || actionCostNote" class="mcp-action-mode">
+    <div v-if="(actionCostOptions && actionCostOptions.length > 0) || actionCostNote" class="mcp-action-mode">
       <span>动作消耗：</span>
-      <template v-if="canChooseAttackAction">
+      <template v-if="actionCostOptions && actionCostOptions.length > 0">
         <button
+          v-for="opt in actionCostOptions"
+          :key="opt.mode"
           type="button"
           class="mcp-btn mcp-btn-xs"
-          :class="{ 'mcp-btn-active': actionCostMode === 'action' }"
-          @click="emit('updateActionCostMode', 'action')"
+          :class="{ 'mcp-btn-active': actionCostMode === opt.mode || (actionCostMode === 'auto' && opt.mode === actionCostOptions[0].mode) }"
+          @click="emit('updateActionCostMode', opt.mode)"
         >
-          动作
-        </button>
-        <button
-          type="button"
-          class="mcp-btn mcp-btn-xs"
-          :class="{ 'mcp-btn-active': actionCostMode !== 'action' }"
-          @click="emit('updateActionCostMode', 'attackAction')"
-        >
-          攻击动作
+          {{ opt.label }}
         </button>
       </template>
       <span v-else class="mcp-action-note">{{ actionCostNote }}</span>

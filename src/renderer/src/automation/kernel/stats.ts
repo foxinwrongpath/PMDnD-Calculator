@@ -712,11 +712,38 @@ function canAffordActionCost(caster: Creature, item: MoveActionCostItem): boolea
   return (Number(caster[item.field]) || 0) >= item.amount
 }
 
+export interface MoveActionCostOption {
+  mode: 'action' | 'attackAction' | 'bonusAction' | 'reaction'
+  label: string
+}
+
+/** 获取招式可选的动作资源消耗选项（支持 1* 动作/攻击动作，以及多资源如 动作/附赠动作/反应，不强依赖 ?） */
+export function getMoveActionCostOptions(move: Move | null | undefined): MoveActionCostOption[] {
+  if (!move) return []
+  const rawAction = String(move.costAction ?? '')
+  const rawBonus = String(move.costBonusAction ?? '')
+  const rawReaction = String(move.costReaction ?? '')
+  const rawIsAttack = rawAction.includes('*') || rawAction.includes('＊')
+  const actionAmt = parseMoveCostAmount(rawAction)
+  const bonusAmt = parseMoveCostAmount(rawBonus)
+  const reactionAmt = parseMoveCostAmount(rawReaction)
+
+  const opts: MoveActionCostOption[] = []
+  if (actionAmt > 0 && rawIsAttack) {
+    opts.push({ mode: 'action', label: '动作' }, { mode: 'attackAction', label: '攻击动作' })
+  } else if (actionAmt > 0) {
+    opts.push({ mode: 'action', label: '动作' })
+  }
+  if (bonusAmt > 0) opts.push({ mode: 'bonusAction', label: '附赠动作' })
+  if (reactionAmt > 0) opts.push({ mode: 'reaction', label: '反应' })
+  return opts.length > 1 ? opts : []
+}
+
 export function applyMoveActionCostsForMove(
   caster: Creature,
   move: Move,
   opts: {
-    actionCostMode?: 'auto' | 'action' | 'attackAction'
+    actionCostMode?: 'auto' | 'action' | 'attackAction' | 'bonusAction' | 'reaction'
     touched?: Set<string>
     onDiff?: (entry: DiffEntry) => void
     onTrace?: (text: string) => void
@@ -815,30 +842,44 @@ export function applyMoveActionCostsForMove(
     return false
   }
 
-  const groups: MoveActionCostItem[][] = []
-  const core = [actionItem, bonusItem, reactionItem]
-  for (let i = 0; i < core.length; i++) {
-    const cur = core[i]
-    if (cur.amount <= 0) continue
-    const group: MoveActionCostItem[] = [cur]
-    while (group[group.length - 1].isOptional && i + 1 < core.length) {
-      i++
-      if (core[i].amount > 0) group.push(core[i])
-    }
-    groups.push(group)
+  const modeMatches = (item: MoveActionCostItem): boolean => {
+    if (actionCostMode == 'action') return item.field == 'currentAction'
+    if (actionCostMode == 'attackAction') return item.isAttackAction
+    if (actionCostMode == 'bonusAction') return item.field == 'currentBonusAction'
+    if (actionCostMode == 'reaction') return item.field == 'currentReaction'
+    return false
   }
 
-  for (const group of groups) {
-    if (group.some(isTouched)) continue
-    if (group.length == 1) {
-      spendItem(group[0])
-    } else {
-      const chosen = group.find((it) => canAffordActionCost(caster, it))
-      if (chosen) spendItem(chosen)
-      else {
-        emitTrace(
-          `[动作] ${caster.name()} 当前可用动作资源不足（可选：${group.map((g) => g.label).join(' / ')}），未扣减「${move.name}」`
-        )
+  const coreAll = [actionItem, bonusItem, reactionItem].filter((it) => it.amount > 0)
+  const explicitChoice = actionCostMode != 'auto' ? coreAll.find(modeMatches) : undefined
+  if (explicitChoice) {
+    if (!isTouched(explicitChoice)) spendItem(explicitChoice)
+  } else {
+    const groups: MoveActionCostItem[][] = []
+    const core = [actionItem, bonusItem, reactionItem]
+    for (let i = 0; i < core.length; i++) {
+      const cur = core[i]
+      if (cur.amount <= 0) continue
+      const group: MoveActionCostItem[] = [cur]
+      while (group[group.length - 1].isOptional && i + 1 < core.length) {
+        i++
+        if (core[i].amount > 0) group.push(core[i])
+      }
+      groups.push(group)
+    }
+
+    for (const group of groups) {
+      if (group.some(isTouched)) continue
+      if (group.length == 1) {
+        spendItem(group[0])
+      } else {
+        const chosen = group.find((it) => canAffordActionCost(caster, it))
+        if (chosen) spendItem(chosen)
+        else {
+          emitTrace(
+            `[动作] ${caster.name()} 当前可用动作资源不足（可选：${group.map((g) => g.label).join(' / ')}），未扣减「${move.name}」`
+          )
+        }
       }
     }
   }
