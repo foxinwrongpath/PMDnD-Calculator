@@ -38,6 +38,14 @@ export function fireHpTransition(
   }
 }
 
+function notifyConcentrationOnDamage(env: KernelEnv, target: Creature, dmg: number): void {
+  if (dmg <= 0 || !target.concentrating || target.currentHP <= 0) return
+  const dc = Math.round(target.concentrationSaveFromDamage(dmg) * 100) / 100
+  const msg = `${target.name()} 处于专注中且受到 ${dmg} 点伤害，请进行专注豁免（DC ${dc}）`
+  env.hooks.trace(`[专注] ${msg}`)
+  env.hooks.warn(msg)
+}
+
 export function kernelDamage(
   env: KernelEnv,
   target: Creature,
@@ -543,6 +551,7 @@ export function kernelDamage(
 
   // ── 死亡触发：伤害/后续反应结算后 HP 跨过 0 ──
   fireHpTransition(env, victim, victimHpBefore, caster)
+  notifyConcentrationOnDamage(env, victim, final)
 
   return {
     damage: final,
@@ -765,6 +774,7 @@ export function kernelStatusDamage(
     `[状态伤害] ${target.name()}：威力 ${Math.round(Number(power) * 100) / 100} × 修正(${totalMdf}) ÷ ${def} ${defValue} = ${final}（${type}${aspect == '无性相' ? '' : aspect}）`
   )
   fireHpTransition(env, target, victimHpBefore, env.caster)
+  notifyConcentrationOnDamage(env, target, final)
   return final
 }
 

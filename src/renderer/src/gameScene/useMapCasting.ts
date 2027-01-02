@@ -112,9 +112,12 @@ export function useMapCasting(opts: MapCastOptions = {}) {
   const caster = computed(() =>
     casterCode.value ? Creatures.value.find((c) => c.code() == casterCode.value) ?? null : null
   )
-  const actionCostOptions = computed<MoveActionCostOption[]>(() =>
-    getMoveActionCostOptions(caster.value?.getMove(moveName.value))
-  )
+  const actionCostOptions = computed<MoveActionCostOption[]>(() => {
+    const mv = caster.value?.getMove(moveName.value)
+    const rawRing = Number(mv ? mv.ring : program.value?.meta?.ring ?? 1)
+    const safeRing = isFinite(rawRing) ? Math.max(0, Math.min(12, Math.floor(rawRing))) : 1
+    return getMoveActionCostOptions(mv, safeRing, program.value)
+  })
   const canChooseAttackAction = computed(() => actionCostOptions.value.length > 0)
   const actionCostNote = computed(() => {
     const mv = caster.value?.getMove(moveName.value)
@@ -155,7 +158,25 @@ export function useMapCasting(opts: MapCastOptions = {}) {
     }
   }
 
+  let previewTimer: ReturnType<typeof setTimeout> | null = null
+
+  function clearPreviewTimer(): void {
+    if (previewTimer !== null) {
+      clearTimeout(previewTimer)
+      previewTimer = null
+    }
+  }
+
+  function schedulePreview(delayMs = 150): void {
+    clearPreviewTimer()
+    previewTimer = setTimeout(() => {
+      previewTimer = null
+      if (state.value == 'preview') runPreview()
+    }, delayMs)
+  }
+
   function runPreview(): void {
+    clearPreviewTimer()
     const req = buildRequest()
     if (!req) {
       plan.value = null
@@ -329,7 +350,12 @@ export function useMapCasting(opts: MapCastOptions = {}) {
   function updateParam(key: string, value: number | boolean | string): void {
     paramValues.value[key] = value
     resetManualRolls()
-    if (state.value == 'preview') runPreview()
+    if (state.value != 'preview') return
+    if (typeof value == 'boolean') {
+      runPreview()
+    } else {
+      schedulePreview(150)
+    }
   }
 
   function rerollSeed(): void {
@@ -340,6 +366,7 @@ export function useMapCasting(opts: MapCastOptions = {}) {
 
   function backToAiming(): void {
     if (!program.value) return
+    clearPreviewTimer()
     state.value = 'aiming'
     plan.value = null
     resetManualRolls()
@@ -347,6 +374,7 @@ export function useMapCasting(opts: MapCastOptions = {}) {
   }
 
   function commit(): boolean {
+    clearPreviewTimer()
     if (plan.value?.pendingRoll) {
       opts.onToast?.('请先完成当前步骤的手动投骰后再确认执行', 'info')
       return false
@@ -391,6 +419,7 @@ export function useMapCasting(opts: MapCastOptions = {}) {
   }
 
   function cancel(): void {
+    clearPreviewTimer()
     state.value = 'idle'
     casterCode.value = ''
     moveName.value = ''

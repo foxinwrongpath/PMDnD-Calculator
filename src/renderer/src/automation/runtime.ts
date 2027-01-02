@@ -824,11 +824,28 @@ class Runner {
 
   private setConcentrate(target: Creature, active: boolean, reason = ''): void {
     const before = Boolean(target.concentrating)
-    if (before === active) return
     if (active && target.grandStatus().cannotConcentrate) {
       this.trace.push(`[专注] ${target.name()} 处于无法专注状态，无法进入专注`)
       return
     }
+    // 已在专注中又开始新的专注：先触发旧专注结束（replaced），再保持专注状态
+    if (before && active) {
+      this.trace.push(`[专注] ${target.name()} 开始新专注，打断并替换原专注`)
+      this.fireReactions(
+        'onConcentrationEnd',
+        {
+          event: 'onConcentrationEnd',
+          target,
+          attacker: this.caster,
+          reason: reason || 'replaced',
+          canceled: false,
+          hpFirst: false
+        },
+        target
+      )
+      return
+    }
+    if (before === active) return
     target.concentrating = active
     this.diffs.push({
       kind: 'concentrate',

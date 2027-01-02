@@ -718,24 +718,73 @@ export interface MoveActionCostOption {
 }
 
 /** 获取招式可选的动作资源消耗选项（支持 1* 动作/攻击动作，以及多资源如 动作/附赠动作/反应，不强依赖 ?） */
-export function getMoveActionCostOptions(move: Move | null | undefined): MoveActionCostOption[] {
-  if (!move) return []
-  const rawAction = String(move.costAction ?? '')
-  const rawBonus = String(move.costBonusAction ?? '')
-  const rawReaction = String(move.costReaction ?? '')
+const ACTION_COST_LABELS: Record<'action' | 'attackAction' | 'bonusAction' | 'reaction', string> = {
+  action: '动作',
+  attackAction: '攻击动作',
+  bonusAction: '附赠动作',
+  reaction: '反应'
+}
+const ACTION_COST_ORDER: Array<'action' | 'attackAction' | 'bonusAction' | 'reaction'> = [
+  'action',
+  'attackAction',
+  'bonusAction',
+  'reaction'
+]
+
+/** 根据 meta.actionCostByRing 与当前环位解析已解锁的可选动作资源列表（向上继承） */
+export function resolveActionCostModes(
+  meta: MoveMeta | undefined,
+  ring: number | undefined
+): Array<'action' | 'attackAction' | 'bonusAction' | 'reaction'> {
+  const byRing = meta?.actionCostByRing
+  if (!byRing || typeof byRing != 'object' || ring === undefined || !isFinite(Number(ring))) return []
+  const r = Math.max(0, Math.floor(Number(ring)))
+  let bestRing = -1
+  let bestVal: Array<'action' | 'attackAction' | 'bonusAction' | 'reaction'> | undefined
+  for (const k of Object.keys(byRing)) {
+    const kr = Number(k)
+    const val = byRing[k]
+    if (!Number.isInteger(kr) || kr < 0 || kr > r || !Array.isArray(val)) continue
+    if (kr > bestRing) {
+      bestRing = kr
+      bestVal = val
+    }
+  }
+  return bestVal ?? []
+}
+
+export function getMoveActionCostOptions(
+  move: Move | null | undefined,
+  ring?: number,
+  program?: MoveProgram | null
+): MoveActionCostOption[] {
+  if (!move && !program?.meta?.actionCostByRing) return []
+  const rawAction = String(move?.costAction ?? '')
+  const rawBonus = String(move?.costBonusAction ?? '')
+  const rawReaction = String(move?.costReaction ?? '')
   const rawIsAttack = rawAction.includes('*') || rawAction.includes('＊')
   const actionAmt = parseMoveCostAmount(rawAction)
   const bonusAmt = parseMoveCostAmount(rawBonus)
   const reactionAmt = parseMoveCostAmount(rawReaction)
 
-  const opts: MoveActionCostOption[] = []
+  const seen = new Set<'action' | 'attackAction' | 'bonusAction' | 'reaction'>()
   if (actionAmt > 0 && rawIsAttack) {
-    opts.push({ mode: 'action', label: '动作' }, { mode: 'attackAction', label: '攻击动作' })
+    seen.add('action')
+    seen.add('attackAction')
   } else if (actionAmt > 0) {
-    opts.push({ mode: 'action', label: '动作' })
+    seen.add('action')
   }
-  if (bonusAmt > 0) opts.push({ mode: 'bonusAction', label: '附赠动作' })
-  if (reactionAmt > 0) opts.push({ mode: 'reaction', label: '反应' })
+  if (bonusAmt > 0) seen.add('bonusAction')
+  if (reactionAmt > 0) seen.add('reaction')
+
+  for (const m of resolveActionCostModes(program?.meta, ring)) {
+    if (m in ACTION_COST_LABELS) seen.add(m)
+  }
+
+  const opts: MoveActionCostOption[] = ACTION_COST_ORDER.filter((m) => seen.has(m)).map((m) => ({
+    mode: m,
+    label: ACTION_COST_LABELS[m]
+  }))
   return opts.length > 1 ? opts : []
 }
 
@@ -851,7 +900,18 @@ export function applyMoveActionCostsForMove(
   }
 
   const coreAll = [actionItem, bonusItem, reactionItem].filter((it) => it.amount > 0)
-  const explicitChoice = actionCostMode != 'auto' ? coreAll.find(modeMatches) : undefined
+  let explicitChoice = actionCostMode != 'auto' ? coreAll.find(modeMatches) : undefined
+  if (!explicitChoice && actionCostMode != 'auto') {
+    if (actionCostMode == 'action') {
+      explicitChoice = { field: 'currentAction', label: '动作', amount: 1, isAttackAction: false, isOptional: false }
+    } else if (actionCostMode == 'attackAction') {
+      explicitChoice = { field: 'currentAttackAction', label: '攻击动作', amount: 1, isAttackAction: true, isOptional: false }
+    } else if (actionCostMode == 'bonusAction') {
+      explicitChoice = { field: 'currentBonusAction', label: '附赠动作', amount: 1, isAttackAction: false, isOptional: false }
+    } else if (actionCostMode == 'reaction') {
+      explicitChoice = { field: 'currentReaction', label: '反应', amount: 1, isAttackAction: false, isOptional: false }
+    }
+  }
   if (explicitChoice) {
     if (!isTouched(explicitChoice)) spendItem(explicitChoice)
   } else {

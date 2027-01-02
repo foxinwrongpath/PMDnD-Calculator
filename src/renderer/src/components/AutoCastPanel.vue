@@ -49,7 +49,9 @@ const lastParamsMemory = new Map<string, Record<string, number | boolean | strin
 const hideDeadTargets = ref(true)
 const manualDice = ref(false)
 const actionCostMode = ref<ActionCostMode>('auto')
-const actionCostOptions = computed(() => getMoveActionCostOptions(move.value))
+const actionCostOptions = computed(() =>
+  getMoveActionCostOptions(move.value, castRing.value, program.value)
+)
 const manualRolls = ref<number[]>([])
 const manualRollInput = ref<string | number>('')
 const hasManualRollInput = computed(() => String(manualRollInput.value ?? '').trim() !== '')

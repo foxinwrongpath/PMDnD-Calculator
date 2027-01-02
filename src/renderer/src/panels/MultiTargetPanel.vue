@@ -61,6 +61,7 @@ import {
   settleCreatureNewRound
 } from '@renderer/automation/triggers'
 import { applyMoveActionCostsForMove, getMoveActionCostOptions } from '@renderer/automation/kernel/stats'
+import { findProgramForMove } from '@renderer/automation/library'
 import type { ActionCostMode } from '@renderer/automation/kernel/types'
 import { showToast } from '@renderer/toast'
 
@@ -146,7 +147,11 @@ function openPendingPanel(): void {
 // ── 结算防重复：本次结算输入签名 + 本次施法消耗是否已结算 ──
 const costSettled = ref(false)
 const manualActionCostMode = ref<ActionCostMode>('auto')
-const manualActionCostOptions = computed(() => getMoveActionCostOptions(currentMove()))
+const manualActionCostOptions = computed(() => {
+  const mv = currentMove()
+  if (!mv) return []
+  return getMoveActionCostOptions(mv, mv.ring, findProgramForMove(mv))
+})
 const appliedSettlementKey = ref('')
 
 function currentCostPP(): number {
