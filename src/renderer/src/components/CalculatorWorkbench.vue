@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { QuickSaveSlotInfo } from '../platform/types'
+import { statusMemory } from '../model/GlobalMemory'
 
 interface WorkbenchAction {
   label: string
@@ -66,6 +67,13 @@ function formatFileSize(bytes: number): string {
 
 const primaryActions: WorkbenchAction[] = [
   {
+    label: '角色/先攻',
+    description: '探索列表、筛选排序、先攻与回合推进',
+    action: 'panel-initiative',
+    accent: '#6652be',
+    shortcut: 'Ctrl/⌘+3'
+  },
+  {
     label: '施法',
     description: '手动/自动攻击、治疗与状态结算',
     action: 'panel-multi',
@@ -80,17 +88,16 @@ const primaryActions: WorkbenchAction[] = [
     shortcut: 'Ctrl/⌘+2'
   },
   {
-    label: '角色/先攻',
-    description: '探索列表、筛选排序、先攻与回合推进',
-    action: 'panel-initiative',
-    accent: '#6652be',
-    shortcut: 'Ctrl/⌘+3'
-  },
-  {
     label: '后续效果',
     description: '延迟效果、一次性提醒与计时卡片',
     action: 'panel-pending',
     accent: '#d97706'
+  },
+  {
+    label: '状态管理',
+    description: '查看并修改角色状态',
+    action: 'panel-status',
+    accent: '#7b5b8c'
   },
   {
     label: '战术地图',
@@ -102,11 +109,10 @@ const primaryActions: WorkbenchAction[] = [
 ]
 
 const ruleActions: WorkbenchAction[] = [
-  { label: '状态管理', description: '查看并修改角色状态', action: 'panel-status' , accent: '#7b5b8c' },
   { label: '单目标详算', description: '精细拆解单目标伤害、抗性与手调覆盖', action: 'panel-battle', accent: '#c85450' },
-  { label: '招式库', description: '浏览、绑定与导入自动招式', action: 'panel-move-library', accent: '#6d5bd0' },
-  { label: '场景设置', description: '天气、场地、背景与资产', action: 'panel-scene-settings', accent: '#298267' },
   { label: '迷宫编辑器', description: 'PMD 迷宫格子编辑与原版图标摆放', action: 'panel-dungeon-editor', accent: '#1d7a8a' },
+  { label: '场景设置', description: '天气、场地、背景与资产', action: 'panel-scene-settings', accent: '#298267' },
+  { label: '招式库', description: '浏览、绑定与导入自动招式', action: 'panel-move-library', accent: '#6d5bd0' },
   { label: '小工具', description: '休息、日历、擒抱、坠落、打造、种族值', action: 'panel-toolbox', accent: '#557a95' },
   { label: '规则查阅', description: '状态与规则图鉴速查', action: 'panel-reference', accent: '#2176ae' }
 ]
@@ -121,6 +127,20 @@ const ruleActions: WorkbenchAction[] = [
         <p class="intro">选择一个功能开始结算，所有面板均可在工作区内拖动、停靠或分屏。</p>
       </div>
       <div class="session-summary" aria-label="当前存档摘要">
+        <button
+          type="button"
+          class="summary-mode-btn"
+          :class="statusMemory.inCombat ? 'summary-mode-btn--combat' : 'summary-mode-btn--explore'"
+          :title="
+            statusMemory.inCombat
+              ? '当前处于战斗模式（地图耗移/借机/拖拽自动攻击已启用），点击打开「角色/先攻」'
+              : '当前处于探索模式（拖动 Token 自由移动不扣移动力），点击打开「角色/先攻」'
+          "
+          @click="$emit('select', 'panel-initiative')"
+        >
+          <strong>{{ statusMemory.inCombat ? '战斗中' : '探索中' }}</strong>
+          <span>当前模式</span>
+        </button>
         <div><strong>{{ characterCount }}</strong><span>角色</span></div>
         <div><strong>{{ hasMap ? '已就绪' : '空白' }}</strong><span>地图数据</span></div>
         <div>
@@ -148,7 +168,7 @@ const ruleActions: WorkbenchAction[] = [
     <section v-if="characterCount == 0" class="empty-guide" aria-label="快速开团引导">
       <div>
         <strong>还没有导入参战角色</strong>
-        <p>导入 Excel 角色卡（.xlsx）即可开始施法、先攻和状态结算；也可以先去招式库编写或体验自动招式。</p>
+        <p>导入 Excel 角色卡（.xlsx）即可开始角色管理、施法、先攻和状态结算；也可以先去招式库编写或体验自动招式。</p>
       </div>
       <div class="empty-guide-actions">
         <button type="button" class="empty-guide-primary" @click="$emit('select', 'import-xlsx')">
@@ -442,14 +462,36 @@ h1 {
   box-shadow: 0 6px 20px var(--theme-shadow, rgba(29, 42, 62, 0.06));
 }
 
-.session-summary div {
+.session-summary div,
+.summary-mode-btn {
   display: grid;
   min-width: 90px;
   padding: 10px 14px;
 }
 
-.session-summary div + div {
+.session-summary div + div,
+.summary-mode-btn + div {
   border-left: 1px solid var(--theme-border, #e5e7eb);
+}
+
+.summary-mode-btn {
+  border: none;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.summary-mode-btn:hover {
+  background: rgba(102, 82, 190, 0.05);
+}
+
+.summary-mode-btn--explore strong {
+  color: #059669;
+}
+
+.summary-mode-btn--combat strong {
+  color: var(--theme-accent, #6652be);
 }
 
 .session-summary strong {
